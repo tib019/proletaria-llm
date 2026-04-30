@@ -1,0 +1,6 @@
+proletariallm/node_modules/
+proletariallm/.proletaria/
+proletariallm/docs/
+*.log
+Thumbs.db
+Desktop.ini
