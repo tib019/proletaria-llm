@@ -96,7 +96,7 @@ export function formatHelpText(): string {
     "Usage:",
     "  proletariallm --prompt \"Summarize the repo state\"",
     "  proletariallm --once --prompt \"Search for provider adapters\"",
-    "  proletariallm --provider openai-compatible --model qwen2.5-coder:7b --base-url http://localhost:11434/v1 --probe-provider",
+    "  proletariallm --provider openai-compatible --model hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL --base-url http://localhost:11434/v1 --probe-provider",
     "  proletariallm",
     "",
     "REPL commands:",
