@@ -1,53 +1,121 @@
-# ProletariaLLM
+# ProletariaLLM Runtime
 
-`ProletariaLLM` ist eine lokale, provider-unabhaengige Agenten-Runtime fuer:
+`proletariallm` ist die lokale, provider-unabhängige Agenten-Runtime im Repo
+`proletaria-llm` (Unterordner `proletariallm/`, TypeScript). Ziel:
 
-- Code-Arbeit
-- Dateiarbeit
+- Code- und Dateiarbeit
 - Shell-Automation
-- Browser-Bedienung
-- Desktop-Bedienung
-- kontrollierte autonome Arbeitsablaeufe
-
-Dieses Repo ist der Neubau des `ProletariaLLM`-Kerns auf Basis der Planungs- und Migrationsdokumente im uebergeordneten Arbeitsordner.
+- später Browser- und Desktop-Bedienung
+- kontrollierte autonome Arbeitsabläufe
 
 ## Status
 
-Fruehe Aufbauphase.
+Frühe Aufbauphase. Vorhanden sind:
 
-Aktuell entsteht:
-
-- neues Repo-Geruest
-- gemeinsame Typ- und Vertragsbasis
-- Agentenkern
-- Tool Runtime
-- Permission Layer
-- Persistenz und Resume
+- Agentenkern mit REPL und Einmal-Modus
+- Provider-Schicht: `stub-local` (Test) und `openai-compatible` (Ollama, llama.cpp, entfernte APIs)
+- Tools: `read_file`, `search_files`, `shell`
+- Permission Layer (`read_file`/`search_files` erlaubt, `shell` fragt nach)
+- Persistenz und Resume in `.proletaria/` im Arbeitsordner
 
 ## Kurzstart
 
 ```bash
-bun install
-bun run dev
+cd proletaria-llm/proletariallm
+npm install            # oder: bun install
+npx tsx src/main.ts    # oder: bun run dev
 ```
 
-## Provider
+Ohne weitere Angaben läuft der Test-Provider `stub-local` (keine echte KI).
 
-Standardmaessig laeuft `stub-local`.
+## Mit lokalem Modell
 
-Fuer einen echten OpenAI-kompatiblen Endpoint wie `Ollama` oder `DeepSeek`:
+`openai-compatible` spricht jede Schnittstelle im OpenAI-Format
+(`/models`, `/chat/completions` mit Tool-Aufrufen).
+
+| Backend | Base-URL | Modell | Wann |
+|---|---|---|---|
+| **Ollama** | `http://localhost:11434/v1` | `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL` | Standard; Modell passt komplett in 16 GB VRAM |
+| **llama.cpp** | `http://localhost:8080/v1` | `qwen3.6-35b-a3b` | MoE-Modell fürs Coding, teils im System-RAM, ≥ 60K Kontext |
+
+Backends starten (im Repo `anti-ki`):
 
 ```bash
+# Ollama (AMD-GPU)
+cd llm_core && docker compose -f docker-compose.yml -f docker-compose.amd.yml up -d
+
+# llama.cpp (stoppt Ollama, lädt Qwen 3.6-35B-A3B, misst tok/s)
+scripts/start_llamacpp.sh
+```
+
+ProletariaLLM verbinden, am zuverlässigsten per CLI-Optionen:
+
+```bash
+# llama.cpp
+npx tsx src/main.ts --provider openai-compatible --base-url http://localhost:8080/v1 \
+  --model qwen3.6-35b-a3b --probe-provider
+
+# Ollama
+npx tsx src/main.ts --provider openai-compatible --base-url http://localhost:11434/v1 \
+  --model hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL --probe-provider
+```
+
+`--probe-provider` prüft nur die Verbindung (`/models`) und beendet sich.
+Ohne die Option startet die REPL.
+
+### Umgebungsvariablen
+
+| Variable | Bedeutung | Standard |
+|---|---|---|
+| `PROLETARIA_PROVIDER` | `stub-local` oder `openai-compatible` | `stub-local` |
+| `PROLETARIA_MODEL` | Modellname für den Provider | `proletaria-stub` |
+| `PROLETARIA_BASE_URL` | Base-URL der OpenAI-kompatiblen API | `http://localhost:11434/v1` |
+| `PROLETARIA_API_KEY_ENV` | Name der Variable, die den API-Key enthält | `PROLETARIA_API_KEY` |
+| `PROLETARIA_API_KEY` | API-Key (lokal beliebig, z. B. `dummy`) | – |
+
+```bash
+# Linux/macOS
+export PROLETARIA_PROVIDER=openai-compatible
+export PROLETARIA_BASE_URL=http://localhost:8080/v1
+export PROLETARIA_MODEL=qwen3.6-35b-a3b
+export PROLETARIA_API_KEY=dummy
+```
+
+```bat
+:: Windows (cmd)
 set PROLETARIA_PROVIDER=openai-compatible
-set PROLETARIA_MODEL=hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL
-set PROLETARIA_BASE_URL=http://localhost:11434/v1
+set PROLETARIA_BASE_URL=http://localhost:8080/v1
+set PROLETARIA_MODEL=qwen3.6-35b-a3b
 set PROLETARIA_API_KEY=dummy
 ```
 
-Danach kann `ProletariaLLM` direkt gegen lokale oder entfernte OpenAI-kompatible APIs laufen.
+> **Achtung:** Die Umgebungsvariablen wirken nur beim **ersten** Start in einem
+> Arbeitsordner. Danach gilt die in `.proletaria/` gespeicherte Konfiguration.
+> Zum Wechseln des Backends die CLI-Optionen nutzen oder `.proletaria/` löschen
+> (dabei geht die gespeicherte Sitzung verloren).
 
-Direkter Probe-Check aus der CLI:
+## CLI
+
+```
+--prompt, -p <text>   Einmal-Prompt (auch: Text ohne Option)
+--once                nach einer Antwort beenden
+--provider <id>       stub-local | openai-compatible
+--model <name>        Modellname
+--base-url <url>      Base-URL der OpenAI-kompatiblen API
+--api-key-env <var>   Variable mit dem API-Key
+--probe-provider      nur Verbindung prüfen
+--help, -h            Hilfe
+```
+
+REPL-Befehle: `/help`, `/status`, `/exit`.
+
+## Prüfen
 
 ```bash
-npx tsx src/main.ts --provider openai-compatible --model hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL --base-url http://localhost:11434/v1 --probe-provider
+npm run check   # TypeScript-Typprüfung (tsc --noEmit)
 ```
+
+## Weitere Doku
+
+- Modellwahl und AMD-Einrichtung: `PROLETARIA/docs/guides/LOKALE_MODELLE_RX9070XT.md`
+- Planung: `../PROLETARIALLM_*.md`
