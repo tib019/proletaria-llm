@@ -4,78 +4,78 @@ import type {
   PermissionDecision,
   PermissionRule
 } from "@/shared/types";
-import type { ToolDefinition } from "@/runtime/tools";
+import type { ToolDefinition, ToolInvocationContext } from "@/runtime/tools";
+import { ruleMatches } from "./rules";
 
 function findMatchingRule(
+  rules: PermissionRule[],
   toolName: string,
-  rules: PermissionRule[]
+  target: string | undefined,
+  cwd: string,
+  behavior: "allow" | "deny" | "ask"
 ): PermissionRule | undefined {
-  return rules.find((rule) => {
-    const candidate = rule.ruleValue.toolName;
-    return candidate === "*" || candidate === toolName;
-  });
+  return rules.find((rule) => ruleMatches(rule, toolName, target, cwd, behavior));
 }
 
 function decisionFromRule(rule: PermissionRule, toolName: string): PermissionDecision {
+  const content = rule.ruleValue.ruleContent ? `(${rule.ruleValue.ruleContent})` : "";
   return {
     behavior: rule.ruleBehavior,
     reason: `rule:${rule.source}`,
-    message: `Permission ${rule.ruleBehavior} for tool ${toolName} by ${rule.source}.`
+    message: `${rule.ruleBehavior} für ${toolName} durch Regel ${rule.ruleValue.toolName}${content} (${rule.source}).`
   };
 }
 
 function defaultBehaviorForMode(
   mode: PermissionContext["mode"],
-  dangerLevel: ToolDefinition["dangerLevel"]
+  tool: ToolDefinition
 ): PermissionBehavior {
-  if (mode === "bypassPermissions") {
-    return "allow";
+  switch (mode) {
+    case "bypassPermissions":
+      return "allow";
+    case "dontAsk":
+      return "allow";
+    case "acceptEdits":
+      return tool.dangerLevel === "high" ? "ask" : "allow";
+    case "plan":
+      return tool.readOnly ? "allow" : "deny";
+    default:
+      return tool.dangerLevel === "low" ? "allow" : "ask";
   }
-
-  if (mode === "dontAsk") {
-    return dangerLevel === "high" ? "deny" : "allow";
-  }
-
-  if (mode === "acceptEdits") {
-    return dangerLevel === "high" ? "ask" : "allow";
-  }
-
-  if (mode === "plan") {
-    return "ask";
-  }
-
-  if (dangerLevel === "low") {
-    return "allow";
-  }
-
-  return "ask";
 }
 
+/**
+ * Reihenfolge wie Claude Code: deny > ask > allow > Modus.
+ * bypassPermissions überspringt Regeln, aber nie die Hooks (die laufen vorher in der Registry).
+ */
 export function evaluateToolPermission(
   tool: ToolDefinition,
-  permissionContext: PermissionContext
+  permissionContext: PermissionContext,
+  input: Record<string, unknown> = {},
+  invocation?: ToolInvocationContext
 ): PermissionDecision {
   const toolName = tool.name;
+  const cwd = invocation?.cwd ?? process.cwd();
+  const target = invocation && tool.permissionTarget ? tool.permissionTarget(input, invocation) : undefined;
 
-  const denyRule = findMatchingRule(toolName, permissionContext.alwaysDenyRules);
-  if (denyRule) {
-    return decisionFromRule(denyRule, toolName);
+  if (permissionContext.mode !== "bypassPermissions") {
+    const deny = findMatchingRule(permissionContext.alwaysDenyRules, toolName, target, cwd, "deny");
+    if (deny) return decisionFromRule(deny, toolName);
+
+    const ask = findMatchingRule(permissionContext.alwaysAskRules, toolName, target, cwd, "ask");
+    if (ask) return decisionFromRule(ask, toolName);
+
+    const allow = findMatchingRule(permissionContext.alwaysAllowRules, toolName, target, cwd, "allow");
+    if (allow) return decisionFromRule(allow, toolName);
   }
 
-  const allowRule = findMatchingRule(toolName, permissionContext.alwaysAllowRules);
-  if (allowRule) {
-    return decisionFromRule(allowRule, toolName);
-  }
-
-  const askRule = findMatchingRule(toolName, permissionContext.alwaysAskRules);
-  if (askRule) {
-    return decisionFromRule(askRule, toolName);
-  }
-
-  const behavior = defaultBehaviorForMode(permissionContext.mode, tool.dangerLevel);
+  const behavior = defaultBehaviorForMode(permissionContext.mode, tool);
   return {
     behavior,
     reason: `mode:${permissionContext.mode}`,
-    message: `Permission ${behavior} for ${toolName} in mode ${permissionContext.mode}.`
+    message:
+      behavior === "deny" && permissionContext.mode === "plan"
+        ? `Plan-Modus: ${toolName} ändert etwas und ist gesperrt.`
+        : `${behavior} für ${toolName} im Modus ${permissionContext.mode}.`
   };
 }

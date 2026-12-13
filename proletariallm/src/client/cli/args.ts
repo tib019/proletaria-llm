@@ -1,3 +1,5 @@
+import { PERMISSION_MODES, type PermissionMode } from "@/shared/types";
+
 export interface CliArgs {
   prompt?: string;
   help: boolean;
@@ -7,6 +9,7 @@ export interface CliArgs {
   model?: string;
   baseUrl?: string;
   apiKeyEnvVar?: string;
+  permissionMode?: PermissionMode;
 }
 
 export function parseCliArgs(argv: string[]): CliArgs {
@@ -18,6 +21,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let model: string | undefined;
   let baseUrl: string | undefined;
   let apiKeyEnvVar: string | undefined;
+  let permissionMode: PermissionMode | undefined;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -68,6 +72,18 @@ export function parseCliArgs(argv: string[]): CliArgs {
       continue;
     }
 
+    if (arg === "--permission-mode" || arg === "--mode") {
+      const value = argv[index + 1] as PermissionMode;
+      if (PERMISSION_MODES.includes(value)) permissionMode = value;
+      index += 1;
+      continue;
+    }
+
+    if (arg === "--dangerously-skip-permissions") {
+      permissionMode = "bypassPermissions";
+      continue;
+    }
+
     if (!arg.startsWith("-")) {
       prompt = prompt ? `${prompt} ${arg}` : arg;
     }
@@ -85,7 +101,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
     providerId,
     model,
     baseUrl,
-    apiKeyEnvVar
+    apiKeyEnvVar,
+    permissionMode
   };
 }
 
@@ -99,9 +116,12 @@ export function formatHelpText(): string {
     "  proletariallm --provider openai-compatible --model hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL --base-url http://localhost:11434/v1 --probe-provider",
     "  proletariallm",
     "",
-    "REPL commands:",
-    "  /help   Show command help",
-    "  /status Show current session state",
-    "  /exit   End the current REPL session"
+    "Optionen:",
+    "  --permission-mode <default|acceptEdits|plan|dontAsk|bypassPermissions>",
+    "  --dangerously-skip-permissions   = bypassPermissions (Hooks und Guard bleiben aktiv)",
+    "",
+    "REPL-Befehle:",
+    "  /help /status /tools /skills /agents /hooks /mcp /plugins /todos /mode <modus> /clear /exit",
+    "  /<befehl> [args]   eigene Befehle aus commands/*.md"
   ].join("\n");
 }

@@ -1,122 +1,122 @@
 import {
-  createAssistantTextMessage,
-  createToolCallMessage,
+  createAssistantTurnMessage,
   createToolResultMessage,
   createUserTextMessage
 } from "@/shared/messages";
-import { appendSessionMessage, compactSessionState } from "@/state/session";
+import { appendSessionMessage, compactSessionState, needsCompaction } from "@/state/session";
 import type { AgentExecutionContext, AgentTurnInput, AgentTurnResult } from "./types";
-import { createToolInvocationContext } from "@/runtime/tools";
+import { createToolInvocationContext, createToolServices } from "@/runtime/tools";
 import { buildProviderRequest } from "./contextWindow";
 
+const DEFAULT_MAX_TURNS = 100;
+const MAX_STOP_HOOK_RETRIES = 3;
+
+function reminder(lines: string[]): string {
+  return lines.length ? `\n\n<system-reminder>\n${lines.join("\n")}\n</system-reminder>` : "";
+}
+
+/**
+ * Agent-Loop wie Claude Code: Modell antwortet → Tool-Aufrufe ausführen → Ergebnisse zurück → weiter,
+ * bis das Modell ohne Tool-Aufruf antwortet (und kein Stop-Hook widerspricht).
+ */
 export async function runQueryLoop(
   context: AgentExecutionContext,
   input: AgentTurnInput
 ): Promise<AgentTurnResult> {
   const sessionId = context.sessionStore.getState().id;
+  const cwd = context.runtimeContext.cwd;
+  const services = context.services ?? createToolServices();
+  const hooks = context.hooks;
+  const maxTurns = context.maxTurns ?? DEFAULT_MAX_TURNS;
+
+  // UserPromptSubmit
+  const submit = hooks ? await hooks.run("UserPromptSubmit", { session_id: sessionId, cwd, prompt: input.prompt }) : undefined;
+  if (submit?.block) {
+    return { assistantText: `Prompt durch Hook blockiert: ${submit.reason ?? ""}`.trim(), passes: 0, stoppedBy: "hook" };
+  }
+
+  if (needsCompaction(context.sessionStore.getState()) && hooks) {
+    await hooks.run("PreCompact", { session_id: sessionId, cwd, source: "auto" }, "auto");
+  }
   context.sessionStore.updateState((session) => compactSessionState(session));
 
   context.sessionStore.updateState((session) =>
     appendSessionMessage(
       session,
-      createUserTextMessage(sessionId, input.prompt, {
+      createUserTextMessage(sessionId, input.prompt + reminder(submit?.additionalContext ?? []), {
         source: "user",
         visibility: "normal"
       })
     )
   );
 
-  let assistantText = "";
-  const maxPasses = 3;
+  let lastText = "";
+  let stopRetries = 0;
+  let passes = 0;
 
-  for (let pass = 0; pass < maxPasses; pass += 1) {
+  for (; passes < maxTurns; passes += 1) {
     const request = buildProviderRequest(context, input);
-    let sawToolCall = false;
+    let text = "";
+    const toolCalls: Array<{ toolName: string; toolCallId: string; input: Record<string, unknown> }> = [];
 
     for await (const event of context.provider.stream(request)) {
       if (event.type === "text_delta") {
-        assistantText += event.text;
-        continue;
-      }
-
-      if (event.type === "tool_call") {
-        sawToolCall = true;
-        context.sessionStore.updateState((session) =>
-          appendSessionMessage(
-            session,
-            createToolCallMessage(sessionId, event.toolName, event.toolCallId, event.input, {
-              source: "tool",
-              visibility: "normal"
-            })
-          )
-        );
-
-        const toolContext = createToolInvocationContext(
-          context.runtimeContext.cwd,
-          sessionId,
-          context.appStore.getState().config.permissionMode,
-          context.appStore.getState().permissionContext
-        );
-        const result = await context.toolRegistry.execute(event.toolName, event.input, toolContext);
-
-        context.sessionStore.updateState((session) =>
-          appendSessionMessage(
-            session,
-            createToolResultMessage(
-              sessionId,
-              event.toolName,
-              event.toolCallId,
-              result.content,
-              result.status !== "completed",
-              {
-                source: "tool",
-                visibility: "normal"
-              }
-            )
-          )
-        );
-        continue;
-      }
-
-      if (event.type === "error") {
-        context.sessionStore.updateState((session) =>
-          appendSessionMessage(
-            session,
-            createToolResultMessage(
-              sessionId,
-              "provider_error",
-              crypto.randomUUID(),
-              event.message,
-              true,
-              {
-                source: "tool",
-                visibility: "normal"
-              }
-            )
-          )
+        text += event.text;
+        context.events?.onText?.(event.text);
+      } else if (event.type === "reasoning_delta") {
+        context.events?.onReasoning?.(event.text);
+      } else if (event.type === "tool_call") {
+        toolCalls.push({ toolName: event.toolName, toolCallId: event.toolCallId, input: event.input });
+      } else if (event.type === "error") {
+        context.sessionStore.updateState((s) =>
+          appendSessionMessage(s, createAssistantTurnMessage(sessionId, `[Provider-Fehler] ${event.message}`, [], { source: "assistant", visibility: "hidden_from_model" }))
         );
         throw new Error(event.message);
       }
     }
 
-    if (!sawToolCall) {
-      break;
+    context.sessionStore.updateState((s) =>
+      appendSessionMessage(s, createAssistantTurnMessage(sessionId, text, toolCalls, { source: "assistant", visibility: "normal" }))
+    );
+    if (text.trim()) lastText = text;
+
+    if (toolCalls.length === 0) {
+      const eventName = context.isSubagent ? "SubagentStop" : "Stop";
+      const stop = hooks
+        ? await hooks.run(eventName, { session_id: sessionId, cwd, stop_hook_active: stopRetries > 0 })
+        : undefined;
+      if (stop?.block && !stop.stop && stopRetries < MAX_STOP_HOOK_RETRIES) {
+        stopRetries += 1;
+        context.sessionStore.updateState((s) =>
+          appendSessionMessage(s, createUserTextMessage(sessionId, reminder([`Stop-Hook: ${stop.reason ?? "weiterarbeiten"}`]).trim(), { source: "system", visibility: "normal" }))
+        );
+        continue;
+      }
+      return { assistantText: lastText, passes: passes + 1, stoppedBy: stop?.stop ? "hook" : "end" };
+    }
+
+    for (const call of toolCalls) {
+      context.events?.onToolStart?.(call.toolName, call.input);
+      const toolContext = createToolInvocationContext(
+        cwd,
+        sessionId,
+        context.appStore.getState().config.permissionMode,
+        context.appStore.getState().permissionContext,
+        services
+      );
+      const result = await context.toolRegistry.execute(call.toolName, call.input, toolContext);
+      context.events?.onToolEnd?.(call.toolName, result);
+      context.sessionStore.updateState((s) =>
+        appendSessionMessage(
+          s,
+          createToolResultMessage(sessionId, call.toolName, call.toolCallId, result.content, result.status !== "completed", {
+            source: "tool",
+            visibility: "normal"
+          })
+        )
+      );
     }
   }
 
-  context.sessionStore.updateState((session) =>
-    compactSessionState(
-      appendSessionMessage(
-        session,
-        createAssistantTextMessage(sessionId, assistantText, {
-          source: "assistant",
-          visibility: "normal"
-        })
-      )
-    )
-  );
-
-  return {
-    assistantText
-  };
+  return { assistantText: lastText || `[Abbruch nach ${maxTurns} Durchläufen]`, passes, stoppedBy: "max_turns" };
 }

@@ -4,7 +4,8 @@ import type { SessionState } from "./types";
 const LEGACY_BOOT_SYSTEM_PROMPT =
   "You are the early ProletariaLLM core. Stay concise and operational.";
 const LEGACY_BOOT_USER_PROMPT = "Bring the A3 migration checkpoint online.";
-const MAX_CONTEXT_MESSAGES = 6;
+/** Zeichenbudget für den Verlauf (~4 Zeichen je Token → ~40k Tokens). Über PROLETARIA_CONTEXT_CHARS änderbar. */
+const DEFAULT_CONTEXT_CHARS = Number(process.env.PROLETARIA_CONTEXT_CHARS ?? 160_000);
 
 export function createSessionState(id: SessionId, cwd: string, projectRoot?: string): SessionState {
   const now = new Date().toISOString();
@@ -101,15 +102,31 @@ function createHistoryDigest(messages: RuntimeMessage[]): string {
   return `Compacted ${messages.length} earlier messages from session history.${recentPrompts}`;
 }
 
-export function compactSessionState(session: SessionState): SessionState {
-  const cleanedMessages = session.messages.filter((message) => !isLegacyBootstrapMessage(message));
+function messageChars(message: RuntimeMessage): number {
+  return message.parts.reduce((n, part) => {
+    if (part.type === "text") return n + part.text.length;
+    if (part.type === "tool_result") return n + part.output.length;
+    return n + JSON.stringify(part.input).length + part.toolName.length;
+  }, 0);
+}
 
-  if (cleanedMessages.length <= MAX_CONTEXT_MESSAGES) {
+export function needsCompaction(session: SessionState, budgetChars = DEFAULT_CONTEXT_CHARS): boolean {
+  return session.messages.reduce((n, m) => n + messageChars(m), 0) > budgetChars;
+}
+
+/**
+ * Kürzt den Verlauf auf das Zeichenbudget. Geschnitten wird nur an einer Nutzer-Nachricht,
+ * damit kein Tool-Ergebnis ohne seinen Tool-Aufruf übrig bleibt (sonst lehnt die API ab).
+ */
+export function compactSessionState(session: SessionState, budgetChars = DEFAULT_CONTEXT_CHARS): SessionState {
+  const cleanedMessages = session.messages.filter((message) => !isLegacyBootstrapMessage(message));
+  const total = cleanedMessages.reduce((n, m) => n + messageChars(m), 0);
+
+  if (total <= budgetChars) {
     return {
       ...replaceSessionMessages(session, cleanedMessages),
       context: {
         ...session.context,
-        historyDigest: undefined,
         lastCompactedAt:
           cleanedMessages.length !== session.messages.length
             ? new Date().toISOString()
@@ -118,14 +135,27 @@ export function compactSessionState(session: SessionState): SessionState {
     };
   }
 
-  const retainedMessages = cleanedMessages.slice(-MAX_CONTEXT_MESSAGES);
-  const compactedMessages = cleanedMessages.slice(0, -MAX_CONTEXT_MESSAGES);
+  let kept = 0;
+  let cut = cleanedMessages.length;
+  for (let i = cleanedMessages.length - 1; i >= 0; i -= 1) {
+    kept += messageChars(cleanedMessages[i]);
+    if (kept > budgetChars) break;
+    if (cleanedMessages[i].role === "user") cut = i;
+  }
+  if (cut === cleanedMessages.length) {
+    const lastUser = cleanedMessages.map((m) => m.role).lastIndexOf("user");
+    cut = lastUser >= 0 ? lastUser : 0;
+  }
+
+  const retainedMessages = cleanedMessages.slice(cut);
+  const compactedMessages = cleanedMessages.slice(0, cut);
+  const previous = session.context.historyDigest ? `${session.context.historyDigest}\n` : "";
 
   return {
     ...replaceSessionMessages(session, retainedMessages),
     context: {
       ...session.context,
-      historyDigest: createHistoryDigest(compactedMessages),
+      historyDigest: `${previous}${createHistoryDigest(compactedMessages)}`.slice(-4000),
       lastCompactedAt: new Date().toISOString()
     }
   };

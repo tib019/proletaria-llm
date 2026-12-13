@@ -1,0 +1,78 @@
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { HooksConfig } from "@/runtime/hooks";
+import type { McpServerConfig } from "@/runtime/mcp";
+import type { PermissionMode } from "@/shared/types";
+
+/**
+ * Settings im Format von Claude Code, gelesen aus (später überschreibt früher, Listen werden zusammengeführt):
+ *   ~/.proletaria/settings.json  →  <projekt>/.proletaria/settings.json  →  <projekt>/.proletaria/settings.local.json
+ */
+export interface ProletariaSettings {
+  model?: string;
+  permissions?: { allow?: string[]; deny?: string[]; ask?: string[]; defaultMode?: PermissionMode };
+  hooks?: HooksConfig;
+  mcpServers?: Record<string, McpServerConfig>;
+  env?: Record<string, string>;
+  enabledPlugins?: Record<string, boolean>;
+  /** eingebauter Schutz vor unumkehrbaren Befehlen (ADR-006), Standard an */
+  guard?: { enabled?: boolean };
+  /** Skills/Agents/Commands aus ~/.claude und <projekt>/.claude mitlesen, Standard an */
+  includeClaudeDirs?: boolean;
+  searxngUrl?: string;
+  maxTurns?: number;
+  /** Zusatz zum System-Prompt */
+  appendSystemPrompt?: string;
+}
+
+export function settingsFiles(cwd: string): string[] {
+  return [
+    join(homedir(), ".proletaria", "settings.json"),
+    join(cwd, ".proletaria", "settings.json"),
+    join(cwd, ".proletaria", "settings.local.json")
+  ];
+}
+
+async function readJson<T>(path: string): Promise<T | undefined> {
+  try {
+    return JSON.parse(await readFile(path, "utf8")) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+export function mergeSettings(base: ProletariaSettings, next: ProletariaSettings): ProletariaSettings {
+  const hooks: HooksConfig = { ...(base.hooks ?? {}) };
+  for (const [event, matchers] of Object.entries(next.hooks ?? {})) {
+    const key = event as keyof HooksConfig;
+    hooks[key] = [...(hooks[key] ?? []), ...(matchers ?? [])];
+  }
+  return {
+    ...base,
+    ...next,
+    permissions: {
+      allow: [...(base.permissions?.allow ?? []), ...(next.permissions?.allow ?? [])],
+      deny: [...(base.permissions?.deny ?? []), ...(next.permissions?.deny ?? [])],
+      ask: [...(base.permissions?.ask ?? []), ...(next.permissions?.ask ?? [])],
+      defaultMode: next.permissions?.defaultMode ?? base.permissions?.defaultMode
+    },
+    hooks,
+    mcpServers: { ...(base.mcpServers ?? {}), ...(next.mcpServers ?? {}) },
+    env: { ...(base.env ?? {}), ...(next.env ?? {}) },
+    enabledPlugins: { ...(base.enabledPlugins ?? {}), ...(next.enabledPlugins ?? {}) },
+    guard: { ...(base.guard ?? {}), ...(next.guard ?? {}) }
+  };
+}
+
+export async function loadSettings(cwd: string): Promise<ProletariaSettings> {
+  let merged: ProletariaSettings = {};
+  for (const file of settingsFiles(cwd)) {
+    const data = await readJson<ProletariaSettings>(file);
+    if (data) merged = mergeSettings(merged, data);
+  }
+  // .mcp.json im Projekt (Claude-Code-Konvention)
+  const projectMcp = await readJson<{ mcpServers?: Record<string, McpServerConfig> }>(join(cwd, ".mcp.json"));
+  if (projectMcp?.mcpServers) merged = mergeSettings(merged, { mcpServers: projectMcp.mcpServers });
+  return merged;
+}

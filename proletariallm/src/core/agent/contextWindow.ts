@@ -14,9 +14,9 @@ export function buildProviderRequest(
   const session = context.sessionStore.getState();
   const messages = filterModelVisibleMessages(session.messages);
 
-  const historySummary = session.context.historyDigest
+  const withDigest = session.context.historyDigest
     ? [
-        createSystemTextMessage(session.id, session.context.historyDigest, {
+        createSystemTextMessage(session.id, `Zusammenfassung des früheren Verlaufs: ${session.context.historyDigest}`, {
           source: "summary",
           visibility: "normal"
         }),
@@ -25,9 +25,9 @@ export function buildProviderRequest(
     : messages;
 
   return {
-    model: context.appStore.getState().config.model,
-    messages: historySummary,
-    systemPrompt: input.systemPrompt,
+    model: context.model ?? context.appStore.getState().config.model,
+    messages: withDigest,
+    systemPrompt: [context.systemPrompt, input.systemPrompt].filter(Boolean).join("\n\n") || undefined,
     allowTools: true,
     tools: context.toolRegistry.list().map((tool) => ({
       name: tool.name,

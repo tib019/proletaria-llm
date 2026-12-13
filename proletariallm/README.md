@@ -12,11 +12,17 @@
 
 Frühe Aufbauphase. Vorhanden sind:
 
-- Agentenkern mit REPL und Einmal-Modus
+- Agentenkern mit REPL und Einmal-Modus, Agent-Loop bis zu 100 Durchläufe, Streaming (SSE)
 - Provider-Schicht: `stub-local` (Test) und `openai-compatible` (Ollama, llama.cpp, entfernte APIs)
-- Tools: `read_file`, `search_files`, `shell`
-- Permission Layer (`read_file`/`search_files` erlaubt, `shell` fragt nach)
+- Komplettes Tool-Set nach Vorbild Claude Code: bash, read, write, edit, multi_edit, notebook_edit,
+  glob, grep, ls, web_fetch, web_search, todo_write, task (Subagenten), ask_user, skill, MCP
+- Hooks, Skills, Subagenten, Slash-Befehle, Plugins und MCP im Claude-Code-Format
+- Argumentbasierte Rechte (`bash(git push:*)`, `edit(/etc/**)`) und Sicherheits-Guard
 - Persistenz und Resume in `.proletaria/` im Arbeitsordner
+
+Referenz: [`docs/assistant/TOOLS.md`](../docs/assistant/TOOLS.md) · Plan: [`docs/assistant/CONTEXT.md`](../docs/assistant/CONTEXT.md)
+
+Tests: `bun test`
 
 ## Kurzstart
 
