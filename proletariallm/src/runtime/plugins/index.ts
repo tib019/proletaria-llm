@@ -61,6 +61,11 @@ export async function loadPlugin(root: string): Promise<LoadedPlugin | undefined
 export async function discoverPlugins(dirs: string[], enabled: Record<string, boolean> = {}): Promise<LoadedPlugin[]> {
   const plugins: LoadedPlugin[] = [];
   for (const dir of dirs) {
+    const self = await loadPlugin(dir);
+    if (self) {
+      if (enabled[self.name] !== false) plugins.push(self);
+      continue;
+    }
     let entries: string[];
     try { entries = await readdir(dir); } catch { continue; }
     for (const entry of entries) {
@@ -71,4 +76,21 @@ export async function discoverPlugins(dirs: string[], enabled: Record<string, bo
     }
   }
   return plugins;
+}
+
+/**
+ * Fremde Plugin-Ordner (settings.pluginDirs). Hooks und MCP-Server führen Programme aus und
+ * werden nur für ausdrücklich vertraute Plugins übernommen. Bei gleichem Namen gewinnt das letzte
+ * (Versionsordner eines Plugin-Caches).
+ */
+export async function discoverExternalPlugins(
+  dirs: string[],
+  enabled: Record<string, boolean> = {},
+  trusted: string[] = []
+): Promise<LoadedPlugin[]> {
+  const byName = new Map<string, LoadedPlugin>();
+  for (const plugin of await discoverPlugins(dirs, enabled)) {
+    byName.set(plugin.name, trusted.includes(plugin.name) ? plugin : { ...plugin, hooks: {}, mcpServers: {} });
+  }
+  return [...byName.values()];
 }

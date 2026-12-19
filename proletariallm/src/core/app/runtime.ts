@@ -21,10 +21,14 @@ import {
   createSkillLookup,
   discoverMarkdownDefinitions,
   discoverSkills,
+  searchSkills,
+  splitSkills,
+  clip,
   type MarkdownDefinition,
   type SkillSource
 } from "@/runtime/skills";
-import { discoverPlugins, type LoadedPlugin } from "@/runtime/plugins";
+import { discoverExternalPlugins, discoverPlugins, type LoadedPlugin } from "@/runtime/plugins";
+import { resolvePath } from "@/runtime/tools/core/util";
 import { connectMcpServers, type McpClient, type McpServerConfig } from "@/runtime/mcp";
 import { loadSettings, type ProletariaSettings } from "@/config/settings";
 import { normalizeToolName, rulesFromStrings } from "@/policy/permissions";
@@ -36,6 +40,11 @@ import type { LocalStateRepository } from "@/persistence/storage";
 import type { AppConfig } from "@/config/defaults";
 import { asSessionId, type PermissionMode } from "@/shared/types";
 import type { SkillSummary } from "@/runtime/tools";
+
+/** Unter diesem Wert sind Treffer meist Zufall (ein einzelnes häufiges Wort). */
+const SUGGEST_MIN_SCORE = 6;
+/** Modellnamen aus Claude-Code-Agenten gibt es lokal nicht; dann gilt das Modell der Sitzung. */
+const CLAUDE_MODELS = /^(sonnet|opus|haiku|fable|claude)/i;
 
 export interface RuntimeConfigOverrides {
   providerId?: string;
@@ -108,7 +117,7 @@ function extensionSources(cwd: string, kind: "skills" | "agents" | "commands", p
   return [
     ...(includeClaude ? [{ dir: join(home, ".claude", kind), source: "user:.claude" }] : []),
     { dir: join(home, ".proletaria", kind), source: "user" },
-    ...plugins.map((p) => ({ dir: pluginDir(p), source: `plugin:${p.name}` })),
+    ...plugins.map((p) => ({ dir: pluginDir(p), source: `plugin:${p.name}`, prefix: kind === "skills" ? p.name : undefined })),
     ...(includeClaude ? [{ dir: join(cwd, ".claude", kind), source: "project:.claude" }] : []),
     { dir: join(cwd, ".proletaria", kind), source: "project" }
   ];
@@ -133,10 +142,16 @@ export async function createAppRuntime(
   };
 
   const includeClaude = settings.includeClaudeDirs !== false;
-  const plugins = await discoverPlugins(
+  const ownPlugins = await discoverPlugins(
     [join(homedir(), ".proletaria", "plugins"), join(cwd, ".proletaria", "plugins")],
     settings.enabledPlugins
   );
+  const externalPlugins = await discoverExternalPlugins(
+    (settings.pluginDirs ?? []).map((dir) => resolvePath(cwd, dir)),
+    settings.enabledPlugins,
+    settings.trustedPlugins
+  );
+  const plugins = [...externalPlugins.filter((p) => !ownPlugins.some((own) => own.name === p.name)), ...ownPlugins];
 
   // Hooks: Settings + Plugins + eingebauter Guard
   const hooks = new HookEngine();
@@ -150,6 +165,16 @@ export async function createAppRuntime(
   const skills = await discoverSkills(extensionSources(cwd, "skills", plugins, includeClaude));
   const agents = await discoverMarkdownDefinitions(extensionSources(cwd, "agents", plugins, includeClaude));
   const commands = await discoverMarkdownDefinitions(extensionSources(cwd, "commands", plugins, includeClaude));
+
+  // Nicht gelistete Skills: zur Eingabe passende vorschlagen, sonst erfährt das Modell nie von ihnen
+  const { searchable } = splitSkills(skills, settings.pinnedSkills);
+  if (searchable.length) {
+    hooks.register("UserPromptSubmit", ({ prompt }) => {
+      const hits = searchSkills(searchable, prompt ?? "", 4, SUGGEST_MIN_SCORE);
+      if (hits.length === 0) return undefined;
+      return { additionalContext: [`Vielleicht passende Skills (nur laden, wenn wirklich hilfreich):\n${hits.map((s) => `- ${s.name}: ${clip(s.description, 140)}`).join("\n")}`] };
+    });
+  }
 
   // MCP
   const mcpServers: Record<string, McpServerConfig> = { ...(settings.mcpServers ?? {}) };
@@ -177,6 +202,7 @@ export async function createAppRuntime(
   const systemPrompt = buildSystemPrompt({
     cwd: runtimeContext.cwd,
     skills,
+    pinnedSkills: settings.pinnedSkills,
     agents: [{ name: "general-purpose", description: "Allgemeiner Agent für Recherche und Umsetzung" }, ...agents],
     isGitRepository: runtimeContext.isGitRepository,
     append: settings.appendSystemPrompt,
@@ -199,7 +225,7 @@ export async function createAppRuntime(
       return `Unbekannter subagent_type ${subagentType}. Verfügbar: general-purpose, ${agents.map((a) => a.name).join(", ")}`;
     }
     const allowed = definition?.data.tools
-      ? new Set(definition.data.tools.split(",").map((t) => normalizeToolName(t.trim())))
+      ? new Set(definition.data.tools.replace(/[\[\]"']/g, "").split(",").map((t) => normalizeToolName(t.trim())))
       : undefined;
     const subTools = allTools.filter((t) => t.name !== "task" && (!allowed || allowed.has(t.name) || [...allowed].some((a) => t.name.startsWith(`${a}__`))));
     const subSession = createStore(createSessionState(asSessionId(crypto.randomUUID()), runtimeContext.cwd, runtimeContext.projectRoot));
@@ -210,7 +236,7 @@ export async function createAppRuntime(
       askUser: services.askUser,
       shellCwd: services.shellCwd
     });
-    const model = definition?.data.model && definition.data.model !== "inherit" ? definition.data.model : undefined;
+    const model = definition?.data.model && definition.data.model !== "inherit" && !CLAUDE_MODELS.test(definition.data.model) ? definition.data.model : undefined;
     const engine = new QueryEngine({
       provider: providerRegistry.get(appStore.getState().config.providerId),
       toolRegistry: createToolRegistry(subTools, { hooks }),
