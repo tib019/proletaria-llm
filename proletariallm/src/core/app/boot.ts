@@ -1,75 +1,74 @@
+import { createInterface, type Interface } from "node:readline/promises";
+import { stdin, stdout } from "node:process";
 import { formatHelpText, type CliArgs, startRepl } from "@/client/cli";
-import { QueryEngine } from "@/core/agent";
+import { attachTerminalPrompts, terminalEvents } from "@/client/cli/terminal";
 import { checkpointRuntime } from "@/persistence/session";
-import { createAppRuntime } from "./runtime";
+import { createAppRuntime, createEngineForRuntime, shutdownRuntime, type AppRuntime } from "./runtime";
 
-function printRuntimeSummary(runtime: Awaited<ReturnType<typeof createAppRuntime>>): void {
+function printRuntimeSummary(runtime: AppRuntime): void {
   const provider = runtime.providerRegistry.get(runtime.appStore.getState().config.providerId);
-  const messageCount = runtime.sessionStore.getState().messages.length;
-
+  const mcp = runtime.mcpClients.map((c) => `${c.name}${c.error ? " (Fehler)" : ` (${c.tools.length})`}`).join(", ") || "keine";
   const lines = [
-    "ProletariaLLM boot sequence initialized.",
-    `Resume mode: ${runtime.resumed ? "restored existing state" : "created fresh state"}`,
-    `Session initialized: ${runtime.sessionStore.getState().id}`,
-    `Working directory: ${runtime.runtimeContext.cwd}`,
-    `Provider online: ${provider.id}`,
-    `Tools online: ${runtime.toolRegistry.list().map((tool) => tool.name).join(", ")}`,
-    `Messages recorded: ${messageCount}`,
-    `State root: ${runtime.stateRepository.rootDir}`
+    "ProletariaLLM online.",
+    `Sitzung: ${runtime.sessionStore.getState().id} (${runtime.resumed ? "fortgesetzt" : "neu"})`,
+    `Verzeichnis: ${runtime.runtimeContext.cwd}`,
+    `Provider: ${provider.id} · Modell: ${runtime.appStore.getState().config.model}`,
+    `Rechte-Modus: ${runtime.appStore.getState().config.permissionMode}`,
+    `Tools: ${runtime.toolRegistry.list().length} · Skills: ${runtime.skills.length} · Hooks: ${runtime.hooks.count()} · Plugins: ${runtime.plugins.length} · MCP: ${mcp}`
   ];
-
-  for (const line of lines) {
-    console.log(line);
-  }
+  for (const line of lines) console.log(line);
 }
 
 export async function bootApp(args: CliArgs): Promise<void> {
-  const runtime = await createAppRuntime(process.cwd(), {
-    providerId: args.providerId,
-    model: args.model,
-    baseUrl: args.baseUrl,
-    apiKeyEnvVar: args.apiKeyEnvVar
-  });
-  const provider = runtime.providerRegistry.get(runtime.appStore.getState().config.providerId);
-  const engine = new QueryEngine({
-    provider,
-    toolRegistry: runtime.toolRegistry,
-    appStore: runtime.appStore,
-    sessionStore: runtime.sessionStore,
-    runtimeContext: runtime.runtimeContext
-  });
-
   if (args.help) {
     console.log(formatHelpText());
     return;
   }
 
-  if (args.probeProvider) {
-    printRuntimeSummary(runtime);
-    const probe = provider.probe ? await provider.probe() : {
-      ok: false,
-      message: "Selected provider does not implement probe()."
-    };
-    await checkpointRuntime(runtime);
-    console.log(`Provider probe: ${probe.ok ? "ok" : "failed"}`);
-    console.log(`Message: ${probe.message}`);
-    if (probe.details) {
-      console.log(`Details: ${JSON.stringify(probe.details)}`);
+  const runtime = await createAppRuntime(process.cwd(), {
+    providerId: args.providerId,
+    model: args.model,
+    baseUrl: args.baseUrl,
+    apiKeyEnvVar: args.apiKeyEnvVar,
+    permissionMode: args.permissionMode
+  });
+
+  const start = await runtime.hooks.run("SessionStart", {
+    session_id: runtime.sessionStore.getState().id,
+    cwd: runtime.runtimeContext.cwd,
+    source: runtime.resumed ? "resume" : "startup"
+  }, runtime.resumed ? "resume" : "startup");
+  if (start.additionalContext.length) runtime.systemPrompt += `\n\n# Sitzungskontext\n${start.additionalContext.join("\n")}`;
+
+  let readline: Interface | undefined;
+  try {
+    if (args.probeProvider) {
+      printRuntimeSummary(runtime);
+      const provider = runtime.providerRegistry.get(runtime.appStore.getState().config.providerId);
+      const probe = provider.probe ? await provider.probe() : { ok: false, message: "Provider ohne probe()." };
+      console.log(`Provider-Test: ${probe.ok ? "ok" : "fehlgeschlagen"} – ${probe.message}`);
+      if ("details" in probe && probe.details) console.log(JSON.stringify(probe.details));
+      return;
     }
-    return;
-  }
 
-  if (args.once && args.prompt) {
+    if (args.once && args.prompt) {
+      if (stdin.isTTY) {
+        readline = createInterface({ input: stdin, output: stdout });
+        attachTerminalPrompts(runtime, readline);
+      } else {
+        runtime.appStore.getState().permissionContext.shouldAvoidPermissionPrompts = true;
+      }
+      const engine = createEngineForRuntime(runtime, terminalEvents());
+      await engine.runTurn({ prompt: args.prompt });
+      process.stdout.write("\n");
+      return;
+    }
+
     printRuntimeSummary(runtime);
-    const turn = await engine.runTurn({
-      prompt: args.prompt
-    });
+    await startRepl(runtime);
+  } finally {
+    readline?.close();
     await checkpointRuntime(runtime);
-    console.log(`Assistant response: ${turn.assistantText}`);
-    return;
+    await shutdownRuntime(runtime);
   }
-
-  printRuntimeSummary(runtime);
-  await checkpointRuntime(runtime);
-  await startRepl(engine, runtime);
 }

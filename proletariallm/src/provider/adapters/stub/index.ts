@@ -67,10 +67,11 @@ export class StubProviderAdapter implements ProviderAdapter {
     if (request.allowTools && toolResults.length === 0) {
       yield {
         type: "tool_call",
-        toolName: "search_files",
+        toolName: "grep",
         toolCallId: crypto.randomUUID(),
         input: {
-          query: deriveSearchQuery(request)
+          pattern: deriveSearchQuery(request),
+          output_mode: "files_with_matches"
         }
       };
       yield {

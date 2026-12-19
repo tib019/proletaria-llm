@@ -4,7 +4,11 @@ import type { SessionState } from "./types";
 const LEGACY_BOOT_SYSTEM_PROMPT =
   "You are the early ProletariaLLM core. Stay concise and operational.";
 const LEGACY_BOOT_USER_PROMPT = "Bring the A3 migration checkpoint online.";
-const MAX_CONTEXT_MESSAGES = 6;
+/**
+ * Rückfallwert, wenn kein Budget übergeben wird. Der Agent-Loop rechnet das echte Budget aus dem
+ * Kontextfenster (core/agent/contextBudget.ts); 160.000 Zeichen hätten Ollamas Fenster weit überschritten.
+ */
+const DEFAULT_CONTEXT_CHARS = Number(process.env.PROLETARIA_CONTEXT_CHARS ?? 18_000);
 
 export function createSessionState(id: SessionId, cwd: string, projectRoot?: string): SessionState {
   const now = new Date().toISOString();
@@ -87,29 +91,102 @@ function isLegacyBootstrapMessage(message: RuntimeMessage): boolean {
   return false;
 }
 
-function createHistoryDigest(messages: RuntimeMessage[]): string {
-  const userPrompts = messages
-    .filter((message) => message.role === "user")
-    .flatMap((message) => message.parts)
-    .filter((part) => part.type === "text")
-    .map((part) => part.text)
-    .slice(-3);
+/** Höchstlänge der Verlaufszusammenfassung; sie geht als eigene Nachricht mit ins Budget. */
+export const DIGEST_MAX_CHARS = 3000;
 
-  const recentPrompts =
-    userPrompts.length > 0 ? ` Recent user prompts: ${userPrompts.join(" | ")}` : "";
-
-  return `Compacted ${messages.length} earlier messages from session history.${recentPrompts}`;
+function clip(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }
 
-export function compactSessionState(session: SessionState): SessionState {
-  const cleanedMessages = session.messages.filter((message) => !isLegacyBootstrapMessage(message));
+/**
+ * Deterministische Zusammenfassung der weggeschnittenen Nachrichten: Nutzerfragen, Antworten,
+ * aufgerufene Werkzeuge und deren Ergebnis – nicht nur die letzten Prompts.
+ */
+function createHistoryDigest(messages: RuntimeMessage[]): string {
+  const lines: string[] = [];
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (part.type === "text" && part.text.trim()) {
+        if (message.role === "user") lines.push(`Nutzer: ${clip(part.text, 200)}`);
+        else if (message.role === "assistant") lines.push(`Antwort: ${clip(part.text, 200)}`);
+      } else if (part.type === "tool_call") {
+        lines.push(`Werkzeug ${part.toolName}(${clip(JSON.stringify(part.input), 80)})`);
+      } else if (part.type === "tool_result") {
+        lines.push(`→ ${part.isError ? "Fehler" : "ok"}: ${clip(part.output, 120)}`);
+      }
+    }
+  }
+  return `[${messages.length} ältere Nachrichten zusammengefasst]\n${lines.join("\n")}`;
+}
 
-  if (cleanedMessages.length <= MAX_CONTEXT_MESSAGES) {
+/** Behält das Ende eines Textes, geschnitten an einer Zeilengrenze. */
+function keepTail(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const tail = text.slice(-max);
+  const newline = tail.indexOf("\n");
+  return newline >= 0 ? tail.slice(newline + 1) : tail;
+}
+
+const KEEP_HEAD = 400;
+const KEEP_TAIL = 200;
+
+function shortenOutput(output: string): string {
+  if (output.length <= KEEP_HEAD + KEEP_TAIL + 100) return output;
+  const dropped = output.length - KEEP_HEAD - KEEP_TAIL;
+  return `${output.slice(0, KEEP_HEAD)}\n…[gekürzt: ${dropped} Zeichen ausgelassen]…\n${output.slice(-KEEP_TAIL)}`;
+}
+
+/**
+ * Kürzt Tool-Ergebnisse (älteste zuerst) auf Anfang und Ende, bis der Verlauf ins Budget passt.
+ * Erst bleiben die letzten keepRecent Ergebnisse unangetastet; reicht das nicht, nur noch das letzte,
+ * notfalls auch das nicht. Jeder Aufruf behält dabei sein Ergebnis.
+ */
+export function shrinkToolResults(messages: RuntimeMessage[], budgetChars: number, keepRecent = 2): RuntimeMessage[] {
+  let total = messages.reduce((n, m) => n + messageChars(m), 0);
+  if (total <= budgetChars) return messages;
+  const toolIndexes = messages.map((m, i) => (m.role === "tool" ? i : -1)).filter((i) => i >= 0);
+  const result = [...messages];
+  for (const keep of [...new Set([keepRecent, 1, 0])]) {
+    const candidates = toolIndexes.slice(0, Math.max(0, toolIndexes.length - keep));
+    for (const i of candidates) {
+      if (total <= budgetChars) return result;
+      const before = messageChars(result[i]);
+      result[i] = {
+        ...result[i],
+        parts: result[i].parts.map((part) => (part.type === "tool_result" ? { ...part, output: shortenOutput(part.output) } : part))
+      } as RuntimeMessage;
+      total -= before - messageChars(result[i]);
+    }
+  }
+  return result;
+}
+
+function messageChars(message: RuntimeMessage): number {
+  return message.parts.reduce((n, part) => {
+    if (part.type === "text") return n + part.text.length;
+    if (part.type === "tool_result") return n + part.output.length;
+    return n + JSON.stringify(part.input).length + part.toolName.length;
+  }, 0);
+}
+
+export function needsCompaction(session: SessionState, budgetChars = DEFAULT_CONTEXT_CHARS): boolean {
+  return session.messages.reduce((n, m) => n + messageChars(m), 0) > budgetChars;
+}
+
+/**
+ * Kürzt den Verlauf auf das Zeichenbudget. Geschnitten wird nur an einer Nutzer-Nachricht,
+ * damit kein Tool-Ergebnis ohne seinen Tool-Aufruf übrig bleibt (sonst lehnt die API ab).
+ */
+export function compactSessionState(session: SessionState, budgetChars = DEFAULT_CONTEXT_CHARS): SessionState {
+  const cleanedMessages = session.messages.filter((message) => !isLegacyBootstrapMessage(message));
+  const total = cleanedMessages.reduce((n, m) => n + messageChars(m), 0);
+
+  if (total <= budgetChars) {
     return {
       ...replaceSessionMessages(session, cleanedMessages),
       context: {
         ...session.context,
-        historyDigest: undefined,
         lastCompactedAt:
           cleanedMessages.length !== session.messages.length
             ? new Date().toISOString()
@@ -118,14 +195,32 @@ export function compactSessionState(session: SessionState): SessionState {
     };
   }
 
-  const retainedMessages = cleanedMessages.slice(-MAX_CONTEXT_MESSAGES);
-  const compactedMessages = cleanedMessages.slice(0, -MAX_CONTEXT_MESSAGES);
+  // Die Zusammenfassung geht als eigene Nachricht mit – ihr Platz wird vorab abgezogen.
+  const historyBudget = Math.max(0, budgetChars - DIGEST_MAX_CHARS);
+  let kept = 0;
+  let cut = cleanedMessages.length;
+  for (let i = cleanedMessages.length - 1; i >= 0; i -= 1) {
+    kept += messageChars(cleanedMessages[i]);
+    if (kept > historyBudget) break;
+    if (cleanedMessages[i].role === "user") cut = i;
+  }
+  if (cut === cleanedMessages.length) {
+    const lastUser = cleanedMessages.map((m) => m.role).lastIndexOf("user");
+    cut = lastUser >= 0 ? lastUser : 0;
+  }
+
+  const retainedMessages = shrinkToolResults(cleanedMessages.slice(cut), historyBudget);
+  const compactedMessages = cleanedMessages.slice(0, cut);
+  if (compactedMessages.length === 0) {
+    return { ...replaceSessionMessages(session, retainedMessages), context: { ...session.context, lastCompactedAt: new Date().toISOString() } };
+  }
+  const previous = session.context.historyDigest ? `${session.context.historyDigest}\n` : "";
 
   return {
     ...replaceSessionMessages(session, retainedMessages),
     context: {
       ...session.context,
-      historyDigest: createHistoryDigest(compactedMessages),
+      historyDigest: keepTail(`${previous}${createHistoryDigest(compactedMessages)}`, DIGEST_MAX_CHARS),
       lastCompactedAt: new Date().toISOString()
     }
   };

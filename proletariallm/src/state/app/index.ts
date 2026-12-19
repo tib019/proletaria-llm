@@ -1,5 +1,5 @@
 import { createDefaultConfig } from "@/config/defaults";
-import { createPermissionContext } from "@/policy/permissions";
+import { createPermissionContext, normalizeToolName } from "@/policy/permissions";
 import type { AppState } from "./types";
 
 function buildPermissionContext(config: AppState["config"]) {
@@ -8,17 +8,17 @@ function buildPermissionContext(config: AppState["config"]) {
     alwaysAllowRules: config.permissionPresets.alwaysAllowTools.map((toolName) => ({
       source: "policySettings",
       ruleBehavior: "allow",
-      ruleValue: { toolName }
+      ruleValue: { toolName: normalizeToolName(toolName) }
     })),
     alwaysDenyRules: config.permissionPresets.alwaysDenyTools.map((toolName) => ({
       source: "policySettings",
       ruleBehavior: "deny",
-      ruleValue: { toolName }
+      ruleValue: { toolName: normalizeToolName(toolName) }
     })),
     alwaysAskRules: config.permissionPresets.alwaysAskTools.map((toolName) => ({
       source: "policySettings",
       ruleBehavior: "ask",
-      ruleValue: { toolName }
+      ruleValue: { toolName: normalizeToolName(toolName) }
     }))
   });
 }

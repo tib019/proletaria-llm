@@ -1,3 +1,26 @@
-export * from "./readFileTool";
-export * from "./searchFilesTool";
-export * from "./shellTool";
+import type { ToolDefinition } from "@/runtime/tools/contracts";
+import { askUserTool, skillTool, taskTool, todoWriteTool } from "./agentTools";
+import { bashOutputTool, bashTool, killShellTool } from "./bashTool";
+import { editTool, multiEditTool, notebookEditTool, readTool, writeTool } from "./fileTools";
+import { globTool, grepTool, lsTool } from "./searchTools";
+import { webFetchTool, webSearchTool } from "./webTools";
+
+export * from "./agentTools";
+export * from "./bashTool";
+export * from "./fileTools";
+export * from "./searchTools";
+export * from "./webTools";
+export { globToRegExp, resolvePath } from "./util";
+
+/** Das komplette Built-in-Set nach Vorbild von Claude Code (ADR-001). */
+export function createCoreTools(options: { includeTask?: boolean } = {}): ToolDefinition[] {
+  const tools: ToolDefinition[] = [
+    bashTool, bashOutputTool, killShellTool,
+    readTool, writeTool, editTool, multiEditTool, notebookEditTool,
+    globTool, grepTool, lsTool,
+    webFetchTool, webSearchTool,
+    todoWriteTool, askUserTool, skillTool
+  ];
+  if (options.includeTask !== false) tools.push(taskTool);
+  return tools;
+}

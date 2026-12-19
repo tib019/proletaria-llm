@@ -178,95 +178,143 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
   }
 
+  private buildBody(request: ProviderRequest, stream: boolean) {
+    const messages = toOpenAICompatibleMessages(request.messages);
+    if (request.systemPrompt) messages.unshift({ role: "system", content: request.systemPrompt });
+    const tools =
+      request.allowTools && request.tools && request.tools.length > 0
+        ? request.tools.map((tool) => ({
+            type: "function",
+            function: {
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.inputSchema ?? { type: "object", properties: {} }
+            }
+          }))
+        : undefined;
+    return JSON.stringify({ model: request.model, stream, messages, tools, tool_choice: tools ? "auto" : undefined });
+  }
+
+  private headers() {
+    return {
+      "content-type": "application/json",
+      ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
+      ...this.defaultHeaders
+    };
+  }
+
+  /** SSE-Streaming (ADR-008). PROLETARIA_STREAM=0 schaltet auf eine einzelne Antwort zurück. */
   async *stream(request: ProviderRequest): AsyncIterable<ProviderStreamEvent> {
+    if (process.env.PROLETARIA_STREAM === "0") {
+      yield* this.complete(request);
+      return;
+    }
     try {
       const response = await fetch(`${this.baseUrl}/chat/completions`, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
-          ...this.defaultHeaders
-        },
-        body: JSON.stringify({
-          model: request.model,
-          stream: false,
-          messages: toOpenAICompatibleMessages(request.messages),
-          tools:
-            request.allowTools && request.tools && request.tools.length > 0
-              ? request.tools.map((tool) => ({
-                  type: "function",
-                  function: {
-                    name: tool.name,
-                    description: tool.description,
-                    parameters:
-                      tool.inputSchema ?? {
-                        type: "object",
-                        properties: {}
-                      }
-                  }
-                }))
-              : undefined,
-          tool_choice: request.allowTools ? "auto" : undefined
-        })
+        headers: this.headers(),
+        body: this.buildBody(request, true)
       });
-
-      const data = (await response.json()) as OpenAICompatibleResponse;
-
-      if (!response.ok) {
-        yield {
-          type: "error",
-          message: data.error?.message ?? `Provider request failed with status ${response.status}.`
-        };
+      if (!response.ok || !response.body) {
+        const text = await response.text();
+        let message = `Provider request failed with status ${response.status}.`;
+        try { message = (JSON.parse(text) as OpenAICompatibleResponse).error?.message ?? message; } catch { /* Rohtext */ }
+        yield { type: "error", message };
         return;
       }
 
-      const message = data.choices?.[0]?.message;
-      if (!message) {
-        yield {
-          type: "error",
-          message: "Provider returned no message payload."
-        };
-        return;
-      }
-
-      if (message.tool_calls) {
-        for (const toolCall of message.tool_calls) {
-          let parsedArguments: Record<string, unknown> = {};
-
-          try {
-            parsedArguments = toolCall.function.arguments
-              ? (JSON.parse(toolCall.function.arguments) as Record<string, unknown>)
-              : {};
-          } catch {
-            parsedArguments = {
-              raw: toolCall.function.arguments
-            };
-          }
-
-          yield {
-            type: "tool_call",
-            toolName: toolCall.function.name,
-            toolCallId: toolCall.id,
-            input: parsedArguments
+      const calls = new Map<number, { id: string; name: string; args: string }>();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        buffer += decoder.decode(chunk, { stream: true });
+        let newline: number;
+        while ((newline = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          if (!line.startsWith("data:")) continue;
+          const data = line.slice(5).trim();
+          if (data === "[DONE]") continue;
+          let parsed: {
+            choices?: Array<{ delta?: {
+              content?: string | null;
+              reasoning?: string | null;
+              reasoning_content?: string | null;
+              tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>;
+            } }>;
+            error?: { message?: string };
           };
+          try { parsed = JSON.parse(data); } catch { continue; }
+          if (parsed.error) { yield { type: "error", message: parsed.error.message ?? "Stream-Fehler" }; return; }
+          const delta = parsed.choices?.[0]?.delta;
+          if (!delta) continue;
+          const reasoning = delta.reasoning ?? delta.reasoning_content;
+          if (reasoning) yield { type: "reasoning_delta", text: reasoning };
+          if (delta.content) yield { type: "text_delta", text: delta.content };
+          for (const tc of delta.tool_calls ?? []) {
+            const index = tc.index ?? calls.size;
+            const current = calls.get(index) ?? { id: "", name: "", args: "" };
+            if (tc.id) current.id = tc.id;
+            if (tc.function?.name) current.name += tc.function.name;
+            if (tc.function?.arguments) current.args += tc.function.arguments;
+            calls.set(index, current);
+          }
         }
       }
 
-      if (message.content) {
+      for (const call of [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => c)) {
         yield {
-          type: "text_delta",
-          text: message.content
+          type: "tool_call",
+          toolName: call.name,
+          toolCallId: call.id || `call_${crypto.randomUUID().slice(0, 8)}`,
+          input: parseArguments(call.args)
         };
       }
-
-      yield {
-        type: "completed"
-      };
+      yield { type: "completed" };
     } catch (error) {
-      yield {
-        type: "error",
-        message: error instanceof Error ? error.message : "OpenAI-compatible adapter failed."
-      };
+      yield { type: "error", message: error instanceof Error ? error.message : "OpenAI-compatible adapter failed." };
     }
+  }
+
+  private async *complete(request: ProviderRequest): AsyncIterable<ProviderStreamEvent> {
+    try {
+      const response = await fetch(`${this.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: this.headers(),
+        body: this.buildBody(request, false)
+      });
+      const data = (await response.json()) as OpenAICompatibleResponse;
+      if (!response.ok) {
+        yield { type: "error", message: data.error?.message ?? `Provider request failed with status ${response.status}.` };
+        return;
+      }
+      const message = data.choices?.[0]?.message;
+      if (!message) {
+        yield { type: "error", message: "Provider returned no message payload." };
+        return;
+      }
+      if (message.content) yield { type: "text_delta", text: message.content };
+      for (const toolCall of message.tool_calls ?? []) {
+        yield {
+          type: "tool_call",
+          toolName: toolCall.function.name,
+          toolCallId: toolCall.id,
+          input: parseArguments(toolCall.function.arguments)
+        };
+      }
+      yield { type: "completed" };
+    } catch (error) {
+      yield { type: "error", message: error instanceof Error ? error.message : "OpenAI-compatible adapter failed." };
+    }
+  }
+}
+
+function parseArguments(raw: string | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : { value: parsed };
+  } catch {
+    return { raw };
   }
 }

@@ -1,6 +1,7 @@
 import type { ProviderAdapter } from "@/provider/core/contracts";
 import type { RuntimeContext } from "@/core/context";
-import type { ToolRegistry } from "@/runtime/tools";
+import type { ToolRegistry, ToolExecutionResult, ToolServices } from "@/runtime/tools";
+import type { HookEngine } from "@/runtime/hooks";
 import type { Store } from "@/state/store";
 import type { AppState } from "@/state/app/types";
 import type { SessionState } from "@/state/session/types";
@@ -12,6 +13,17 @@ export interface AgentTurnInput {
 
 export interface AgentTurnResult {
   assistantText: string;
+  /** Anzahl Modell-Durchläufe in diesem Turn */
+  passes: number;
+  stoppedBy?: "end" | "max_turns" | "hook" | "error";
+}
+
+/** Rückmeldungen während eines Turns – fürs Terminal und für die Sprachausgabe (ADR-008). */
+export interface AgentEventSink {
+  onText?(text: string): void;
+  onReasoning?(text: string): void;
+  onToolStart?(toolName: string, input: Record<string, unknown>): void;
+  onToolEnd?(toolName: string, result: ToolExecutionResult): void;
 }
 
 export interface AgentExecutionContext {
@@ -20,4 +32,15 @@ export interface AgentExecutionContext {
   appStore: Store<AppState>;
   sessionStore: Store<SessionState>;
   runtimeContext: RuntimeContext;
+  services?: ToolServices;
+  hooks?: HookEngine;
+  systemPrompt?: string;
+  /** Standard 100; Claude Code hat kein festes Limit, eine Obergrenze schützt vor Endlosschleifen */
+  maxTurns?: number;
+  events?: AgentEventSink;
+  /** Modell für diesen Agenten (Subagent oder Router), sonst config.model */
+  model?: string;
+  isSubagent?: boolean;
+  /** Kontextfenster des Modells in Tokens (num_ctx); sonst PROLETARIA_CONTEXT_TOKENS bzw. 8192 */
+  contextTokens?: number;
 }

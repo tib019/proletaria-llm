@@ -8,7 +8,8 @@
     "dev": "bun run src/main.ts",
     "start": "bun run src/main.ts",
     "check": "tsc --noEmit",
-    "cli": "tsx src/main.ts"
+    "cli": "tsx src/main.ts",
+    "test": "bun test"
   },
   "devDependencies": {
     "@types/bun": "^1.2.13",

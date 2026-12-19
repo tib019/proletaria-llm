@@ -29,9 +29,9 @@ export function createDefaultConfig(): AppConfig {
       }
     },
     permissionPresets: {
-      alwaysAllowTools: ["read_file", "search_files"],
+      alwaysAllowTools: [],
       alwaysDenyTools: [],
-      alwaysAskTools: ["shell"]
+      alwaysAskTools: []
     }
   };
 }

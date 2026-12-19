@@ -12,11 +12,17 @@
 
 Frühe Aufbauphase. Vorhanden sind:
 
-- Agentenkern mit REPL und Einmal-Modus
+- Agentenkern mit REPL und Einmal-Modus, Agent-Loop bis zu 100 Durchläufe, Streaming (SSE)
 - Provider-Schicht: `stub-local` (Test) und `openai-compatible` (Ollama, llama.cpp, entfernte APIs)
-- Tools: `read_file`, `search_files`, `shell`
-- Permission Layer (`read_file`/`search_files` erlaubt, `shell` fragt nach)
+- Komplettes Tool-Set nach Vorbild Claude Code: bash, read, write, edit, multi_edit, notebook_edit,
+  glob, grep, ls, web_fetch, web_search, todo_write, task (Subagenten), ask_user, skill, MCP
+- Hooks, Skills, Subagenten, Slash-Befehle, Plugins und MCP im Claude-Code-Format
+- Argumentbasierte Rechte (`bash(git push:*)`, `edit(/etc/**)`) und Sicherheits-Guard
 - Persistenz und Resume in `.proletaria/` im Arbeitsordner
+
+Referenz: [`docs/assistant/TOOLS.md`](../docs/assistant/TOOLS.md) · Plan: [`docs/assistant/CONTEXT.md`](../docs/assistant/CONTEXT.md)
+
+Tests: `bun test`
 
 ## Kurzstart
 
@@ -72,6 +78,9 @@ Ohne die Option startet die REPL.
 | `PROLETARIA_BASE_URL` | Base-URL der OpenAI-kompatiblen API | `http://localhost:11434/v1` |
 | `PROLETARIA_API_KEY_ENV` | Name der Variable, die den API-Key enthält | `PROLETARIA_API_KEY` |
 | `PROLETARIA_API_KEY` | API-Key (lokal beliebig, z. B. `dummy`) | – |
+| `PROLETARIA_CONTEXT_TOKENS` | Kontextfenster des Modells in Tokens, muss zum Server passen (siehe unten) | `8192` |
+| `PROLETARIA_OUTPUT_RESERVE_TOKENS` | Platz, der für die Antwort frei bleibt | `1536` |
+| `PROLETARIA_CONTEXT_CHARS` | hartes Zeichenbudget für den Verlauf, überschreibt die Rechnung | – |
 
 ```bash
 # Linux/macOS
@@ -119,3 +128,21 @@ npm run check   # TypeScript-Typprüfung (tsc --noEmit)
 
 - Modellwahl und AMD-Einrichtung: `PROLETARIA/docs/guides/LOKALE_MODELLE_RX9070XT.md`
 - Planung: `../PROLETARIALLM_*.md`
+
+## Kontextfenster
+
+Ollama und llama.cpp schneiden einen Prompt, der größer als ihr Kontextfenster ist, **ohne Fehlermeldung** ab. Der Agent rechnet sein Verlaufsbudget deshalb aus dem Fenster:
+
+```
+Verlauf (Zeichen) = (Fenster − System-Prompt und Tool-Schemas − Antwortreserve) × 3
+```
+
+System-Prompt und die eingebauten Tool-Schemas belegen allein schon gut 10.000 Zeichen (etwa 3.500 Tokens).
+
+Das Fenster muss an **zwei** Stellen gleich eingestellt sein:
+
+1. **Beim Server.** Ollama: `PARAMETER num_ctx 8192` in der `Modelfile` (die OpenAI-kompatible Schnittstelle nimmt `num_ctx` nicht pro Anfrage an) oder `OLLAMA_CONTEXT_LENGTH`. llama.cpp: `--ctx-size`.
+2. **Beim Agenten.** `PROLETARIA_CONTEXT_TOKENS` oder `contextTokens` in den Settings.
+
+8192 ist ein vorsichtiger Standard für das 27B-Modell in Q3 (14 GB) auf einer 16-GB-Karte. Ob es passt, zeigt `ollama ps`: Steht dort nicht `100% GPU`, ist das Fenster zu groß. Mehr Platz schafft Ollama mit `OLLAMA_FLASH_ATTENTION=1` und `OLLAMA_KV_CACHE_TYPE=q8_0`. Für das MoE-Modell über llama.cpp mit ≥ 60K Kontext entsprechend höher setzen, zum Beispiel `PROLETARIA_CONTEXT_TOKENS=60000`.
+

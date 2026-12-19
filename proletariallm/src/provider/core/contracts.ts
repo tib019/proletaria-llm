@@ -50,6 +50,10 @@ export type ProviderStreamEvent =
       input: Record<string, unknown>;
     }
   | {
+      type: "reasoning_delta";
+      text: string;
+    }
+  | {
       type: "completed";
     }
   | {

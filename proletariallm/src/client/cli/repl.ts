@@ -1,66 +1,84 @@
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import type { QueryEngine } from "@/core/agent";
-import type { AppRuntime } from "@/core/app/runtime";
+import { createEngineForRuntime, type AppRuntime } from "@/core/app/runtime";
 import { checkpointRuntime } from "@/persistence/session";
+import { PERMISSION_MODES, asSessionId, type PermissionMode } from "@/shared/types";
+import { createSessionState } from "@/state/session";
+import { attachTerminalPrompts, terminalEvents } from "./terminal";
 
-function printBanner(runtime: AppRuntime): void {
-  const lines = [
-    "ProletariaLLM REPL online.",
-    `Session: ${runtime.sessionStore.getState().id}`,
-    `Resume: ${runtime.resumed ? "restored" : "fresh"}`,
-    `Tools: ${runtime.toolRegistry.list().map((tool) => tool.name).join(", ")}`,
-    'Commands: /help, /status, /exit'
-  ];
+const HELP = [
+  "/status            Sitzung, Modell, Modus",
+  "/tools             alle Tools",
+  "/skills /agents    Skills und Subagenten",
+  "/hooks /plugins /mcp",
+  "/todos             aktuelle Aufgabenliste",
+  "/mode <modus>      " + PERMISSION_MODES.join(" | "),
+  "/clear             neue Sitzung",
+  "/exit              beenden",
+  "/<befehl> [args]   eigener Befehl aus commands/*.md"
+].join("\n");
 
-  for (const line of lines) {
-    console.log(line);
-  }
-}
-
-async function runPrompt(
-  engine: QueryEngine,
-  runtime: AppRuntime,
-  prompt: string
-): Promise<void> {
-  const result = await engine.runTurn({ prompt });
-  await checkpointRuntime(runtime);
-  console.log(`\n${result.assistantText}\n`);
-}
-
-export async function startRepl(engine: QueryEngine, runtime: AppRuntime): Promise<void> {
-  printBanner(runtime);
-
+export async function startRepl(runtime: AppRuntime): Promise<void> {
   const readline = createInterface({ input, output });
+  attachTerminalPrompts(runtime, readline);
+  const engine = createEngineForRuntime(runtime, terminalEvents());
+  console.log("Befehle: /help\n");
 
   try {
     while (true) {
-      const raw = await readline.question("proletaria> ");
-      const prompt = raw.trim();
+      const raw = (await readline.question("proletaria> ")).trim();
+      if (!raw) continue;
 
-      if (!prompt) {
-        continue;
+      if (raw.startsWith("/")) {
+        const [cmd, ...rest] = raw.slice(1).split(/\s+/);
+        const arg = rest.join(" ");
+        const state = runtime.appStore.getState();
+        switch (cmd) {
+          case "exit": case "quit": return;
+          case "help": console.log(HELP); continue;
+          case "status": {
+            const s = runtime.sessionStore.getState();
+            console.log(`Sitzung ${s.id} · ${s.messages.length} Nachrichten · Modell ${state.config.model} · Modus ${state.permissionContext.mode}`);
+            continue;
+          }
+          case "tools": console.log(runtime.toolRegistry.list().map((t) => `${t.name} [${t.dangerLevel}]`).join("\n")); continue;
+          case "skills": console.log(runtime.skills.map((s) => `${s.name} (${s.source}) – ${s.description}`).join("\n") || "keine"); continue;
+          case "agents": console.log(runtime.agents.map((a) => `${a.name} (${a.source}) – ${a.description}`).join("\n") || "nur general-purpose"); continue;
+          case "hooks": console.log(`${runtime.hooks.count()} Hooks aktiv (inkl. Guard: ${runtime.settings.guard?.enabled !== false ? "an" : "aus"})`); continue;
+          case "plugins": console.log(runtime.plugins.map((p) => `${p.name} ${p.version ?? ""} – ${p.root}`).join("\n") || "keine"); continue;
+          case "mcp": console.log(runtime.mcpClients.map((c) => `${c.name}: ${c.error ? `Fehler – ${c.error}` : c.tools.map((t) => t.name).join(", ")}`).join("\n") || "keine"); continue;
+          case "todos": console.log(runtime.services.todos.map((t) => `[${t.status}] ${t.content}`).join("\n") || "leer"); continue;
+          case "mode":
+            if (PERMISSION_MODES.includes(arg as PermissionMode)) {
+              runtime.appStore.updateState((s) => ({ ...s, config: { ...s.config, permissionMode: arg as PermissionMode }, permissionContext: { ...s.permissionContext, mode: arg as PermissionMode } }));
+              console.log(`Modus: ${arg}`);
+            } else console.log(`Modi: ${PERMISSION_MODES.join(", ")}`);
+            continue;
+          case "clear":
+            runtime.sessionStore.setState(createSessionState(asSessionId(crypto.randomUUID()), runtime.runtimeContext.cwd, runtime.runtimeContext.projectRoot));
+            runtime.services.readFiles.clear();
+            runtime.services.todos = [];
+            console.log("Neue Sitzung.");
+            continue;
+          default: {
+            const command = runtime.commands.find((c) => c.name === cmd);
+            if (!command) { console.log(`Unbekannter Befehl /${cmd}. /help`); continue; }
+            const prompt = command.body.includes("$ARGUMENTS") ? command.body.replaceAll("$ARGUMENTS", arg) : `${command.body}\n\n${arg}`.trim();
+            await engine.runTurn({ prompt });
+            process.stdout.write("\n\n");
+            await checkpointRuntime(runtime);
+            continue;
+          }
+        }
       }
 
-      if (prompt === "/exit") {
-        console.log("Session closed.");
-        break;
+      try {
+        await engine.runTurn({ prompt: raw });
+      } catch (error) {
+        console.log(`\n[Fehler] ${error instanceof Error ? error.message : error}`);
       }
-
-      if (prompt === "/help") {
-        console.log("Commands: /help, /status, /exit");
-        continue;
-      }
-
-      if (prompt === "/status") {
-        const session = runtime.sessionStore.getState();
-        console.log(`Session: ${session.id}`);
-        console.log(`Messages: ${session.messages.length}`);
-        console.log(`Last update: ${session.context.lastUpdatedAt}`);
-        continue;
-      }
-
-      await runPrompt(engine, runtime, prompt);
+      process.stdout.write("\n\n");
+      await checkpointRuntime(runtime);
     }
   } finally {
     readline.close();

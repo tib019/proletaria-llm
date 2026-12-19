@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import type { PermissionContext } from "@/shared/types";
 
 export type ToolName = string;
@@ -15,10 +16,64 @@ export interface ToolExecutionResult<TData = unknown> {
   observations?: string[];
 }
 
+export interface BackgroundShell {
+  id: string;
+  command: string;
+  child: ChildProcess;
+  output: string;
+  readOffset: number;
+  exitCode: number | null;
+  startedAt: string;
+}
+
+export interface TodoItem {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+  activeForm?: string;
+}
+
+export interface SkillSummary {
+  name: string;
+  description: string;
+  path: string;
+  source: string;
+}
+
+export interface SkillLookup {
+  list(): SkillSummary[];
+  load(name: string): Promise<{ summary: SkillSummary; body: string } | undefined>;
+}
+
+export interface SubagentRequest {
+  description: string;
+  prompt: string;
+  subagentType?: string;
+}
+
+/**
+ * Laufzeitdienste, die über einzelne Tool-Aufrufe hinweg Zustand halten
+ * (gelesene Dateien, Shell-Verzeichnis, Hintergrund-Shells, Todos) oder
+ * mit dem Menschen bzw. weiteren Agenten sprechen.
+ */
+export interface ToolServices {
+  /** absoluter Pfad → mtimeMs beim letzten Lesen (Read-before-Edit wie Claude Code) */
+  readFiles: Map<string, number>;
+  /** Arbeitsverzeichnis der Shell, bleibt über `bash`-Aufrufe erhalten */
+  shellCwd?: string;
+  shells: Map<string, BackgroundShell>;
+  todos: TodoItem[];
+  skills?: SkillLookup;
+  askUser?: (question: string, options?: string[]) => Promise<string>;
+  askPermission?: (toolName: string, input: Record<string, unknown>, reason: string) => Promise<boolean>;
+  runSubagent?: (request: SubagentRequest) => Promise<string>;
+  webSearchUrl?: string;
+}
+
 export interface ToolInvocationContext {
   cwd: string;
   sessionId: string;
   permissionContext: PermissionContext;
+  services: ToolServices;
 }
 
 export interface ToolDefinition<TInput = Record<string, unknown>, TOutput = unknown> {
@@ -26,9 +81,21 @@ export interface ToolDefinition<TInput = Record<string, unknown>, TOutput = unkn
   description: string;
   dangerLevel: ToolDangerLevel;
   inputSchema?: Record<string, unknown>;
+  /** Wert, gegen den argumentbasierte Regeln wie `bash(git push:*)` geprüft werden */
+  permissionTarget?: (input: TInput, context: ToolInvocationContext) => string | undefined;
+  /** true = ändert nichts (darf im Plan-Modus laufen) */
+  readOnly?: boolean;
   execute: (
     input: TInput,
     context: ToolInvocationContext
   ) => Promise<ToolExecutionResult<TOutput>>;
 }
 
+export function createToolServices(partial: Partial<ToolServices> = {}): ToolServices {
+  return {
+    readFiles: new Map(),
+    shells: new Map(),
+    todos: [],
+    ...partial
+  };
+}

@@ -1,19 +1,48 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { createAppState } from "@/state/app";
 import { createSessionState } from "@/state/session";
 import { createStore } from "@/state/store";
 import { createRuntimeContext } from "@/core/context";
 import { OpenAICompatibleAdapter, StubProviderAdapter } from "@/provider/adapters";
 import { createProviderRegistry } from "@/provider/registry";
-import { createToolRegistry, readFileTool, searchFilesTool, shellTool } from "@/runtime/tools";
+import {
+  createCoreTools,
+  createToolRegistry,
+  createToolServices,
+  type ToolDefinition,
+  type ToolRegistry,
+  type ToolServices
+} from "@/runtime/tools";
+import { HookEngine, destructiveActionGuard } from "@/runtime/hooks";
+import { killTree } from "@/runtime/tools/core/bashTool";
+import {
+  createSkillLookup,
+  discoverMarkdownDefinitions,
+  discoverSkills,
+  type MarkdownDefinition,
+  type SkillSource
+} from "@/runtime/skills";
+import { discoverPlugins, type LoadedPlugin } from "@/runtime/plugins";
+import { connectMcpServers, type McpClient, type McpServerConfig } from "@/runtime/mcp";
+import { loadSettings, type ProletariaSettings } from "@/config/settings";
+import { normalizeToolName, rulesFromStrings } from "@/policy/permissions";
+import { buildSystemPrompt } from "@/core/agent/systemPrompt";
+import { QueryEngine } from "@/core/agent/queryEngine";
 import { loadOrCreateRuntimeState } from "@/persistence/session";
 import type { LocalStateRepository } from "@/persistence/storage";
 import type { AppConfig } from "@/config/defaults";
+import { asSessionId, type PermissionMode } from "@/shared/types";
+import type { SkillSummary } from "@/runtime/tools";
 
 export interface RuntimeConfigOverrides {
   providerId?: string;
   model?: string;
   baseUrl?: string;
   apiKeyEnvVar?: string;
+  permissionMode?: PermissionMode;
+  voice?: boolean;
 }
 
 export interface AppRuntime {
@@ -21,58 +50,219 @@ export interface AppRuntime {
   sessionStore: ReturnType<typeof createStore<ReturnType<typeof createSessionState>>>;
   runtimeContext: ReturnType<typeof createRuntimeContext>;
   providerRegistry: ReturnType<typeof createProviderRegistry>;
-  toolRegistry: ReturnType<typeof createToolRegistry>;
+  toolRegistry: ToolRegistry;
   stateRepository: LocalStateRepository;
   resumed: boolean;
+  settings: ProletariaSettings;
+  hooks: HookEngine;
+  services: ToolServices;
+  systemPrompt: string;
+  skills: SkillSummary[];
+  agents: MarkdownDefinition[];
+  commands: MarkdownDefinition[];
+  plugins: LoadedPlugin[];
+  mcpClients: McpClient[];
+  maxTurns: number;
+  contextTokens?: number;
 }
 
 function applyRuntimeConfigOverrides(
   config: AppConfig,
+  settings: ProletariaSettings,
   overrides?: RuntimeConfigOverrides
 ): AppConfig {
-  if (!overrides) {
-    return config;
-  }
-
   return {
     ...config,
-    providerId: overrides.providerId ?? config.providerId,
-    model: overrides.model ?? config.model,
+    providerId: overrides?.providerId ?? config.providerId,
+    model: overrides?.model ?? settings.model ?? config.model,
+    permissionMode: overrides?.permissionMode ?? settings.permissions?.defaultMode ?? config.permissionMode,
     providerSettings: {
       ...config.providerSettings,
       openaiCompatible: {
         ...config.providerSettings.openaiCompatible,
-        baseUrl: overrides.baseUrl ?? config.providerSettings.openaiCompatible.baseUrl,
-        apiKeyEnvVar:
-          overrides.apiKeyEnvVar ?? config.providerSettings.openaiCompatible.apiKeyEnvVar
+        baseUrl: overrides?.baseUrl ?? config.providerSettings.openaiCompatible.baseUrl,
+        apiKeyEnvVar: overrides?.apiKeyEnvVar ?? config.providerSettings.openaiCompatible.apiKeyEnvVar
       }
     }
   };
+}
+
+function findGitRoot(cwd: string): string | undefined {
+  let dir = cwd;
+  for (;;) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+/** Quellen in aufsteigender Priorität: Nutzer < Plugins < Projekt. */
+function extensionSources(cwd: string, kind: "skills" | "agents" | "commands", plugins: LoadedPlugin[], includeClaude: boolean): SkillSource[] {
+  const home = homedir();
+  const pluginDir = (p: LoadedPlugin) => (kind === "skills" ? p.skillsDir : kind === "agents" ? p.agentsDir : p.commandsDir);
+  return [
+    ...(includeClaude ? [{ dir: join(home, ".claude", kind), source: "user:.claude" }] : []),
+    { dir: join(home, ".proletaria", kind), source: "user" },
+    ...plugins.map((p) => ({ dir: pluginDir(p), source: `plugin:${p.name}` })),
+    ...(includeClaude ? [{ dir: join(cwd, ".claude", kind), source: "project:.claude" }] : []),
+    { dir: join(cwd, ".proletaria", kind), source: "project" }
+  ];
 }
 
 export async function createAppRuntime(
   cwd: string,
   overrides?: RuntimeConfigOverrides
 ): Promise<AppRuntime> {
+  const settings = await loadSettings(cwd);
+  for (const [key, value] of Object.entries(settings.env ?? {})) process.env[key] ??= value;
+
   const { appState, sessionState, repository, resumed } = await loadOrCreateRuntimeState(cwd);
-  const resolvedConfig = applyRuntimeConfigOverrides(appState.config, overrides);
-  const openAICompatibleApiKey =
-    process.env[resolvedConfig.providerSettings.openaiCompatible.apiKeyEnvVar];
+  const resolvedConfig = applyRuntimeConfigOverrides(appState.config, settings, overrides);
   appState.config = resolvedConfig;
+  appState.permissionContext = {
+    ...appState.permissionContext,
+    mode: resolvedConfig.permissionMode,
+    alwaysAllowRules: [...appState.permissionContext.alwaysAllowRules, ...rulesFromStrings(settings.permissions?.allow, "allow", "userSettings")],
+    alwaysDenyRules: [...appState.permissionContext.alwaysDenyRules, ...rulesFromStrings(settings.permissions?.deny, "deny", "userSettings")],
+    alwaysAskRules: [...appState.permissionContext.alwaysAskRules, ...rulesFromStrings(settings.permissions?.ask, "ask", "userSettings")]
+  };
+
+  const includeClaude = settings.includeClaudeDirs !== false;
+  const plugins = await discoverPlugins(
+    [join(homedir(), ".proletaria", "plugins"), join(cwd, ".proletaria", "plugins")],
+    settings.enabledPlugins
+  );
+
+  // Hooks: Settings + Plugins + eingebauter Guard
+  const hooks = new HookEngine();
+  for (const [event, matchers] of Object.entries(settings.hooks ?? {})) hooks.add(event as never, matchers ?? []);
+  for (const plugin of plugins) {
+    for (const [event, matchers] of Object.entries(plugin.hooks)) hooks.add(event as never, matchers ?? []);
+  }
+  if (settings.guard?.enabled !== false) hooks.register("PreToolUse", destructiveActionGuard, "bash|write|edit|multi_edit");
+
+  // Skills, Agents, Commands
+  const skills = await discoverSkills(extensionSources(cwd, "skills", plugins, includeClaude));
+  const agents = await discoverMarkdownDefinitions(extensionSources(cwd, "agents", plugins, includeClaude));
+  const commands = await discoverMarkdownDefinitions(extensionSources(cwd, "commands", plugins, includeClaude));
+
+  // MCP
+  const mcpServers: Record<string, McpServerConfig> = { ...(settings.mcpServers ?? {}) };
+  for (const plugin of plugins) Object.assign(mcpServers, plugin.mcpServers);
+  const mcpClients = await connectMcpServers(mcpServers, cwd);
+  const mcpTools = mcpClients.flatMap((c) => c.toToolDefinitions());
+
+  const gitRoot = findGitRoot(cwd);
+  const runtimeContext = { ...createRuntimeContext(cwd, gitRoot), isGitRepository: Boolean(gitRoot) };
+  const appStore = createStore(appState);
+  const sessionStore = createStore(sessionState);
+
+  const providerRegistry = createProviderRegistry([
+    new StubProviderAdapter(),
+    new OpenAICompatibleAdapter({
+      baseUrl: resolvedConfig.providerSettings.openaiCompatible.baseUrl,
+      apiKey: process.env[resolvedConfig.providerSettings.openaiCompatible.apiKeyEnvVar]
+    })
+  ]);
+
+  const allTools: ToolDefinition[] = [...createCoreTools(), ...mcpTools];
+  const toolRegistry = createToolRegistry(allTools, { hooks });
+  const maxTurns = settings.maxTurns ?? 100;
+
+  const systemPrompt = buildSystemPrompt({
+    cwd: runtimeContext.cwd,
+    skills,
+    agents: [{ name: "general-purpose", description: "Allgemeiner Agent für Recherche und Umsetzung" }, ...agents],
+    isGitRepository: runtimeContext.isGitRepository,
+    append: settings.appendSystemPrompt,
+    voice: overrides?.voice
+  });
+
+  const services = createToolServices({
+    skills: createSkillLookup(skills),
+    webSearchUrl: settings.searxngUrl
+  });
+
+  // Subagenten: frischer Kontext, eigenes Tool-Set ohne task (keine Rekursion), gleiche Hooks und Rechte
+  services.runSubagent = async ({ prompt, subagentType }) => {
+    const definition = subagentType && subagentType !== "general-purpose"
+      ? agents.find((a) => a.name === subagentType)
+      : undefined;
+    if (subagentType && subagentType !== "general-purpose" && !definition) {
+      return `Unbekannter subagent_type ${subagentType}. Verfügbar: general-purpose, ${agents.map((a) => a.name).join(", ")}`;
+    }
+    const allowed = definition?.data.tools
+      ? new Set(definition.data.tools.split(",").map((t) => normalizeToolName(t.trim())))
+      : undefined;
+    const subTools = allTools.filter((t) => t.name !== "task" && (!allowed || allowed.has(t.name) || [...allowed].some((a) => t.name.startsWith(`${a}__`))));
+    const subSession = createStore(createSessionState(asSessionId(crypto.randomUUID()), runtimeContext.cwd, runtimeContext.projectRoot));
+    const subServices = createToolServices({
+      skills: services.skills,
+      webSearchUrl: services.webSearchUrl,
+      askPermission: services.askPermission,
+      askUser: services.askUser,
+      shellCwd: services.shellCwd
+    });
+    const model = definition?.data.model && definition.data.model !== "inherit" ? definition.data.model : undefined;
+    const engine = new QueryEngine({
+      provider: providerRegistry.get(appStore.getState().config.providerId),
+      toolRegistry: createToolRegistry(subTools, { hooks }),
+      appStore,
+      sessionStore: subSession,
+      runtimeContext,
+      services: subServices,
+      hooks,
+      systemPrompt: [systemPrompt, definition?.body ?? "Du bist ein Subagent. Erledige die Aufgabe vollständig und schließe mit einem knappen Bericht der Ergebnisse ab."].join("\n\n"),
+      maxTurns,
+      contextTokens: settings.contextTokens,
+      model,
+      isSubagent: true
+    });
+    const result = await engine.runTurn({ prompt });
+    return result.assistantText;
+  };
 
   return {
-    appStore: createStore(appState),
-    sessionStore: createStore(sessionState),
-    runtimeContext: createRuntimeContext(cwd),
-    providerRegistry: createProviderRegistry([
-      new StubProviderAdapter(),
-      new OpenAICompatibleAdapter({
-        baseUrl: resolvedConfig.providerSettings.openaiCompatible.baseUrl,
-        apiKey: openAICompatibleApiKey
-      })
-    ]),
-    toolRegistry: createToolRegistry([shellTool, readFileTool, searchFilesTool]),
+    appStore,
+    sessionStore,
+    runtimeContext,
+    providerRegistry,
+    toolRegistry,
     stateRepository: repository,
-    resumed
+    resumed,
+    settings,
+    hooks,
+    services,
+    systemPrompt,
+    skills,
+    agents,
+    commands,
+    plugins,
+    mcpClients,
+    maxTurns,
+    contextTokens: settings.contextTokens
   };
+}
+
+export function createEngineForRuntime(runtime: AppRuntime, events?: import("@/core/agent/types").AgentEventSink): QueryEngine {
+  return new QueryEngine({
+    provider: runtime.providerRegistry.get(runtime.appStore.getState().config.providerId),
+    toolRegistry: runtime.toolRegistry,
+    appStore: runtime.appStore,
+    sessionStore: runtime.sessionStore,
+    runtimeContext: runtime.runtimeContext,
+    services: runtime.services,
+    hooks: runtime.hooks,
+    systemPrompt: runtime.systemPrompt,
+    maxTurns: runtime.maxTurns,
+    contextTokens: runtime.contextTokens,
+    events
+  });
+}
+
+export async function shutdownRuntime(runtime: AppRuntime): Promise<void> {
+  await runtime.hooks.run("SessionEnd", { session_id: runtime.sessionStore.getState().id, cwd: runtime.runtimeContext.cwd });
+  for (const shell of runtime.services.shells.values()) if (shell.exitCode === null) killTree(shell.child);
+  for (const client of runtime.mcpClients) client.close();
 }

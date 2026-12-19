@@ -85,3 +85,16 @@ export function createToolResultMessage(
     }
   ], metadata) as ToolMessage;
 }
+
+/** Eine Assistenten-Nachricht mit Text und beliebig vielen Tool-Aufrufen (ein Modell-Durchlauf). */
+export function createAssistantTurnMessage(
+  sessionId: SessionId,
+  text: string,
+  toolCalls: Array<{ toolName: string; toolCallId: string; input: Record<string, unknown> }>,
+  metadata?: RuntimeMessage["metadata"]
+): AssistantMessage {
+  const parts: MessageContentPart[] = [];
+  if (text) parts.push({ type: "text", text });
+  for (const call of toolCalls) parts.push({ type: "tool_call", ...call });
+  return createBaseMessage("assistant", sessionId, parts, metadata) as AssistantMessage;
+}
