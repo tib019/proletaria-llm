@@ -31,6 +31,7 @@ interface OpenAICompatibleMessage {
 
 interface OpenAICompatibleResponse {
   choices?: Array<{
+    finish_reason?: string | null;
     message?: {
       content?: string | null;
       tool_calls?: OpenAICompatibleToolCall[];
@@ -192,7 +193,15 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             }
           }))
         : undefined;
-    return JSON.stringify({ model: request.model, stream, messages, tools, tool_choice: tools ? "auto" : undefined });
+    return JSON.stringify({
+      model: request.model,
+      stream,
+      messages,
+      tools,
+      tool_choice: tools ? "auto" : undefined,
+      max_tokens: request.maxOutputTokens,
+      reasoning_effort: request.reasoning === "off" ? "none" : undefined
+    });
   }
 
   private headers() {
@@ -226,6 +235,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       const calls = new Map<number, { id: string; name: string; args: string }>();
       const decoder = new TextDecoder();
       let buffer = "";
+      let finishReason: string | undefined;
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
         buffer += decoder.decode(chunk, { stream: true });
         let newline: number;
@@ -236,7 +246,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           const data = line.slice(5).trim();
           if (data === "[DONE]") continue;
           let parsed: {
-            choices?: Array<{ delta?: {
+            choices?: Array<{ finish_reason?: string | null; delta?: {
               content?: string | null;
               reasoning?: string | null;
               reasoning_content?: string | null;
@@ -246,6 +256,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           };
           try { parsed = JSON.parse(data); } catch { continue; }
           if (parsed.error) { yield { type: "error", message: parsed.error.message ?? "Stream-Fehler" }; return; }
+          finishReason = parsed.choices?.[0]?.finish_reason ?? finishReason;
           const delta = parsed.choices?.[0]?.delta;
           if (!delta) continue;
           const reasoning = delta.reasoning ?? delta.reasoning_content;
@@ -263,6 +274,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       }
 
       for (const call of [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => c)) {
+        if (finishReason === "length" && !isCompleteJson(call.args)) continue;
         yield {
           type: "tool_call",
           toolName: call.name,
@@ -270,7 +282,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           input: parseArguments(call.args)
         };
       }
-      yield { type: "completed" };
+      yield { type: "completed", finishReason };
     } catch (error) {
       yield { type: "error", message: error instanceof Error ? error.message : "OpenAI-compatible adapter failed." };
     }
@@ -288,6 +300,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         yield { type: "error", message: data.error?.message ?? `Provider request failed with status ${response.status}.` };
         return;
       }
+      const finishReason = data.choices?.[0]?.finish_reason ?? undefined;
       const message = data.choices?.[0]?.message;
       if (!message) {
         yield { type: "error", message: "Provider returned no message payload." };
@@ -295,6 +308,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       }
       if (message.content) yield { type: "text_delta", text: message.content };
       for (const toolCall of message.tool_calls ?? []) {
+        if (finishReason === "length" && !isCompleteJson(toolCall.function.arguments)) continue;
         yield {
           type: "tool_call",
           toolName: toolCall.function.name,
@@ -302,11 +316,16 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           input: parseArguments(toolCall.function.arguments)
         };
       }
-      yield { type: "completed" };
+      yield { type: "completed", finishReason };
     } catch (error) {
       yield { type: "error", message: error instanceof Error ? error.message : "OpenAI-compatible adapter failed." };
     }
   }
+}
+
+/** Am Token-Limit abgeschnittene Argumente dürfen nicht ausgeführt werden (halbe Dateien). */
+function isCompleteJson(raw: string | undefined): boolean {
+  try { JSON.parse(raw ?? ""); return true; } catch { return false; }
 }
 
 function parseArguments(raw: string | undefined): Record<string, unknown> {

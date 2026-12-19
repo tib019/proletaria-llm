@@ -1,6 +1,8 @@
 export interface AppConfig {
   providerId: string;
   model: string;
+  /** Denken des Modells; ohne Angabe entscheidet der Server */
+  reasoning?: "on" | "off";
   permissionMode: "default" | "plan" | "acceptEdits" | "dontAsk" | "bypassPermissions";
   verbose: boolean;
   providerSettings: {

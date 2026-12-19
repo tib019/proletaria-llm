@@ -9,7 +9,9 @@ const isWindows = process.platform === "win32";
 
 function shellInvocation(command: string, cwd: string): { file: string; args: string[] } {
   if (isWindows) {
-    const wrapped = `Set-Location -LiteralPath '${cwd.replace(/'/g, "''")}'; ${command}; ` +
+    // Out-String: sonst geht die Ausgabe von Objekten (pwd, Get-ChildItem) verloren, weil exit vor dem Formatieren kommt.
+    const wrapped = "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; " +
+      `Set-Location -LiteralPath '${cwd.replace(/'/g, "''")}'; . {\n${command}\n} | Out-String -Stream -Width 4096; ` +
       `$ec = $LASTEXITCODE; Write-Output "\`n${CWD_MARKER}$((Get-Location).Path)"; exit $ec`;
     return { file: "powershell", args: ["-NoProfile", "-Command", wrapped] };
   }
@@ -18,10 +20,20 @@ function shellInvocation(command: string, cwd: string): { file: string; args: st
   return { file: process.env.SHELL?.endsWith("zsh") ? "zsh" : "bash", args: ["-c", wrapped] };
 }
 
+/** Python schreibt in Pipes sonst in der Windows-Codepage, Umlaute kämen kaputt an. */
+function shellEnv(): NodeJS.ProcessEnv {
+  return isWindows ? { PYTHONIOENCODING: "utf-8", ...process.env } : process.env;
+}
+
 /** Ganze Prozessgruppe beenden, sonst halten Kindprozesse (z. B. sleep) die Pipes offen. */
 export function killTree(child: ChildProcess, signal: NodeJS.Signals = "SIGTERM"): void {
   if (!isWindows && child.pid) {
     try { process.kill(-child.pid, signal); return; } catch { /* Gruppe schon weg */ }
+  }
+  if (isWindows && child.pid) {
+    // child.kill träfe nur PowerShell, gestartete Server liefen weiter.
+    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" }).on("error", () => child.kill(signal));
+    return;
   }
   child.kill(signal);
 }
@@ -59,7 +71,7 @@ export const bashTool: ToolDefinition = {
 
     if (input.run_in_background === true) {
       const id = `shell_${crypto.randomUUID().slice(0, 8)}`;
-      const child = spawn(file, args, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"], detached: !isWindows });
+      const child = spawn(file, args, { cwd, env: shellEnv(), stdio: ["ignore", "pipe", "pipe"], detached: !isWindows });
       const shell = { id, command, child, output: "", readOffset: 0, exitCode: null as number | null, startedAt: new Date().toISOString() };
       child.stdout?.on("data", (c) => (shell.output += c.toString()));
       child.stderr?.on("data", (c) => (shell.output += c.toString()));
@@ -70,7 +82,7 @@ export const bashTool: ToolDefinition = {
 
     const timeout = Math.min(typeof input.timeout === "number" ? input.timeout : DEFAULT_TIMEOUT, MAX_TIMEOUT);
     const result = await new Promise<{ out: string; code: number | null; timedOut: boolean }>((done) => {
-      const child = spawn(file, args, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"], detached: !isWindows });
+      const child = spawn(file, args, { cwd, env: shellEnv(), stdio: ["ignore", "pipe", "pipe"], detached: !isWindows });
       let out = "";
       let timedOut = false;
       const timer = setTimeout(() => {

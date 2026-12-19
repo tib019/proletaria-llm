@@ -22,6 +22,10 @@ export function terminalEvents(): AgentEventSink {
       if (thinking) { process.stdout.write("\n"); thinking = false; }
       process.stdout.write(text);
     },
+    onNotice(text) {
+      thinking = false;
+      process.stdout.write(`\n${yellow(text)}\n`);
+    },
     onToolStart(name, input) {
       thinking = false;
       process.stdout.write(dim(`\n● ${name}(${summarizeInput(input)})\n`));

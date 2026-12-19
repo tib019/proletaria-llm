@@ -16,6 +16,7 @@ function printRuntimeSummary(runtime: AppRuntime): void {
     `Rechte-Modus: ${runtime.appStore.getState().config.permissionMode}`,
     `Tools: ${runtime.toolRegistry.list().length} · Skills: ${runtime.skills.length} · Hooks: ${runtime.hooks.count()} · Plugins: ${runtime.plugins.length} · MCP: ${mcp}`
   ];
+  if (provider.id === "stub-local") lines.push("Achtung: stub-local ist nur ein Test-Provider ohne KI. Mit --provider openai-compatible oder settings.provider umstellen.");
   for (const line of lines) console.log(line);
 }
 

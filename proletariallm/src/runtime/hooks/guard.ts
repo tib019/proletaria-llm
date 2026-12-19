@@ -28,8 +28,30 @@ function normalizeTarget(t: string): string {
   return t.replace(/^["']|["']$/g, "").replace(/\/+$/, "") || "/";
 }
 
+const PS_HOME = String.raw`(?:~|\$home|\$env:(?:userprofile|systemroot|systemdrive|programfiles|programdata|appdata|localappdata)|%userprofile%)[\\/]?\*?`;
+const PS_ROOT = String.raw`[a-z]:[\\/]?\*?`;
+const PS_SYSTEM = String.raw`[a-z]:[\\/](?:windows|program files(?: \(x86\))?|programdata)(?:[\\/][^"']*)?`;
+const PS_USERS = String.raw`[a-z]:[\\/]users(?:[\\/][^\\/"'\s]+)?[\\/]?\*?`;
+const PS_CRITICAL = new RegExp(String.raw`(?:^|[\s"',])(?:${PS_HOME}|${PS_SYSTEM}|${PS_USERS}|${PS_ROOT})(?=["'\s,]|$)`, "i");
+
+/** Windows: PowerShell- und cmd-Befehle. Sucht im ganzen Text, damit auch powershell -Command "…" auffällt. */
+function classifyWindowsCommand(command: string): string | undefined {
+  for (const [, cmd, args] of command.matchAll(/(?<![\w-])(remove-item|ri|rm|rmdir|rd|del|erase)(?![\w-])([^;|&\n]*)/gi)) {
+    if (/(?:^|\s)(?:-r\w*|\/s)(?=\s|["']|$)/i.test(args) && PS_CRITICAL.test(args)) return `${cmd} rekursiv auf einem System- oder Benutzerordner`;
+  }
+  const direct = /(?<![\w-])(format-volume|clear-disk|initialize-disk|remove-partition|diskpart|stop-computer|restart-computer)(?![\w-])/i.exec(command);
+  if (direct) return direct[1];
+  if (/(?<![\w-])(iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod)(?![\w-])[^;\n]*\|\s*(iex|invoke-expression)(?![\w-])/i.test(command) ||
+      /(?<![\w-])(iex|invoke-expression)(?![\w-])[^;\n]*(?<![\w-])(iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)(?![\w-])/i.test(command)) {
+    return "Skript aus dem Netz direkt ausführen";
+  }
+  return undefined;
+}
+
 export function classifyCommand(command: string): string | undefined {
   const compact = command.replace(/\s+/g, " ");
+  const windows = classifyWindowsCommand(command);
+  if (windows) return windows;
   if (/:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;?\s*:/.test(compact)) return "Fork-Bombe";
   if (/\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/.test(compact)) return "Skript aus dem Netz direkt in die Shell";
 
