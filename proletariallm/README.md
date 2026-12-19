@@ -70,6 +70,18 @@ Der Chat in der Ollama-App ist **nicht** ProletariaLLM: Dort antwortet nur das M
 - `skillDirs`: einzelne Skill-Ordner ohne Plugin.
 - In der REPL: `/skills <stichwort>` sucht, `/<skill> <auftrag>` wendet einen Skill direkt an.
 
+## Web und GitHub
+
+```bash
+echo "SEARXNG_SECRET=$(openssl rand -hex 32)" > docker/searxng/.env
+docker compose -f docker/searxng/docker-compose.yml up -d
+```
+
+- `web_search` nutzt diese lokale SearXNG-Instanz (nur auf `127.0.0.1:8888`). Suchbegriffe gehen an öffentliche Suchmaschinen.
+- `web_fetch` öffnet ohne Nachfrage nur Adressen aus deiner Eingabe, aus Suchtreffern oder von gelesenen Seiten. Vom Modell
+  zusammengesetzte Adressen und Ziele im eigenen Netz brauchen eine Bestätigung, damit eine manipulierte Seite keine Daten abziehen kann.
+- `github` liest mit dem angemeldeten `gh`-Konto und kann nichts ändern.
+
 ## Word und PDF
 
 Das Werkzeug `export_document` macht aus einer Markdown-Datei ein DOCX und ein PDF mit gleichem Inhalt (A4, einspaltig).

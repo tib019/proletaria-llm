@@ -29,6 +29,7 @@ import {
 } from "@/runtime/skills";
 import { discoverExternalPlugins, discoverPlugins, type LoadedPlugin } from "@/runtime/plugins";
 import { resolvePath } from "@/runtime/tools/core/util";
+import { urlsFromText } from "@/runtime/web/urls";
 import { connectMcpServers, type McpClient, type McpServerConfig } from "@/runtime/mcp";
 import { loadSettings, type ProletariaSettings } from "@/config/settings";
 import { normalizeToolName, rulesFromStrings } from "@/policy/permissions";
@@ -217,6 +218,12 @@ export async function createAppRuntime(
     webSearchUrl: settings.searxngUrl
   });
 
+  // Nur Adressen aus Eingaben des Nutzers: Aufträge an Subagenten schreibt das Modell
+  hooks.register("UserPromptSubmit", ({ session_id, prompt }) => {
+    if (session_id === sessionStore.getState().id) for (const url of urlsFromText(prompt ?? "")) services.seenUrls.add(url);
+    return undefined;
+  });
+
   const eventSink: { current?: AgentEventSink } = {};
 
   // Subagenten: frischer Kontext, eigenes Tool-Set ohne task (keine Rekursion), gleiche Hooks und Rechte
@@ -237,7 +244,8 @@ export async function createAppRuntime(
       webSearchUrl: services.webSearchUrl,
       askPermission: services.askPermission,
       askUser: services.askUser,
-      shellCwd: services.shellCwd
+      shellCwd: services.shellCwd,
+      seenUrls: services.seenUrls
     });
     const model = definition?.data.model && definition.data.model !== "inherit" && !CLAUDE_MODELS.test(definition.data.model) ? definition.data.model : undefined;
     const engine = new QueryEngine({

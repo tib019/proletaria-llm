@@ -16,7 +16,8 @@ stehen (`Bash`, `Edit`, …); sie werden abgebildet.
 | `glob` | Dateien per Muster, neueste zuerst | low |
 | `grep` | ripgrep mit `content`/`files_with_matches`/`count`, `-A/-B/-C`, `glob`, `type` | low |
 | `ls` | Verzeichnis listen | low |
-| `web_fetch` | URL laden, HTML → Text | low |
+| `web_fetch` | Seite als Text, abschnittsweise. Nur gesehene Adressen laufen frei, sonst Nachfrage | low |
+| `github` | Lesen auf GitHub über `gh` (Repos, Dateien, Issues, PRs, Suche), ändert nichts | low |
 | `web_search` | Websuche über eigene SearXNG-Instanz (`PROLETARIA_SEARXNG_URL`, Standard `http://localhost:8888`) | low |
 | `todo_write` | Aufgabenliste der Sitzung | low |
 | `task` | Subagent mit frischem Kontext, optional `subagent_type` aus `agents/*.md` | medium |
