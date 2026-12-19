@@ -70,6 +70,8 @@ export function evaluateToolPermission(
   }
 
   const behavior = defaultBehaviorForMode(permissionContext.mode, tool);
+  const concern = behavior === "allow" && permissionContext.mode !== "bypassPermissions" && invocation ? tool.needsApproval?.(input, invocation) : undefined;
+  if (concern) return { behavior: "ask", reason: `tool:${toolName}`, message: concern };
   return {
     behavior,
     reason: `mode:${permissionContext.mode}`,

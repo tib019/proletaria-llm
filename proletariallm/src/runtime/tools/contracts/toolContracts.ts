@@ -67,6 +67,8 @@ export interface ToolServices {
   askPermission?: (toolName: string, input: Record<string, unknown>, reason: string) => Promise<boolean>;
   runSubagent?: (request: SubagentRequest) => Promise<string>;
   webSearchUrl?: string;
+  /** Adressen, die web_fetch ohne Nachfrage öffnen darf (siehe runtime/web/urls.ts) */
+  seenUrls: Set<string>;
 }
 
 export interface ToolInvocationContext {
@@ -83,6 +85,8 @@ export interface ToolDefinition<TInput = Record<string, unknown>, TOutput = unkn
   inputSchema?: Record<string, unknown>;
   /** Wert, gegen den argumentbasierte Regeln wie `bash(git push:*)` geprüft werden */
   permissionTarget?: (input: TInput, context: ToolInvocationContext) => string | undefined;
+  /** Braucht genau dieser Aufruf eine Bestätigung, obwohl das Tool sonst frei läuft? Text = Begründung */
+  needsApproval?: (input: TInput, context: ToolInvocationContext) => string | undefined;
   /** true = ändert nichts (darf im Plan-Modus laufen) */
   readOnly?: boolean;
   execute: (
@@ -96,6 +100,7 @@ export function createToolServices(partial: Partial<ToolServices> = {}): ToolSer
     readFiles: new Map(),
     shells: new Map(),
     todos: [],
+    seenUrls: new Set(),
     ...partial
   };
 }
