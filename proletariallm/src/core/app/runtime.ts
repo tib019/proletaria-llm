@@ -63,6 +63,7 @@ export interface AppRuntime {
   plugins: LoadedPlugin[];
   mcpClients: McpClient[];
   maxTurns: number;
+  contextTokens?: number;
 }
 
 function applyRuntimeConfigOverrides(
@@ -214,6 +215,7 @@ export async function createAppRuntime(
       hooks,
       systemPrompt: [systemPrompt, definition?.body ?? "Du bist ein Subagent. Erledige die Aufgabe vollständig und schließe mit einem knappen Bericht der Ergebnisse ab."].join("\n\n"),
       maxTurns,
+      contextTokens: settings.contextTokens,
       model,
       isSubagent: true
     });
@@ -238,7 +240,8 @@ export async function createAppRuntime(
     commands,
     plugins,
     mcpClients,
-    maxTurns
+    maxTurns,
+    contextTokens: settings.contextTokens
   };
 }
 
@@ -253,6 +256,7 @@ export function createEngineForRuntime(runtime: AppRuntime, events?: import("@/c
     hooks: runtime.hooks,
     systemPrompt: runtime.systemPrompt,
     maxTurns: runtime.maxTurns,
+    contextTokens: runtime.contextTokens,
     events
   });
 }

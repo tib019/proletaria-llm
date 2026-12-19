@@ -7,6 +7,7 @@ import { appendSessionMessage, compactSessionState, needsCompaction } from "@/st
 import type { AgentExecutionContext, AgentTurnInput, AgentTurnResult } from "./types";
 import { createToolInvocationContext, createToolServices } from "@/runtime/tools";
 import { buildProviderRequest } from "./contextWindow";
+import { fixedRequestChars, historyBudgetChars } from "./contextBudget";
 
 const DEFAULT_MAX_TURNS = 100;
 const MAX_STOP_HOOK_RETRIES = 3;
@@ -35,10 +36,14 @@ export async function runQueryLoop(
     return { assistantText: `Prompt durch Hook blockiert: ${submit.reason ?? ""}`.trim(), passes: 0, stoppedBy: "hook" };
   }
 
-  if (needsCompaction(context.sessionStore.getState()) && hooks) {
+  // Budget aus dem echten Kontextfenster: System-Prompt und Tool-Schemas gehen von jedem Aufruf ab.
+  const budget = historyBudgetChars(fixedRequestChars(buildProviderRequest(context, input)), {
+    contextTokens: context.contextTokens
+  });
+  if (needsCompaction(context.sessionStore.getState(), budget) && hooks) {
     await hooks.run("PreCompact", { session_id: sessionId, cwd, source: "auto" }, "auto");
   }
-  context.sessionStore.updateState((session) => compactSessionState(session));
+  context.sessionStore.updateState((session) => compactSessionState(session, budget));
 
   context.sessionStore.updateState((session) =>
     appendSessionMessage(

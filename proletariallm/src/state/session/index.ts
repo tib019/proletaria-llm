@@ -4,8 +4,11 @@ import type { SessionState } from "./types";
 const LEGACY_BOOT_SYSTEM_PROMPT =
   "You are the early ProletariaLLM core. Stay concise and operational.";
 const LEGACY_BOOT_USER_PROMPT = "Bring the A3 migration checkpoint online.";
-/** Zeichenbudget für den Verlauf (~4 Zeichen je Token → ~40k Tokens). Über PROLETARIA_CONTEXT_CHARS änderbar. */
-const DEFAULT_CONTEXT_CHARS = Number(process.env.PROLETARIA_CONTEXT_CHARS ?? 160_000);
+/**
+ * Rückfallwert, wenn kein Budget übergeben wird. Der Agent-Loop rechnet das echte Budget aus dem
+ * Kontextfenster (core/agent/contextBudget.ts); 160.000 Zeichen hätten Ollamas Fenster weit überschritten.
+ */
+const DEFAULT_CONTEXT_CHARS = Number(process.env.PROLETARIA_CONTEXT_CHARS ?? 18_000);
 
 export function createSessionState(id: SessionId, cwd: string, projectRoot?: string): SessionState {
   const now = new Date().toISOString();

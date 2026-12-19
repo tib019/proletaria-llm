@@ -22,6 +22,8 @@ export interface ProletariaSettings {
   includeClaudeDirs?: boolean;
   searxngUrl?: string;
   maxTurns?: number;
+  /** Kontextfenster des Modells in Tokens, muss zu PARAMETER num_ctx in der Modelfile passen (Standard 8192) */
+  contextTokens?: number;
   /** Zusatz zum System-Prompt */
   appendSystemPrompt?: string;
 }

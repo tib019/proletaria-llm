@@ -41,4 +41,6 @@ export interface AgentExecutionContext {
   /** Modell für diesen Agenten (Subagent oder Router), sonst config.model */
   model?: string;
   isSubagent?: boolean;
+  /** Kontextfenster des Modells in Tokens (num_ctx); sonst PROLETARIA_CONTEXT_TOKENS bzw. 8192 */
+  contextTokens?: number;
 }
