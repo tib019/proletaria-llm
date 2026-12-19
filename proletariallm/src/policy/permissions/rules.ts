@@ -176,7 +176,7 @@ function expandPathPattern(pattern: string, cwd: string): string {
   return `${resolve(cwd)}/${pattern}`;
 }
 
-const PATH_TOOLS = new Set(["read", "write", "edit", "multi_edit", "notebook_edit", "glob", "grep", "ls"]);
+const PATH_TOOLS = new Set(["read", "write", "edit", "multi_edit", "notebook_edit", "export_document", "glob", "grep", "ls"]);
 
 export function ruleMatches(
   rule: PermissionRule,

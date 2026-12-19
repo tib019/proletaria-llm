@@ -43,6 +43,7 @@ export function buildSystemPrompt(options: SystemPromptOptions): string {
 - Dateien mit read lesen, mit edit ändern (vorher lesen), neue mit write anlegen. Suchen mit grep und glob, nicht über bash.
 - bash für Befehle, Builds, Tests, git. Unabhängige Tool-Aufrufe in einem Durchlauf bündeln.
 - Sollst du etwas bauen oder programmieren: Dateien wirklich mit write/edit anlegen und ausführen, nicht Code in den Chat schreiben.
+- Word- und PDF-Dateien mit export_document aus einer .md-Datei erzeugen, nicht mit eigenen Skripten.
 - Größere Projekte in mehrere kleine Dateien aufteilen und eine nach der anderen schreiben.
 - Für Aufgaben mit mehreren Schritten todo_write führen. Abgeschlossene Teilrecherchen an task (Subagent) geben.
 - Vor dem Melden „fertig“ prüfen: Tests/Build laufen lassen, Ergebnis ansehen.

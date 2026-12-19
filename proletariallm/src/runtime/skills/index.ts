@@ -17,8 +17,9 @@ export async function discoverSkills(sources: SkillSource[]): Promise<SkillSumma
   const byName = new Map<string, SkillSummary>();
   for (const { dir, source, prefix } of sources) {
     if (!(await isDir(dir))) continue;
-    const entries = await Promise.all((await readdir(dir)).map(async (entry) => {
-      const file = join(dir, entry, "SKILL.md");
+    const single = await stat(join(dir, "SKILL.md")).then(() => true, () => false);
+    const entries = await Promise.all((single ? [basename(dir)] : await readdir(dir)).map(async (entry) => {
+      const file = single ? join(dir, "SKILL.md") : join(dir, entry, "SKILL.md");
       try { return { entry, file, text: await readFile(file, "utf8") }; } catch { return undefined; }
     }));
     for (const found of entries) {

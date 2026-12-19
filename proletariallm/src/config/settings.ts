@@ -26,6 +26,8 @@ export interface ProletariaSettings {
   pluginDirs?: string[];
   /** Plugins aus pluginDirs, deren Hooks und MCP-Server starten dürfen; sonst nur Skills, Agenten und Befehle */
   trustedPlugins?: string[];
+  /** Einzelne Skill-Ordner oder Ordner voller Skills, unabhängig von Plugins (~ erlaubt) */
+  skillDirs?: string[];
   /** Skills, die immer im System-Prompt stehen (Skill- oder Plugin-Name); die übrigen findet die Suche */
   pinnedSkills?: string[];
   /** eingebauter Schutz vor unumkehrbaren Befehlen (ADR-006), Standard an */

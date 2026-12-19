@@ -1,12 +1,14 @@
 import type { ToolDefinition } from "@/runtime/tools/contracts";
 import { askUserTool, skillTool, taskTool, todoWriteTool } from "./agentTools";
 import { bashOutputTool, bashTool, killShellTool } from "./bashTool";
+import { exportDocumentTool } from "./documentTool";
 import { editTool, multiEditTool, notebookEditTool, readTool, writeTool } from "./fileTools";
 import { globTool, grepTool, lsTool } from "./searchTools";
 import { webFetchTool, webSearchTool } from "./webTools";
 
 export * from "./agentTools";
 export * from "./bashTool";
+export * from "./documentTool";
 export * from "./fileTools";
 export * from "./searchTools";
 export * from "./webTools";
@@ -16,7 +18,7 @@ export { globToRegExp, resolvePath } from "./util";
 export function createCoreTools(options: { includeTask?: boolean } = {}): ToolDefinition[] {
   const tools: ToolDefinition[] = [
     bashTool, bashOutputTool, killShellTool,
-    readTool, writeTool, editTool, multiEditTool, notebookEditTool,
+    readTool, writeTool, editTool, multiEditTool, notebookEditTool, exportDocumentTool,
     globTool, grepTool, lsTool,
     webFetchTool, webSearchTool,
     todoWriteTool, askUserTool, skillTool
