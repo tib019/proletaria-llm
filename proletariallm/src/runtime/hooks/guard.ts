@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { splitShellCommand } from "@/policy/permissions/rules";
+import { expandShellCommand } from "@/policy/permissions/rules";
 import type { HookPayload, InProcessHook } from "./types";
 
 /**
@@ -33,11 +33,13 @@ export function classifyCommand(command: string): string | undefined {
   if (/:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;?\s*:/.test(compact)) return "Fork-Bombe";
   if (/\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/.test(compact)) return "Skript aus dem Netz direkt in die Shell";
 
-  for (const part of splitShellCommand(command)) {
+  // expandShellCommand packt bash -c '…', eval, $(…), Backticks und Wrapper wie env/xargs/nohup aus
+  // und trennt auch am einfachen & – sonst rutschen z. B. "true & rm -rf ~" oder "bash -c 'rm -rf ~'" durch.
+  for (const part of expandShellCommand(command)) {
     const tokens = part.split(/\s+/).filter(Boolean);
-    while (tokens[0] === "sudo" || tokens[0] === "doas" || tokens[0] === "command" || /^\w+=/.test(tokens[0] ?? "")) tokens.shift();
-    const [cmd, ...args] = tokens;
-    if (!cmd) continue;
+    const [rawCmd, ...args] = tokens;
+    if (!rawCmd) continue;
+    const cmd = rawCmd.replace(/^.*\//, "");
 
     if (cmd === "rm" && isRecursiveForceRm(args)) {
       const targets = args.filter((a) => !a.startsWith("-")).map(normalizeTarget);
@@ -48,6 +50,12 @@ export function classifyCommand(command: string): string | undefined {
         return abs === home || abs === resolve(home, "..") || /^\/(etc|usr|boot|bin|sbin|lib|lib64|var|opt|root)(\/\*?)?$/.test(abs);
       });
       if (hit) return `rm -rf auf ${hit}`;
+    }
+    if (cmd === "find" && args.some((a) => a === "-delete" || a === "-exec" || a === "-execdir")) {
+      const home = homedir();
+      const roots = args.slice(0, Math.max(0, args.findIndex((a) => a.startsWith("-")))).map(normalizeTarget);
+      const hit = roots.find((t) => (CRITICAL_PATHS.includes(t) && ![".", "./", "..", "*"].includes(t)) || (t.startsWith("~") ? resolve(home, t.slice(1).replace(/^\//, "")) : t) === home);
+      if (hit) return `find mit Löschen auf ${hit}`;
     }
     if (cmd === "dd" && args.some((a) => /^of=\/dev\/(sd|nvme|mmcblk|hd|vd|disk)/.test(a))) return "dd auf ein Blockgerät";
     if (/^mkfs(\.|$)/.test(cmd) || cmd === "wipefs" || (cmd === "sgdisk" && args.some((a) => a.startsWith("--zap")))) return `${cmd} (Dateisystem/Partition löschen)`;
