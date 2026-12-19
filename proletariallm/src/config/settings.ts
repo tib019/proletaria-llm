@@ -22,6 +22,12 @@ export interface ProletariaSettings {
   mcpServers?: Record<string, McpServerConfig>;
   env?: Record<string, string>;
   enabledPlugins?: Record<string, boolean>;
+  /** Weitere Plugin-Ordner im Claude-Code-Format: ein Plugin selbst oder ein Ordner voller Plugins (~ erlaubt) */
+  pluginDirs?: string[];
+  /** Plugins aus pluginDirs, deren Hooks und MCP-Server starten dürfen; sonst nur Skills, Agenten und Befehle */
+  trustedPlugins?: string[];
+  /** Skills, die immer im System-Prompt stehen (Skill- oder Plugin-Name); die übrigen findet die Suche */
+  pinnedSkills?: string[];
   /** eingebauter Schutz vor unumkehrbaren Befehlen (ADR-006), Standard an */
   guard?: { enabled?: boolean };
   /** Skills/Agents/Commands aus ~/.claude und <projekt>/.claude mitlesen, Standard an */

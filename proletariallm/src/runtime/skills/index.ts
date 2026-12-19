@@ -3,7 +3,10 @@ import { basename, dirname, join } from "node:path";
 import { parseFrontmatter } from "@/shared/frontmatter";
 import type { SkillLookup, SkillSummary } from "@/runtime/tools/contracts";
 
-export interface SkillSource { dir: string; source: string }
+export * from "./search";
+
+/** prefix: Plugin-Name, Skills heißen dann plugin:skill wie in Claude Code */
+export interface SkillSource { dir: string; source: string; prefix?: string }
 
 async function isDir(path: string): Promise<boolean> {
   try { return (await stat(path)).isDirectory(); } catch { return false; }
@@ -12,14 +15,18 @@ async function isDir(path: string): Promise<boolean> {
 /** Sucht <dir>/<name>/SKILL.md. Spätere Quellen überschreiben frühere bei gleichem Namen (Projekt > Nutzer). */
 export async function discoverSkills(sources: SkillSource[]): Promise<SkillSummary[]> {
   const byName = new Map<string, SkillSummary>();
-  for (const { dir, source } of sources) {
+  for (const { dir, source, prefix } of sources) {
     if (!(await isDir(dir))) continue;
-    for (const entry of await readdir(dir)) {
+    const entries = await Promise.all((await readdir(dir)).map(async (entry) => {
       const file = join(dir, entry, "SKILL.md");
-      let text: string;
-      try { text = await readFile(file, "utf8"); } catch { continue; }
+      try { return { entry, file, text: await readFile(file, "utf8") }; } catch { return undefined; }
+    }));
+    for (const found of entries) {
+      if (!found) continue;
+      const { entry, file, text } = found;
       const { data } = parseFrontmatter(text);
-      const name = data.name || entry;
+      const own = data.name || entry;
+      const name = prefix && prefix !== own ? `${prefix}:${own}` : own;
       byName.set(name, { name, description: data.description ?? "", path: dirname(file), source });
     }
   }
@@ -30,7 +37,11 @@ export function createSkillLookup(skills: SkillSummary[]): SkillLookup {
   return {
     list: () => skills,
     async load(name) {
-      const summary = skills.find((s) => s.name === name || basename(s.path) === name || s.name.endsWith(`:${name}`));
+      const bare = name.split(":").pop();
+      const summary =
+        skills.find((s) => s.name === name) ??
+        skills.find((s) => s.name.endsWith(`:${name}`) || basename(s.path) === name) ??
+        skills.find((s) => s.name === bare);
       if (!summary) return undefined;
       const { body } = parseFrontmatter(await readFile(join(summary.path, "SKILL.md"), "utf8"));
       return { summary, body: body.trim() };

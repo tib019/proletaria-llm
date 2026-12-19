@@ -1,9 +1,14 @@
 import type { SkillSummary } from "@/runtime/tools";
+import { clip, splitSkills } from "@/runtime/skills/search";
+
+/** Ab dieser Länge werden Subagenten nur noch mit Namen aufgeführt. */
+const AGENT_LIST_CHARS = 2500;
 
 export interface SystemPromptOptions {
   cwd: string;
   identity?: string;
   skills: SkillSummary[];
+  pinnedSkills?: string[];
   agents: Array<{ name: string; description: string }>;
   isGitRepository?: boolean;
   append?: string;
@@ -13,6 +18,22 @@ export interface SystemPromptOptions {
 const DEFAULT_IDENTITY =
   "Du bist ProletariaLLM, ein lokaler Assistent mit vollem Zugriff auf Dateisystem, Shell und Desktop dieses Rechners. " +
   "Du arbeitest Aufgaben selbständig mit deinen Tools bis zum Ergebnis ab.";
+
+function skillSection(options: SystemPromptOptions): string {
+  if (options.skills.length === 0) return "";
+  const { listed, searchable } = splitSkills(options.skills, options.pinnedSkills);
+  return [
+    "# Skills\nPasst einer zur Aufgabe, zuerst mit dem Tool skill laden und befolgen:",
+    ...listed.map((s) => `- ${s.name}: ${searchable.length ? clip(s.description, 220) : s.description}`),
+    searchable.length ? `Dazu ${searchable.length} weitere Skills, hier nicht aufgeführt. Bei Facharbeit mit skill(query=…) danach suchen.` : ""
+  ].filter(Boolean).join("\n");
+}
+
+function agentSection(agents: SystemPromptOptions["agents"]): string {
+  if (agents.length === 0) return "";
+  const full = agents.map((a) => `- ${a.name}: ${a.description}`).join("\n");
+  return `# Subagenten (task, subagent_type)\n${full.length <= AGENT_LIST_CHARS ? full : agents.map((a) => a.name).join(", ")}`;
+}
 
 export function buildSystemPrompt(options: SystemPromptOptions): string {
   const sections = [
@@ -34,14 +55,8 @@ export function buildSystemPrompt(options: SystemPromptOptions): string {
 - Arbeitsverzeichnis: ${options.cwd}
 - Git-Repository: ${options.isGitRepository ? "ja" : "nein"}
 - System: ${process.platform}, Shell des bash-Tools: ${process.platform === "win32" ? "Windows PowerShell 5.1 (kein && und kein ||)" : "bash"}, Datum: ${new Date().toISOString().slice(0, 10)}`,
-    options.skills.length
-      ? `# Skills\nPasst einer zur Aufgabe, zuerst mit dem Tool skill laden und befolgen:\n${options.skills
-          .map((s) => `- ${s.name}: ${s.description}`)
-          .join("\n")}`
-      : "",
-    options.agents.length
-      ? `# Subagenten (task, subagent_type)\n${options.agents.map((a) => `- ${a.name}: ${a.description}`).join("\n")}`
-      : "",
+    skillSection(options),
+    agentSection(options.agents),
     options.append ?? ""
   ];
   return sections.filter(Boolean).join("\n\n");

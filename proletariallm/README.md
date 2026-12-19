@@ -51,6 +51,24 @@ die überall gelten sollen, stehen in `~/.proletaria/settings.json`:
 
 Der Chat in der Ollama-App ist **nicht** ProletariaLLM: Dort antwortet nur das Modell, ohne Dateien, Shell und Subagenten.
 
+## Skills und Plugins aus Claude Code
+
+`~/.proletaria/settings.json` kann vorhandene Plugin-Ordner einbinden, ohne sie zu kopieren:
+
+```json
+{
+  "pluginDirs": ["~/.claude/plugins/cache/ecc/ecc"],
+  "pinnedSkills": ["mein-skill"],
+  "trustedPlugins": []
+}
+```
+
+- `pluginDirs`: ein Plugin oder ein Ordner voller Plugins. Geladen werden Skills, Agenten und Befehle.
+- `trustedPlugins`: nur für diese starten auch **Hooks und MCP-Server**, denn beide führen Programme aus.
+- `pinnedSkills`: stehen immer im System-Prompt. Bei vielen Skills sind die übrigen nicht gelistet, sondern
+  per `skill(query=…)` auffindbar und werden passend zur Eingabe vorgeschlagen.
+- In der REPL: `/skills <stichwort>` sucht, `/<skill> <auftrag>` wendet einen Skill direkt an.
+
 ## Mit lokalem Modell
 
 `openai-compatible` spricht jede Schnittstelle im OpenAI-Format

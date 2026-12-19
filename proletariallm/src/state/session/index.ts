@@ -148,7 +148,10 @@ export function shrinkToolResults(messages: RuntimeMessage[], budgetChars: numbe
   const toolIndexes = messages.map((m, i) => (m.role === "tool" ? i : -1)).filter((i) => i >= 0);
   const result = [...messages];
   for (const keep of [...new Set([keepRecent, 1, 0])]) {
-    const candidates = toolIndexes.slice(0, Math.max(0, toolIndexes.length - keep));
+    // Skill-Anleitungen zuletzt: ohne sie arbeitet das Modell mitten in der Aufgabe ohne Vorgaben weiter.
+    const isSkill = (i: number) => messages[i].parts.some((p) => p.type === "tool_result" && p.toolName === "skill");
+    const older = toolIndexes.slice(0, Math.max(0, toolIndexes.length - keep));
+    const candidates = [...older.filter((i) => !isSkill(i)), ...(keep === 0 ? older.filter(isSkill) : [])];
     for (const i of candidates) {
       if (total <= budgetChars) return result;
       const before = messageChars(result[i]);

@@ -1,4 +1,5 @@
 import type { TodoItem, ToolDefinition } from "@/runtime/tools/contracts";
+import { clip, searchSkills } from "@/runtime/skills/search";
 import { fail, ok, requireString } from "./util";
 
 const STATUS_MARK: Record<TodoItem["status"], string> = { pending: "[ ]", in_progress: "[~]", completed: "[x]" };
@@ -86,18 +87,30 @@ export const askUserTool: ToolDefinition = {
 
 export const skillTool: ToolDefinition = {
   name: "skill",
-  description: "Lädt die Anleitung eines Skills (SKILL.md). Vor einer Aufgabe aufrufen, wenn ein gelisteter Skill passt.",
+  description:
+    "Lädt die Anleitung eines Skills (skill=Name) oder sucht passende Skills (query=Stichwörter, am besten deutsch und englisch). " +
+    "Vor einer Aufgabe aufrufen, wenn ein Skill passt, und der Anleitung dann folgen.",
   dangerLevel: "low",
   readOnly: true,
-  inputSchema: { type: "object", properties: { skill: { type: "string" } }, required: ["skill"] },
+  inputSchema: { type: "object", properties: { skill: { type: "string" }, query: { type: "string" } } },
   async execute(input, context) {
     const name = requireString(input, "skill");
-    if (!name) return fail("Parameter skill fehlt.");
+    const all = context.services.skills?.list() ?? [];
+    const render = (query: string) => searchSkills(all, query).map((s) => `- ${s.name}: ${clip(s.description, 200)}`).join("\n");
+    const query = requireString(input, "query");
+    if (!name) {
+      if (!query) return fail("Parameter skill oder query fehlt.");
+      return ok(render(query) || `Kein Skill passt zu „${query}“. Andere Stichwörter versuchen oder ohne Skill arbeiten.`);
+    }
     const loaded = await context.services.skills?.load(name);
     if (!loaded) {
-      const known = context.services.skills?.list().map((s) => s.name).join(", ") || "keine";
-      return fail(`Skill ${name} nicht gefunden. Verfügbar: ${known}`);
+      return fail(`Skill ${name} nicht gefunden. Ähnlich:\n${render(name) || "keine"}`);
     }
-    return ok(`Basisverzeichnis: ${loaded.summary.path}\n\n${loaded.body}`);
+    const body = loaded.body.replaceAll("${CLAUDE_SKILL_DIR}", loaded.summary.path);
+    return ok(
+      `Basisverzeichnis: ${loaded.summary.path} (relative Pfade wie references/… dort mit read öffnen, nur die gerade nötigen)\n` +
+      "Werkzeugnamen aus Claude Code gelten hier klein geschrieben: Read=read, Write=write, Edit=edit, Bash=bash, Task/Agent=task, " +
+      `AskUserQuestion=ask_user, TodoWrite=todo_write, WebFetch=web_fetch, WebSearch=web_search.\n\n${body}`
+    );
   }
 };

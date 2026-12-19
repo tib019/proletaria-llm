@@ -4,12 +4,14 @@ import { createEngineForRuntime, type AppRuntime } from "@/core/app/runtime";
 import { checkpointRuntime } from "@/persistence/session";
 import { PERMISSION_MODES, asSessionId, type PermissionMode } from "@/shared/types";
 import { createSessionState } from "@/state/session";
+import { clip, searchSkills } from "@/runtime/skills";
 import { attachTerminalPrompts, terminalEvents } from "./terminal";
 
 const HELP = [
   "/status            Sitzung, Modell, Modus",
   "/tools             alle Tools",
-  "/skills /agents    Skills und Subagenten",
+  "/skills [suche]    Skills auflisten oder suchen; /agents zeigt Subagenten",
+  "/<skill> [args]    Skill direkt anwenden, z. B. /bewerbung-schreiben",
   "/hooks /plugins /mcp",
   "/todos             aktuelle Aufgabenliste",
   "/mode <modus>      " + PERMISSION_MODES.join(" | "),
@@ -43,7 +45,12 @@ export async function startRepl(runtime: AppRuntime): Promise<void> {
             continue;
           }
           case "tools": console.log(runtime.toolRegistry.list().map((t) => `${t.name} [${t.dangerLevel}]`).join("\n")); continue;
-          case "skills": console.log(runtime.skills.map((s) => `${s.name} (${s.source}) – ${s.description}`).join("\n") || "keine"); continue;
+          case "skills": {
+            const shown = arg ? searchSkills(runtime.skills, arg, 15) : runtime.skills;
+            console.log(shown.map((s) => `${s.name} – ${clip(s.description, 110)}`).join("\n") || "keine");
+            console.log(`\n${shown.length} von ${runtime.skills.length} Skills. Suchen: /skills <stichwort>`);
+            continue;
+          }
           case "agents": console.log(runtime.agents.map((a) => `${a.name} (${a.source}) – ${a.description}`).join("\n") || "nur general-purpose"); continue;
           case "hooks": console.log(`${runtime.hooks.count()} Hooks aktiv (inkl. Guard: ${runtime.settings.guard?.enabled !== false ? "an" : "aus"})`); continue;
           case "plugins": console.log(runtime.plugins.map((p) => `${p.name} ${p.version ?? ""} – ${p.root}`).join("\n") || "keine"); continue;
@@ -69,8 +76,11 @@ export async function startRepl(runtime: AppRuntime): Promise<void> {
             continue;
           default: {
             const command = runtime.commands.find((c) => c.name === cmd);
-            if (!command) { console.log(`Unbekannter Befehl /${cmd}. /help`); continue; }
-            const prompt = command.body.includes("$ARGUMENTS") ? command.body.replaceAll("$ARGUMENTS", arg) : `${command.body}\n\n${arg}`.trim();
+            const skill = command ? undefined : await runtime.services.skills?.load(cmd);
+            if (!command && !skill) { console.log(`Unbekannter Befehl /${cmd}. /help`); continue; }
+            const prompt = !command
+              ? `Lade zuerst den Skill ${skill!.summary.name} mit dem Tool skill und arbeite dann danach.\n\n${arg}`.trim()
+              : command.body.includes("$ARGUMENTS") ? command.body.replaceAll("$ARGUMENTS", arg) : `${command.body}\n\n${arg}`.trim();
             await engine.runTurn({ prompt });
             process.stdout.write("\n\n");
             await checkpointRuntime(runtime);
