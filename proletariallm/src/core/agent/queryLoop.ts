@@ -60,6 +60,12 @@ export async function runQueryLoop(
   let passes = 0;
 
   for (; passes < maxTurns; passes += 1) {
+    // Auch mitten im Lauf kompaktieren: Viele Tool-Ergebnisse sprengen sonst das Fenster,
+    // bevor der Nutzer die nächste Eingabe macht.
+    if (passes > 0 && needsCompaction(context.sessionStore.getState(), budget)) {
+      if (hooks) await hooks.run("PreCompact", { session_id: sessionId, cwd, source: "auto" }, "auto");
+      context.sessionStore.updateState((session) => compactSessionState(session, budget));
+    }
     const request = buildProviderRequest(context, input);
     let text = "";
     const toolCalls: Array<{ toolName: string; toolCallId: string; input: Record<string, unknown> }> = [];
