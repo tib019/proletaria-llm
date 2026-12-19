@@ -67,7 +67,13 @@ Der Chat in der Ollama-App ist **nicht** ProletariaLLM: Dort antwortet nur das M
 - `trustedPlugins`: nur für diese starten auch **Hooks und MCP-Server**, denn beide führen Programme aus.
 - `pinnedSkills`: stehen immer im System-Prompt. Bei vielen Skills sind die übrigen nicht gelistet, sondern
   per `skill(query=…)` auffindbar und werden passend zur Eingabe vorgeschlagen.
+- `skillDirs`: einzelne Skill-Ordner ohne Plugin.
 - In der REPL: `/skills <stichwort>` sucht, `/<skill> <auftrag>` wendet einen Skill direkt an.
+
+## Word und PDF
+
+Das Werkzeug `export_document` macht aus einer Markdown-Datei ein DOCX und ein PDF mit gleichem Inhalt (A4, einspaltig).
+Für PDF wird ein vorhandener Chrome, Edge oder Chromium genutzt (`PROLETARIA_BROWSER` setzt den Pfad), LibreOffice ist nicht nötig.
 
 ## Mit lokalem Modell
 

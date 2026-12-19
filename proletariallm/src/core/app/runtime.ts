@@ -162,7 +162,10 @@ export async function createAppRuntime(
   if (settings.guard?.enabled !== false) hooks.register("PreToolUse", destructiveActionGuard, "bash|write|edit|multi_edit");
 
   // Skills, Agents, Commands
-  const skills = await discoverSkills(extensionSources(cwd, "skills", plugins, includeClaude));
+  const skills = await discoverSkills([
+    ...(settings.skillDirs ?? []).map((dir) => ({ dir: resolvePath(cwd, dir), source: "skillDirs" })),
+    ...extensionSources(cwd, "skills", plugins, includeClaude)
+  ]);
   const agents = await discoverMarkdownDefinitions(extensionSources(cwd, "agents", plugins, includeClaude));
   const commands = await discoverMarkdownDefinitions(extensionSources(cwd, "commands", plugins, includeClaude));
 
