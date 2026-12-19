@@ -11,6 +11,12 @@ import type { PermissionMode } from "@/shared/types";
  */
 export interface ProletariaSettings {
   model?: string;
+  /** stub-local | openai-compatible */
+  provider?: string;
+  /** Base-URL der OpenAI-kompatiblen API */
+  baseUrl?: string;
+  /** Denken des Modells: "off" ist bei lokalen Modellen deutlich schneller (REPL: /think on|off) */
+  reasoning?: "on" | "off";
   permissions?: { allow?: string[]; deny?: string[]; ask?: string[]; defaultMode?: PermissionMode };
   hooks?: HooksConfig;
   mcpServers?: Record<string, McpServerConfig>;

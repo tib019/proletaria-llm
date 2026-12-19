@@ -155,10 +155,24 @@ function matchBash(content: string, command: string, mode: "any" | "all"): boole
   return [...splitShellCommand(command), ...expandShellCommand(command)].some(test);
 }
 
+const WINDOWS_DRIVE = /^[a-zA-Z]:[\\/]/;
+
+/**
+ * Pfad-Globs vergleichen mit "/". Windows-Pfade werden vereinheitlicht (Backslash, Groß-/Kleinschreibung);
+ * eine Regel ohne Laufwerk wie /etc/** gilt dort auf jedem Laufwerk.
+ */
+function matchPath(pattern: string, target: string): boolean {
+  if (!WINDOWS_DRIVE.test(target)) return globToRegExp(pattern).test(target);
+  const unify = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+  const glob = unify(pattern);
+  const path = unify(target);
+  return globToRegExp(glob).test(glob.startsWith("/") ? path.slice(2) : path);
+}
+
 function expandPathPattern(pattern: string, cwd: string): string {
   if (pattern.startsWith("~/")) return resolve(homedir(), pattern.slice(2));
   if (pattern.startsWith("//")) return pattern.slice(1);
-  if (pattern.startsWith("/")) return pattern;
+  if (pattern.startsWith("/") || WINDOWS_DRIVE.test(pattern)) return pattern;
   return `${resolve(cwd)}/${pattern}`;
 }
 
@@ -187,7 +201,7 @@ export function ruleMatches(
     const domain = content.slice(7);
     return target === domain || target.endsWith(`.${domain}`);
   }
-  if (PATH_TOOLS.has(toolName)) return globToRegExp(expandPathPattern(content, cwd)).test(target);
+  if (PATH_TOOLS.has(toolName)) return matchPath(expandPathPattern(content, cwd), target);
   return content === target;
 }
 

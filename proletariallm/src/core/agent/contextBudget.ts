@@ -28,6 +28,12 @@ export function contextTokens(override?: number): number {
   return override ?? numberFromEnv("PROLETARIA_CONTEXT_TOKENS") ?? DEFAULT_CONTEXT_TOKENS;
 }
 
+/** Platz für Denken + Antwort: ein Viertel des Fensters, damit auch ganze Dateien in einen write-Aufruf passen. */
+export function outputReserveTokens(contextOverride?: number): number {
+  return numberFromEnv("PROLETARIA_OUTPUT_RESERVE_TOKENS") ??
+    Math.max(DEFAULT_OUTPUT_RESERVE_TOKENS, contextTokens(contextOverride) > DEFAULT_CONTEXT_TOKENS ? Math.floor(contextTokens(contextOverride) / 4) : 0);
+}
+
 /** Zeichen, die jede Anfrage unabhängig vom Verlauf mitschickt. */
 export function fixedRequestChars(request: Pick<ProviderRequest, "systemPrompt" | "tools">): number {
   return (request.systemPrompt?.length ?? 0) + (request.tools ? JSON.stringify(request.tools).length : 0);
@@ -40,7 +46,7 @@ export function fixedRequestChars(request: Pick<ProviderRequest, "systemPrompt" 
 export function historyBudgetChars(fixedChars: number, options: { contextTokens?: number; outputReserveTokens?: number } = {}): number {
   const hard = numberFromEnv("PROLETARIA_CONTEXT_CHARS");
   if (hard !== undefined) return hard;
-  const reserve = options.outputReserveTokens ?? numberFromEnv("PROLETARIA_OUTPUT_RESERVE_TOKENS") ?? DEFAULT_OUTPUT_RESERVE_TOKENS;
+  const reserve = options.outputReserveTokens ?? outputReserveTokens(options.contextTokens);
   const available = contextTokens(options.contextTokens) - Math.ceil(fixedChars / CHARS_PER_TOKEN) - reserve;
   return Math.max(MIN_HISTORY_CHARS, available * CHARS_PER_TOKEN);
 }

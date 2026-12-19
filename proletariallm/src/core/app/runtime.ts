@@ -30,6 +30,7 @@ import { loadSettings, type ProletariaSettings } from "@/config/settings";
 import { normalizeToolName, rulesFromStrings } from "@/policy/permissions";
 import { buildSystemPrompt } from "@/core/agent/systemPrompt";
 import { QueryEngine } from "@/core/agent/queryEngine";
+import type { AgentEventSink } from "@/core/agent/types";
 import { loadOrCreateRuntimeState } from "@/persistence/session";
 import type { LocalStateRepository } from "@/persistence/storage";
 import type { AppConfig } from "@/config/defaults";
@@ -64,23 +65,26 @@ export interface AppRuntime {
   mcpClients: McpClient[];
   maxTurns: number;
   contextTokens?: number;
+  /** Ausgabe des Haupt-Agenten; Subagenten melden ihre Schritte ebenfalls dorthin */
+  eventSink: { current?: AgentEventSink };
 }
 
-function applyRuntimeConfigOverrides(
+export function applyRuntimeConfigOverrides(
   config: AppConfig,
   settings: ProletariaSettings,
   overrides?: RuntimeConfigOverrides
 ): AppConfig {
   return {
     ...config,
-    providerId: overrides?.providerId ?? config.providerId,
+    providerId: overrides?.providerId ?? settings.provider ?? config.providerId,
     model: overrides?.model ?? settings.model ?? config.model,
+    reasoning: settings.reasoning ?? config.reasoning,
     permissionMode: overrides?.permissionMode ?? settings.permissions?.defaultMode ?? config.permissionMode,
     providerSettings: {
       ...config.providerSettings,
       openaiCompatible: {
         ...config.providerSettings.openaiCompatible,
-        baseUrl: overrides?.baseUrl ?? config.providerSettings.openaiCompatible.baseUrl,
+        baseUrl: overrides?.baseUrl ?? settings.baseUrl ?? config.providerSettings.openaiCompatible.baseUrl,
         apiKeyEnvVar: overrides?.apiKeyEnvVar ?? config.providerSettings.openaiCompatible.apiKeyEnvVar
       }
     }
@@ -184,6 +188,8 @@ export async function createAppRuntime(
     webSearchUrl: settings.searxngUrl
   });
 
+  const eventSink: { current?: AgentEventSink } = {};
+
   // Subagenten: frischer Kontext, eigenes Tool-Set ohne task (keine Rekursion), gleiche Hooks und Rechte
   services.runSubagent = async ({ prompt, subagentType }) => {
     const definition = subagentType && subagentType !== "general-purpose"
@@ -217,7 +223,12 @@ export async function createAppRuntime(
       maxTurns,
       contextTokens: settings.contextTokens,
       model,
-      isSubagent: true
+      isSubagent: true,
+      events: {
+        onNotice: (text) => eventSink.current?.onNotice?.(text),
+        onToolStart: (name, input) => eventSink.current?.onToolStart?.(`Subagent: ${name}`, input),
+        onToolEnd: (name, toolResult) => eventSink.current?.onToolEnd?.(name, toolResult)
+      }
     });
     const result = await engine.runTurn({ prompt });
     return result.assistantText;
@@ -241,11 +252,13 @@ export async function createAppRuntime(
     plugins,
     mcpClients,
     maxTurns,
-    contextTokens: settings.contextTokens
+    contextTokens: settings.contextTokens,
+    eventSink
   };
 }
 
-export function createEngineForRuntime(runtime: AppRuntime, events?: import("@/core/agent/types").AgentEventSink): QueryEngine {
+export function createEngineForRuntime(runtime: AppRuntime, events?: AgentEventSink): QueryEngine {
+  runtime.eventSink.current = events;
   return new QueryEngine({
     provider: runtime.providerRegistry.get(runtime.appStore.getState().config.providerId),
     toolRegistry: runtime.toolRegistry,

@@ -34,6 +34,23 @@ npx tsx src/main.ts    # oder: bun run dev
 
 Ohne weitere Angaben läuft der Test-Provider `stub-local` (keine echte KI).
 
+## Windows: Startbefehl `proletaria`
+
+`bin/proletaria.cmd` startet die Runtime im **aktuellen Ordner** und fährt Ollama bei Bedarf hoch. Einstellungen,
+die überall gelten sollen, stehen in `~/.proletaria/settings.json`:
+
+```json
+{
+  "provider": "openai-compatible",
+  "baseUrl": "http://localhost:11434/v1",
+  "model": "proletaria-llm",
+  "contextTokens": 32768,
+  "reasoning": "off"
+}
+```
+
+Der Chat in der Ollama-App ist **nicht** ProletariaLLM: Dort antwortet nur das Modell, ohne Dateien, Shell und Subagenten.
+
 ## Mit lokalem Modell
 
 `openai-compatible` spricht jede Schnittstelle im OpenAI-Format
@@ -79,7 +96,7 @@ Ohne die Option startet die REPL.
 | `PROLETARIA_API_KEY_ENV` | Name der Variable, die den API-Key enthält | `PROLETARIA_API_KEY` |
 | `PROLETARIA_API_KEY` | API-Key (lokal beliebig, z. B. `dummy`) | – |
 | `PROLETARIA_CONTEXT_TOKENS` | Kontextfenster des Modells in Tokens, muss zum Server passen (siehe unten) | `8192` |
-| `PROLETARIA_OUTPUT_RESERVE_TOKENS` | Platz, der für die Antwort frei bleibt | `1536` |
+| `PROLETARIA_OUTPUT_RESERVE_TOKENS` | Platz für Denken und Antwort, zugleich Obergrenze je Durchlauf | ein Viertel des Fensters, bei 8k `1536` |
 | `PROLETARIA_CONTEXT_CHARS` | hartes Zeichenbudget für den Verlauf, überschreibt die Rechnung | – |
 
 ```bash
@@ -116,7 +133,7 @@ set PROLETARIA_API_KEY=dummy
 --help, -h            Hilfe
 ```
 
-REPL-Befehle: `/help`, `/status`, `/exit`.
+REPL-Befehle: `/help`, `/status`, `/mode <modus>`, `/think on|off`, `/clear`, `/exit`.
 
 ## Prüfen
 
@@ -146,3 +163,5 @@ Das Fenster muss an **zwei** Stellen gleich eingestellt sein:
 
 8192 ist ein vorsichtiger Standard für das 27B-Modell in Q3 (14 GB) auf einer 16-GB-Karte. Ob es passt, zeigt `ollama ps`: Steht dort nicht `100% GPU`, ist das Fenster zu groß. Mehr Platz schafft Ollama mit `OLLAMA_FLASH_ATTENTION=1` und `OLLAMA_KV_CACHE_TYPE=q8_0`. Für das MoE-Modell über llama.cpp mit ≥ 60K Kontext entsprechend höher setzen, zum Beispiel `PROLETARIA_CONTEXT_TOKENS=60000`.
 
+Wird eine Antwort trotzdem am Token-Limit abgeschnitten, arbeitet der Agent ohne Denken in kleineren Schritten weiter.
+Nach vier Abbrüchen in Folge hört er mit einer sichtbaren Meldung auf.

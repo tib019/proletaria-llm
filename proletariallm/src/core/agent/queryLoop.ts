@@ -11,6 +11,7 @@ import { fixedRequestChars, historyBudgetChars } from "./contextBudget";
 
 const DEFAULT_MAX_TURNS = 100;
 const MAX_STOP_HOOK_RETRIES = 3;
+const MAX_LENGTH_RETRIES = 3;
 
 function reminder(lines: string[]): string {
   return lines.length ? `\n\n<system-reminder>\n${lines.join("\n")}\n</system-reminder>` : "";
@@ -57,6 +58,7 @@ export async function runQueryLoop(
 
   let lastText = "";
   let stopRetries = 0;
+  let lengthRetries = 0;
   let passes = 0;
 
   for (; passes < maxTurns; passes += 1) {
@@ -67,7 +69,10 @@ export async function runQueryLoop(
       context.sessionStore.updateState((session) => compactSessionState(session, budget));
     }
     const request = buildProviderRequest(context, input);
+    // Nach einem Abbruch am Token-Limit ohne Denken weiter, sonst verbraucht es das Budget gleich wieder.
+    if (lengthRetries > 0) request.reasoning = "off";
     let text = "";
+    let finishReason: string | undefined;
     const toolCalls: Array<{ toolName: string; toolCallId: string; input: Record<string, unknown> }> = [];
 
     for await (const event of context.provider.stream(request)) {
@@ -78,6 +83,8 @@ export async function runQueryLoop(
         context.events?.onReasoning?.(event.text);
       } else if (event.type === "tool_call") {
         toolCalls.push({ toolName: event.toolName, toolCallId: event.toolCallId, input: event.input });
+      } else if (event.type === "completed") {
+        finishReason = event.finishReason;
       } else if (event.type === "error") {
         context.sessionStore.updateState((s) =>
           appendSessionMessage(s, createAssistantTurnMessage(sessionId, `[Provider-Fehler] ${event.message}`, [], { source: "assistant", visibility: "hidden_from_model" }))
@@ -86,10 +93,30 @@ export async function runQueryLoop(
       }
     }
 
-    context.sessionStore.updateState((s) =>
-      appendSessionMessage(s, createAssistantTurnMessage(sessionId, text, toolCalls, { source: "assistant", visibility: "normal" }))
-    );
+    if (text.trim() || toolCalls.length > 0) {
+      context.sessionStore.updateState((s) =>
+        appendSessionMessage(s, createAssistantTurnMessage(sessionId, text, toolCalls, { source: "assistant", visibility: "normal" }))
+      );
+    }
     if (text.trim()) lastText = text;
+
+    if (finishReason === "length" && toolCalls.length === 0) {
+      if (lengthRetries >= MAX_LENGTH_RETRIES) {
+        const notice = `[Abbruch: ${lengthRetries + 1}-mal in Folge am Token-Limit. Aufgabe kleiner schneiden oder contextTokens erhöhen.]`;
+        context.events?.onNotice?.(notice);
+        return { assistantText: [lastText, notice].filter(Boolean).join("\n\n"), passes: passes + 1, stoppedBy: "length" };
+      }
+      lengthRetries += 1;
+      context.events?.onNotice?.("[Token-Limit erreicht, arbeite in kleineren Schritten weiter]");
+      context.sessionStore.updateState((s) =>
+        appendSessionMessage(s, createUserTextMessage(sessionId, reminder([
+          "Deine letzte Antwort wurde am Token-Limit abgeschnitten; ein unvollständiger Tool-Aufruf wurde nicht ausgeführt.",
+          "Mach genau dort weiter, ohne Wiederholung. Arbeite direkt mit Werkzeugen und in kleineren Schritten: große Dateien aufteilen oder erst anlegen und dann mit edit ergänzen."
+        ]).trim(), { source: "system", visibility: "normal" }))
+      );
+      continue;
+    }
+    if (toolCalls.length > 0) lengthRetries = 0;
 
     if (toolCalls.length === 0) {
       const eventName = context.isSubagent ? "SubagentStop" : "Stop";

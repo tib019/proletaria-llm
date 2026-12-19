@@ -36,6 +36,10 @@ export interface ProviderRequest {
   systemPrompt?: string;
   allowTools?: boolean;
   tools?: ProviderToolDefinition[];
+  /** "off" schaltet das Denken ab, sofern das Modell es kann; ohne Angabe entscheidet der Server */
+  reasoning?: "on" | "off";
+  /** Obergrenze für Denken + Antwort, damit ein Durchlauf nie das ganze Fenster verbraucht */
+  maxOutputTokens?: number;
 }
 
 export type ProviderStreamEvent =
@@ -55,6 +59,8 @@ export type ProviderStreamEvent =
     }
   | {
       type: "completed";
+      /** "length" = am Token-Limit abgeschnitten */
+      finishReason?: string;
     }
   | {
       type: "error";

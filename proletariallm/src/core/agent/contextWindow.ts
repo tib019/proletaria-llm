@@ -1,6 +1,7 @@
 import type { ProviderRequest } from "@/provider/core/contracts";
 import { createSystemTextMessage } from "@/shared/messages";
 import type { RuntimeMessage } from "@/shared/types";
+import { outputReserveTokens } from "./contextBudget";
 import type { AgentExecutionContext, AgentTurnInput } from "./types";
 
 function filterModelVisibleMessages(messages: RuntimeMessage[]): RuntimeMessage[] {
@@ -29,6 +30,8 @@ export function buildProviderRequest(
     messages: withDigest,
     systemPrompt: [context.systemPrompt, input.systemPrompt].filter(Boolean).join("\n\n") || undefined,
     allowTools: true,
+    reasoning: context.appStore.getState().config.reasoning,
+    maxOutputTokens: outputReserveTokens(context.contextTokens),
     tools: context.toolRegistry.list().map((tool) => ({
       name: tool.name,
       description: tool.description,

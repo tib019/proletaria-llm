@@ -15,13 +15,15 @@ export interface AgentTurnResult {
   assistantText: string;
   /** Anzahl Modell-Durchläufe in diesem Turn */
   passes: number;
-  stoppedBy?: "end" | "max_turns" | "hook" | "error";
+  stoppedBy?: "end" | "max_turns" | "hook" | "error" | "length";
 }
 
 /** Rückmeldungen während eines Turns – fürs Terminal und für die Sprachausgabe (ADR-008). */
 export interface AgentEventSink {
   onText?(text: string): void;
   onReasoning?(text: string): void;
+  /** Hinweis der Runtime an den Nutzer, nicht vom Modell */
+  onNotice?(text: string): void;
   onToolStart?(toolName: string, input: Record<string, unknown>): void;
   onToolEnd?(toolName: string, result: ToolExecutionResult): void;
 }

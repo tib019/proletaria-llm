@@ -13,6 +13,7 @@ const HELP = [
   "/hooks /plugins /mcp",
   "/todos             aktuelle Aufgabenliste",
   "/mode <modus>      " + PERMISSION_MODES.join(" | "),
+  "/think on|off      Denken des Modells an- oder abschalten",
   "/clear             neue Sitzung",
   "/exit              beenden",
   "/<befehl> [args]   eigener Befehl aus commands/*.md"
@@ -53,6 +54,12 @@ export async function startRepl(runtime: AppRuntime): Promise<void> {
               runtime.appStore.updateState((s) => ({ ...s, config: { ...s.config, permissionMode: arg as PermissionMode }, permissionContext: { ...s.permissionContext, mode: arg as PermissionMode } }));
               console.log(`Modus: ${arg}`);
             } else console.log(`Modi: ${PERMISSION_MODES.join(", ")}`);
+            continue;
+          case "think":
+            if (arg === "on" || arg === "off") {
+              runtime.appStore.updateState((s) => ({ ...s, config: { ...s.config, reasoning: arg } }));
+            }
+            console.log(`Denken: ${runtime.appStore.getState().config.reasoning ?? "Standard des Servers"}`);
             continue;
           case "clear":
             runtime.sessionStore.setState(createSessionState(asSessionId(crypto.randomUUID()), runtime.runtimeContext.cwd, runtime.runtimeContext.projectRoot));
