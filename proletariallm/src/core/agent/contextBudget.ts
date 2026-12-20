@@ -11,6 +11,17 @@ import type { ProviderRequest } from "@/provider/core/contracts";
 
 /** Vorsichtig geschätzt: deutscher Text, Code und JSON liegen eher bei 3 als bei 4 Zeichen je Token. */
 export const CHARS_PER_TOKEN = 3;
+const MIN_CHARS_PER_TOKEN = 1;
+const MAX_CHARS_PER_TOKEN = 4;
+
+/**
+ * Zeichen je Token aus der letzten echten Anfrage. Code, JSON und Sonderzeichen liegen oft bei 2 statt 3;
+ * mit dem Schätzwert wäre das Fenster voll, bevor gekürzt wird. 5 % Abschlag als Sicherheit.
+ */
+export function measuredCharsPerToken(requestChars: number, promptTokens: number | undefined): number | undefined {
+  if (!promptTokens || promptTokens < 500) return undefined;
+  return Math.min(MAX_CHARS_PER_TOKEN, Math.max(MIN_CHARS_PER_TOKEN, (requestChars / promptTokens) * 0.95));
+}
 /** Passt zu PARAMETER num_ctx in der Modelfile. Vorsichtig, weil 27B in Q3 schon 14 GB von 16 GB VRAM belegt. */
 export const DEFAULT_CONTEXT_TOKENS = 8192;
 export const DEFAULT_OUTPUT_RESERVE_TOKENS = 1536;
@@ -43,10 +54,11 @@ export function fixedRequestChars(request: Pick<ProviderRequest, "systemPrompt" 
  * Zeichenbudget für den Verlauf. PROLETARIA_CONTEXT_CHARS setzt es hart (alter Schalter);
  * sonst: (Fenster − fester Anteil − Antwortreserve) × CHARS_PER_TOKEN.
  */
-export function historyBudgetChars(fixedChars: number, options: { contextTokens?: number; outputReserveTokens?: number } = {}): number {
+export function historyBudgetChars(fixedChars: number, options: { contextTokens?: number; outputReserveTokens?: number; charsPerToken?: number } = {}): number {
   const hard = numberFromEnv("PROLETARIA_CONTEXT_CHARS");
   if (hard !== undefined) return hard;
   const reserve = options.outputReserveTokens ?? outputReserveTokens(options.contextTokens);
-  const available = contextTokens(options.contextTokens) - Math.ceil(fixedChars / CHARS_PER_TOKEN) - reserve;
-  return Math.max(MIN_HISTORY_CHARS, available * CHARS_PER_TOKEN);
+  const ratio = options.charsPerToken ?? CHARS_PER_TOKEN;
+  const available = contextTokens(options.contextTokens) - Math.ceil(fixedChars / ratio) - reserve;
+  return Math.max(MIN_HISTORY_CHARS, Math.floor(available * ratio));
 }

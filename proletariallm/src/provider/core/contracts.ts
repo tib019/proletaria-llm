@@ -61,6 +61,8 @@ export type ProviderStreamEvent =
       type: "completed";
       /** "length" = am Token-Limit abgeschnitten */
       finishReason?: string;
+      /** Vom Server gezählte Tokens der Anfrage */
+      promptTokens?: number;
     }
   | {
       type: "error";

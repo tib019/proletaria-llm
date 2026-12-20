@@ -1,5 +1,5 @@
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import type { ToolDefinition, ToolInvocationContext } from "@/runtime/tools/contracts";
 import { fail, globToRegExp, ok, requireString, resolvePath, runProcess, truncate } from "./util";
 
@@ -16,6 +16,8 @@ async function hasRipgrep(): Promise<boolean> {
 }
 
 async function* walk(root: string): AsyncGenerator<string> {
+  // Auch eine einzelne Datei ist ein gültiger Suchort
+  if ((await stat(root).catch(() => undefined))?.isFile()) { yield root; return; }
   let entries;
   try { entries = await readdir(root, { withFileTypes: true }); } catch { return; }
   for (const entry of entries) {
@@ -91,6 +93,8 @@ export const grepTool: ToolDefinition = {
     const pattern = requireString(input, "pattern");
     if (!pattern) return fail("Parameter pattern fehlt.");
     const root = searchRoot(input, context);
+    const info = await stat(root).catch(() => undefined);
+    if (!info) return fail(`Pfad nicht gefunden: ${root}`);
     const mode = (input.output_mode as string) ?? "files_with_matches";
     const head = typeof input.head_limit === "number" ? input.head_limit : MAX_RESULTS;
 
@@ -117,11 +121,13 @@ export const grepTool: ToolDefinition = {
     }
 
     // Fallback ohne ripgrep
-    const re = new RegExp(pattern, input["-i"] === true ? "i" : "");
+    let re: RegExp;
+    try { re = new RegExp(pattern, input["-i"] === true ? "i" : ""); } catch (e) { return fail(`Ungültiger Regex: ${e instanceof Error ? e.message : e}`); }
+    const around = (flag: "-A" | "-B") => Number(input[flag] ?? input["-C"] ?? 0) || 0;
     const globRe = typeof input.glob === "string" ? globToRegExp(`**/${input.glob}`) : undefined;
     const out: string[] = [];
     for await (const file of walk(root)) {
-      if (globRe && !globRe.test(relative(root, file))) continue;
+      if (globRe && !globRe.test((info.isFile() ? basename(file) : relative(root, file)).split("\\").join("/"))) continue;
       let text: string;
       try { text = await readFile(file, "utf8"); } catch { continue; }
       const lines = text.split("\n");
@@ -129,7 +135,10 @@ export const grepTool: ToolDefinition = {
       if (matches.length === 0) continue;
       if (mode === "files_with_matches") out.push(file);
       else if (mode === "count") out.push(`${file}:${matches.length}`);
-      else for (const i of matches) out.push(`${file}:${i + 1}:${lines[i]}`);
+      else {
+        const shown = new Set(matches.flatMap((i) => Array.from({ length: around("-B") + around("-A") + 1 }, (_, k) => i - around("-B") + k)));
+        for (const i of [...shown].filter((n) => n >= 0 && n < lines.length).sort((a, b) => a - b)) out.push(`${file}:${i + 1}:${lines[i].replace(/\r$/, "")}`);
+      }
       if (out.length >= head) break;
     }
     return ok(out.length ? truncate(out.join("\n")) : "Keine Treffer.");

@@ -10,9 +10,14 @@ const isWindows = process.platform === "win32";
 function shellInvocation(command: string, cwd: string): { file: string; args: string[] } {
   if (isWindows) {
     // Out-String: sonst geht die Ausgabe von Objekten (pwd, Get-ChildItem) verloren, weil exit vor dem Formatieren kommt.
-    const wrapped = "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; " +
+    // Windows PowerShell 5.1 liest und schreibt Dateien sonst in der Windows-Codepage: Umlaute gingen kaputt.
+    const utf8 = ["Get-Content", "Set-Content", "Add-Content", "Out-File", "Select-String"].map((c) => `$PSDefaultParameterValues['${c}:Encoding'] = 'UTF8'; `).join("");
+    // npm, npx & Co.: die .ps1-Fassung ist auf vielen Rechnern gesperrt, die .cmd daneben läuft immer.
+    const shims = "foreach ($n in 'npm','npx','pnpm','yarn','corepack') { Set-Alias $n \"$n.cmd\" }; ";
+    const wrapped = `${shims}$global:LASTEXITCODE = $null; $Error.Clear(); [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; ${utf8}` +
       `Set-Location -LiteralPath '${cwd.replace(/'/g, "''")}'; . {\n${command}\n} | Out-String -Stream -Width 4096; ` +
-      `$ec = $LASTEXITCODE; Write-Output "\`n${CWD_MARKER}$((Get-Location).Path)"; exit $ec`;
+      // Ein gar nicht gestarteter Befehl setzt keinen Exit-Code und sah bisher wie ein Erfolg aus
+      `$ec = $LASTEXITCODE; if ($ec -eq $null) { $ec = [int][bool]($Error | Where-Object { $_.FullyQualifiedErrorId -match 'CommandNotFound|UnauthorizedAccess' }) }; Write-Output "\`n${CWD_MARKER}$((Get-Location).Path)"; exit $ec`;
     return { file: "powershell", args: ["-NoProfile", "-Command", wrapped] };
   }
   const quoted = `'${cwd.replace(/'/g, `'\\''`)}'`;

@@ -12,6 +12,14 @@ function pathTarget(input: Record<string, unknown>, context: ToolInvocationConte
   return typeof p === "string" ? resolvePath(context.cwd, p) : undefined;
 }
 
+/** Nur durchgehend mit CRLF geschriebene Dateien; gemischte bleiben, wie sie sind. */
+function usesCrlf(text: string): boolean {
+  return /\r\n/.test(text) && !/(^|[^\r])\n/.test(text);
+}
+
+const toLf = (text: string) => text.replace(/\r\n/g, "\n");
+const toCrlf = (text: string) => toLf(text).replace(/\n/g, "\r\n");
+
 async function mtime(path: string): Promise<number | undefined> {
   try { return (await stat(path)).mtimeMs; } catch { return undefined; }
 }
@@ -74,7 +82,7 @@ export const readTool: ToolDefinition = {
     }
 
     if (text.length === 0) return ok("(Datei ist leer)");
-    const lines = text.split("\n");
+    const lines = text.split(/\r?\n/);
     const offset = Math.max(1, typeof input.offset === "number" ? Math.floor(input.offset) : 1);
     const limit = typeof input.limit === "number" ? Math.floor(input.limit) : DEFAULT_LINE_LIMIT;
     const slice = lines.slice(offset - 1, offset - 1 + limit);
@@ -107,7 +115,9 @@ export const writeTool: ToolDefinition = {
     const stale = await checkFreshRead(path, context);
     if (stale) return fail(stale);
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, input.content, "utf8");
+    // Bestehende Zeilenenden behalten: das Modell schreibt immer LF, Git legt unter Windows oft CRLF ab
+    const previous = await readFile(path, "utf8").catch(() => "");
+    await writeFile(path, usesCrlf(previous) ? toCrlf(input.content) : input.content, "utf8");
     await markWritten(path, context);
     return ok(`Geschrieben: ${path} (${input.content.split("\n").length} Zeilen)`, { artifacts: [path] });
   }
@@ -131,12 +141,15 @@ async function editFile(path: string, edits: EditSpec[], context: ToolInvocation
   if (stale) return fail(stale);
   let text: string;
   try { text = await readFile(path, "utf8"); } catch { return fail(`Datei nicht gefunden: ${path}`); }
+  const crlf = usesCrlf(text);
+  if (crlf) text = toLf(text);
   for (let i = 0; i < edits.length; i += 1) {
-    const result = applyEdit(text, edits[i], edits.length > 1 ? `Edit ${i + 1}` : "Edit");
+    const edit = crlf ? { ...edits[i], old_string: toLf(edits[i].old_string), new_string: toLf(edits[i].new_string) } : edits[i];
+    const result = applyEdit(text, edit, edits.length > 1 ? `Edit ${i + 1}` : "Edit");
     if (result.error) return fail(`${result.error} Keine Änderung geschrieben.`);
     text = result.text!;
   }
-  await writeFile(path, text, "utf8");
+  await writeFile(path, crlf ? toCrlf(text) : text, "utf8");
   await markWritten(path, context);
   return ok(`Geändert: ${path} (${edits.length} Ersetzung${edits.length === 1 ? "" : "en"})`, { artifacts: [path] });
 }

@@ -10,11 +10,11 @@ export interface ResumeResult {
   resumed: boolean;
 }
 
-export async function loadOrCreateRuntimeState(cwd: string): Promise<ResumeResult> {
+export async function loadOrCreateRuntimeState(cwd: string, fresh = false): Promise<ResumeResult> {
   const repository = new LocalStateRepository(createPersistencePaths(cwd));
   const storedAppState = await repository.loadAppState();
 
-  if (storedAppState?.currentSessionId) {
+  if (storedAppState?.currentSessionId && !fresh) {
     const storedSessionState = await repository.loadSessionState(storedAppState.currentSessionId);
 
     if (storedSessionState) {
@@ -38,7 +38,7 @@ export async function loadOrCreateRuntimeState(cwd: string): Promise<ResumeResul
     }
   }
 
-  const appState = createAppState();
+  const appState = storedAppState ? normalizeAppState(storedAppState) : createAppState();
   const sessionState = createSessionState(asSessionId(crypto.randomUUID()), cwd);
   appState.currentSessionId = sessionState.id;
 

@@ -1,5 +1,5 @@
 import type { ToolDefinition } from "@/runtime/tools/contracts";
-import { askUserTool, skillTool, taskTool, todoWriteTool } from "./agentTools";
+import { askUserTool, runPlanTool, skillTool, taskTool, todoWriteTool } from "./agentTools";
 import { bashOutputTool, bashTool, killShellTool } from "./bashTool";
 import { exportDocumentTool } from "./documentTool";
 import { githubTool } from "./githubTool";
@@ -25,6 +25,6 @@ export function createCoreTools(options: { includeTask?: boolean } = {}): ToolDe
     webFetchTool, webSearchTool, githubTool,
     todoWriteTool, askUserTool, skillTool
   ];
-  if (options.includeTask !== false) tools.push(taskTool);
+  if (options.includeTask !== false) tools.push(taskTool, runPlanTool);
   return tools;
 }

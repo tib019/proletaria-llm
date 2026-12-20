@@ -5,6 +5,7 @@ import { checkpointRuntime } from "@/persistence/session";
 import { PERMISSION_MODES, asSessionId, type PermissionMode } from "@/shared/types";
 import { createSessionState } from "@/state/session";
 import { clip, searchSkills } from "@/runtime/skills";
+import { resolvePath } from "@/runtime/tools/core/util";
 import { attachTerminalPrompts, terminalEvents } from "./terminal";
 
 const HELP = [
@@ -13,6 +14,7 @@ const HELP = [
   "/skills [suche]    Skills auflisten oder suchen; /agents zeigt Subagenten",
   "/<skill> [args]    Skill direkt anwenden, z. B. /bewerbung-schreiben",
   "/hooks /plugins /mcp",
+  "/plan <datei> [T04-T06]  Plan mit Subagenten abarbeiten, prüfen, committen",
   "/todos             aktuelle Aufgabenliste",
   "/mode <modus>      " + PERMISSION_MODES.join(" | "),
   "/think on|off      Denken des Modells an- oder abschalten",
@@ -62,6 +64,14 @@ export async function startRepl(runtime: AppRuntime): Promise<void> {
               console.log(`Modus: ${arg}`);
             } else console.log(`Modi: ${PERMISSION_MODES.join(", ")}`);
             continue;
+          case "plan": {
+            const match = /^(.*?)(?:\s+([A-Z]{0,3}\d+(?:-[A-Z]{0,3}\d+)?))?$/i.exec(arg.trim());
+            const file = match?.[1].replace(/^["']|["']$/g, "");
+            if (!file) { console.log("Aufruf: /plan <datei> [T04-T06]"); continue; }
+            try { await runtime.services.runPlan!({ planPath: resolvePath(runtime.runtimeContext.cwd, file), range: match?.[2] }); }
+            catch (error) { console.log(`\n[Fehler] ${error instanceof Error ? error.message : error}`); }
+            continue;
+          }
           case "think":
             if (arg === "on" || arg === "off") {
               runtime.appStore.updateState((s) => ({ ...s, config: { ...s.config, reasoning: arg } }));

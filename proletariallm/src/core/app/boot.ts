@@ -3,6 +3,7 @@ import { stdin, stdout } from "node:process";
 import { formatHelpText, type CliArgs, startRepl } from "@/client/cli";
 import { attachTerminalPrompts, terminalEvents } from "@/client/cli/terminal";
 import { checkpointRuntime } from "@/persistence/session";
+import { resolvePath } from "@/runtime/tools/core/util";
 import { createAppRuntime, createEngineForRuntime, shutdownRuntime, type AppRuntime } from "./runtime";
 
 function printRuntimeSummary(runtime: AppRuntime): void {
@@ -31,7 +32,8 @@ export async function bootApp(args: CliArgs): Promise<void> {
     model: args.model,
     baseUrl: args.baseUrl,
     apiKeyEnvVar: args.apiKeyEnvVar,
-    permissionMode: args.permissionMode
+    permissionMode: args.permissionMode,
+    fresh: args.fresh
   });
 
   const start = await runtime.hooks.run("SessionStart", {
@@ -49,6 +51,13 @@ export async function bootApp(args: CliArgs): Promise<void> {
       const probe = provider.probe ? await provider.probe() : { ok: false, message: "Provider ohne probe()." };
       console.log(`Provider-Test: ${probe.ok ? "ok" : "fehlgeschlagen"} – ${probe.message}`);
       if ("details" in probe && probe.details) console.log(JSON.stringify(probe.details));
+      return;
+    }
+
+    if (args.plan) {
+      runtime.eventSink.current = terminalEvents();
+      const result = await runtime.services.runPlan!({ planPath: resolvePath(runtime.runtimeContext.cwd, args.plan), range: args.tasks });
+      if (!result.ok) process.exitCode = 1;
       return;
     }
 

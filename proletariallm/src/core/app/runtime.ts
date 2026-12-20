@@ -35,6 +35,9 @@ import { loadSettings, type ProletariaSettings } from "@/config/settings";
 import { normalizeToolName, rulesFromStrings } from "@/policy/permissions";
 import { buildSystemPrompt } from "@/core/agent/systemPrompt";
 import { QueryEngine } from "@/core/agent/queryEngine";
+import { runPlan, type AgentJob } from "@/core/plan/runner";
+import { PLAN_SYSTEM_PROMPTS, planTools } from "@/core/plan/tools";
+import { bashTool } from "@/runtime/tools/core/bashTool";
 import type { AgentEventSink } from "@/core/agent/types";
 import { loadOrCreateRuntimeState } from "@/persistence/session";
 import type { LocalStateRepository } from "@/persistence/storage";
@@ -54,6 +57,7 @@ export interface RuntimeConfigOverrides {
   apiKeyEnvVar?: string;
   permissionMode?: PermissionMode;
   voice?: boolean;
+  fresh?: boolean;
 }
 
 export interface AppRuntime {
@@ -131,7 +135,7 @@ export async function createAppRuntime(
   const settings = await loadSettings(cwd);
   for (const [key, value] of Object.entries(settings.env ?? {})) process.env[key] ??= value;
 
-  const { appState, sessionState, repository, resumed } = await loadOrCreateRuntimeState(cwd);
+  const { appState, sessionState, repository, resumed } = await loadOrCreateRuntimeState(cwd, overrides?.fresh);
   const resolvedConfig = applyRuntimeConfigOverrides(appState.config, settings, overrides);
   appState.config = resolvedConfig;
   appState.permissionContext = {
@@ -237,7 +241,7 @@ export async function createAppRuntime(
     const allowed = definition?.data.tools
       ? new Set(definition.data.tools.replace(/[\[\]"']/g, "").split(",").map((t) => normalizeToolName(t.trim())))
       : undefined;
-    const subTools = allTools.filter((t) => t.name !== "task" && (!allowed || allowed.has(t.name) || [...allowed].some((a) => t.name.startsWith(`${a}__`))));
+    const subTools = allTools.filter((t) => t.name !== "task" && t.name !== "run_plan" && (!allowed || allowed.has(t.name) || [...allowed].some((a) => t.name.startsWith(`${a}__`))));
     const subSession = createStore(createSessionState(asSessionId(crypto.randomUUID()), runtimeContext.cwd, runtimeContext.projectRoot));
     const subServices = createToolServices({
       skills: services.skills,
@@ -270,6 +274,38 @@ export async function createAppRuntime(
     const result = await engine.runTurn({ prompt });
     return result.assistantText;
   };
+
+  // Plan-Modus: jede Aufgabe und jede Prüfung bekommt einen Agenten mit leerem Kontext und nur den nötigen Werkzeugen
+  const runPlanAgent = async (job: AgentJob): Promise<string> => {
+    const label = `${job.taskId} ${job.role === "pruefer" ? "Prüfer" : "Umsetzer"}`;
+    const engine = new QueryEngine({
+      provider: providerRegistry.get(appStore.getState().config.providerId),
+      toolRegistry: createToolRegistry(planTools(job), { hooks }),
+      appStore,
+      sessionStore: createStore(createSessionState(asSessionId(crypto.randomUUID()), job.repo, job.repo)),
+      runtimeContext: { ...runtimeContext, cwd: job.repo, projectRoot: job.repo },
+      services: createToolServices({ askPermission: services.askPermission }),
+      systemPrompt: PLAN_SYSTEM_PROMPTS[job.role],
+      maxTurns: 60,
+      contextTokens: settings.contextTokens,
+      isSubagent: true,
+      reasoning: job.role === "pruefer" ? "on" : "off",
+      events: {
+        onNotice: (text) => eventSink.current?.onNotice?.(text),
+        onToolStart: (name, input) => eventSink.current?.onToolStart?.(`${label}: ${name}`, input),
+        onToolEnd: (name, toolResult) => eventSink.current?.onToolEnd?.(name, toolResult)
+      }
+    });
+    return (await engine.runTurn({ prompt: job.prompt })).assistantText;
+  };
+  services.runPlan = ({ planPath, range }) => runPlan({ planPath, cwd: runtimeContext.cwd, range }, {
+    runAgent: runPlanAgent,
+    log: (text) => eventSink.current?.onNotice?.(text),
+    async runCommand(command, commandCwd) {
+      const result = await bashTool.execute({ command: `${command} 2>&1`, timeout: 600_000 }, { cwd: commandCwd, sessionId: "plan", permissionContext: appStore.getState().permissionContext, services: createToolServices() });
+      return { ok: result.status === "completed", output: result.content };
+    }
+  });
 
   return {
     appStore,
