@@ -76,6 +76,17 @@ describe("Abgeschnittener Tool-Aufruf als Serverfehler", () => {
   });
 });
 
+test("nach langer Pause beginnt eine neue Sitzung statt der alten", async () => {
+  const dir = await tempDir();
+  const first = await loadOrCreateRuntimeState(dir);
+  const old = { ...first.sessionState, context: { ...first.sessionState.context, lastUpdatedAt: new Date(Date.now() - 5 * 3_600_000).toISOString() } };
+  await first.repository.saveSessionState(old);
+  const later = await loadOrCreateRuntimeState(dir);
+  expect(later.resumed).toBe(false);
+  expect(later.sessionState.id).not.toBe(first.sessionState.id);
+  expect((await loadOrCreateRuntimeState(dir)).resumed).toBe(true);
+});
+
 test("--new beginnt eine neue Sitzung, ohne Option wird fortgesetzt", async () => {
   const dir = await tempDir();
   const first = await loadOrCreateRuntimeState(dir);

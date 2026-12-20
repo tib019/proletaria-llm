@@ -6,12 +6,21 @@ import { checkpointRuntime } from "@/persistence/session";
 import { resolvePath } from "@/runtime/tools/core/util";
 import { createAppRuntime, createEngineForRuntime, shutdownRuntime, type AppRuntime } from "./runtime";
 
+function lastPrompt(runtime: AppRuntime): string {
+  const user = [...runtime.sessionStore.getState().messages].reverse().find((m) => m.role === "user" && m.metadata?.source === "user");
+  const text = user?.parts.find((p) => p.type === "text");
+  const flat = text?.type === "text" ? text.text.split("<system-reminder>")[0].replace(/\s+/g, " ").trim() : "";
+  return flat.length > 70 ? `${flat.slice(0, 69)}…` : flat || "keine";
+}
+
 function printRuntimeSummary(runtime: AppRuntime): void {
   const provider = runtime.providerRegistry.get(runtime.appStore.getState().config.providerId);
   const mcp = runtime.mcpClients.map((c) => `${c.name}${c.error ? " (Fehler)" : ` (${c.tools.length})`}`).join(", ") || "keine";
   const lines = [
     "ProletariaLLM online.",
-    `Sitzung: ${runtime.sessionStore.getState().id} (${runtime.resumed ? "fortgesetzt" : "neu"})`,
+    runtime.resumed
+      ? `Sitzung fortgesetzt, letzte Eingabe: „${lastPrompt(runtime)}“ · neu beginnen mit /clear`
+      : `Neue Sitzung: ${runtime.sessionStore.getState().id}`,
     `Verzeichnis: ${runtime.runtimeContext.cwd}`,
     `Provider: ${provider.id} · Modell: ${runtime.appStore.getState().config.model}`,
     `Rechte-Modus: ${runtime.appStore.getState().config.permissionMode}`,
