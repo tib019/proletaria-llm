@@ -43,6 +43,8 @@ export interface AgentExecutionContext {
   /** Modell für diesen Agenten (Subagent oder Router), sonst config.model */
   model?: string;
   isSubagent?: boolean;
+  /** Pause vor einem neuen Versuch nach Verbindungsabbruch (Standard 5 s) */
+  retryDelayMs?: number;
   /** Denken für diesen Agenten, sonst config.reasoning */
   reasoning?: "on" | "off";
   /** Kontextfenster des Modells in Tokens (num_ctx); sonst PROLETARIA_CONTEXT_TOKENS bzw. 8192 */

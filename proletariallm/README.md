@@ -96,6 +96,8 @@ In der REPL: `/plan PLAN.md T04`. Aufgaben stehen als `# T04 – Titel` im Plan,
 3. **Prüfer:** zweiter Subagent vergleicht Änderung und Aufgabe.
 4. Erst dann ein lokaler Commit. Nach zwei erfolglosen Korrekturen hält der Lauf an.
 
+Unterbrechen geht jederzeit mit `Strg+C`. Derselbe Befehl überspringt Fertiges und setzt eine angefangene Aufgabe fort.
+
 ## Word und PDF
 
 Das Werkzeug `export_document` macht aus einer Markdown-Datei ein DOCX und ein PDF mit gleichem Inhalt (A4, einspaltig).

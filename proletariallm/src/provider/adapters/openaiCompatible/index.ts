@@ -220,7 +220,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       return;
     }
     try {
-      const response = await fetch(`${this.baseUrl}/chat/completions`, {
+      const response = await longFetch(`${this.baseUrl}/chat/completions`, {
         method: "POST",
         headers: this.headers(),
         body: this.buildBody(request, true)
@@ -296,7 +296,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
 
   private async *complete(request: ProviderRequest): AsyncIterable<ProviderStreamEvent> {
     try {
-      const response = await fetch(`${this.baseUrl}/chat/completions`, {
+      const response = await longFetch(`${this.baseUrl}/chat/completions`, {
         method: "POST",
         headers: this.headers(),
         body: this.buildBody(request, false)
@@ -327,6 +327,17 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       yield { type: "error", message: error instanceof Error ? error.message : "OpenAI-compatible adapter failed." };
     }
   }
+}
+
+/** Obergrenze je Anfrage, falls der Server wirklich hängt. */
+const MAX_REQUEST_MS = 45 * 60_000;
+
+/**
+ * Bun bricht sonst nach 5 Minuten ohne Daten ab. Ollama schickt während eines langen Tool-Aufrufs
+ * aber nichts; ein lokales Modell braucht für eine größere Datei leicht länger.
+ */
+function longFetch(url: string, init: RequestInit): Promise<Response> {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(MAX_REQUEST_MS), timeout: false } as RequestInit);
 }
 
 /** Ollama meldet einen am Fensterende abgeschnittenen Tool-Aufruf als Serverfehler statt als "length". */
