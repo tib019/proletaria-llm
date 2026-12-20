@@ -12,6 +12,9 @@ import { CHARS_PER_TOKEN, fixedRequestChars, historyBudgetChars, measuredCharsPe
 const DEFAULT_MAX_TURNS = 100;
 const MAX_STOP_HOOK_RETRIES = 3;
 const MAX_LENGTH_RETRIES = 3;
+const MAX_CONNECTION_RETRIES = 2;
+/** Verbindung weg oder Server kurz nicht da; ein neuer Versuch lohnt sich. */
+const CONNECTION_ERROR = /timed? ?out|ECONNREFUSED|ECONNRESET|socket|unable to connect|connection (closed|refused|reset)|status 50[234]/i;
 
 function reminder(lines: string[]): string {
   return lines.length ? `\n\n<system-reminder>\n${lines.join("\n")}\n</system-reminder>` : "";
@@ -59,6 +62,7 @@ export async function runQueryLoop(
   let lastText = "";
   let stopRetries = 0;
   let lengthRetries = 0;
+  let connectionRetries = 0;
   let passes = 0;
 
   for (; passes < maxTurns; passes += 1) {
@@ -74,6 +78,7 @@ export async function runQueryLoop(
     let text = "";
     let finishReason: string | undefined;
     let promptTokens: number | undefined;
+    let connectionLost: string | undefined;
     const toolCalls: Array<{ toolName: string; toolCallId: string; input: Record<string, unknown> }> = [];
 
     for await (const event of context.provider.stream(request)) {
@@ -87,6 +92,9 @@ export async function runQueryLoop(
       } else if (event.type === "completed") {
         finishReason = event.finishReason;
         promptTokens = event.promptTokens;
+      } else if (event.type === "error" && CONNECTION_ERROR.test(event.message) && connectionRetries < MAX_CONNECTION_RETRIES) {
+        connectionLost = event.message;
+        break;
       } else if (event.type === "error") {
         context.sessionStore.updateState((s) =>
           appendSessionMessage(s, createAssistantTurnMessage(sessionId, `[Provider-Fehler] ${event.message}`, [], { source: "assistant", visibility: "hidden_from_model" }))
@@ -94,6 +102,14 @@ export async function runQueryLoop(
         throw new Error(event.message);
       }
     }
+
+    if (connectionLost) {
+      connectionRetries += 1;
+      context.events?.onNotice?.(`[Verbindung zum Modell verloren: ${connectionLost} Neuer Versuch ${connectionRetries}/${MAX_CONNECTION_RETRIES}]`);
+      await new Promise((r) => setTimeout(r, context.retryDelayMs ?? 5000));
+      continue;
+    }
+    connectionRetries = 0;
 
     const digestChars = context.sessionStore.getState().context.historyDigest?.length ?? 0;
     const measured = measuredCharsPerToken(fixedChars + digestChars + historyChars(context.sessionStore.getState()), promptTokens);
