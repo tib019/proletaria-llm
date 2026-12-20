@@ -3,11 +3,11 @@ import {
   createToolResultMessage,
   createUserTextMessage
 } from "@/shared/messages";
-import { appendSessionMessage, compactSessionState, needsCompaction } from "@/state/session";
+import { appendSessionMessage, compactSessionState, historyChars, needsCompaction } from "@/state/session";
 import type { AgentExecutionContext, AgentTurnInput, AgentTurnResult } from "./types";
 import { createToolInvocationContext, createToolServices } from "@/runtime/tools";
 import { buildProviderRequest } from "./contextWindow";
-import { fixedRequestChars, historyBudgetChars } from "./contextBudget";
+import { CHARS_PER_TOKEN, fixedRequestChars, historyBudgetChars, measuredCharsPerToken } from "./contextBudget";
 
 const DEFAULT_MAX_TURNS = 100;
 const MAX_STOP_HOOK_RETRIES = 3;
@@ -38,9 +38,9 @@ export async function runQueryLoop(
   }
 
   // Budget aus dem echten Kontextfenster: System-Prompt und Tool-Schemas gehen von jedem Aufruf ab.
-  const budget = historyBudgetChars(fixedRequestChars(buildProviderRequest(context, input)), {
-    contextTokens: context.contextTokens
-  });
+  const fixedChars = fixedRequestChars(buildProviderRequest(context, input));
+  const currentBudget = () => historyBudgetChars(fixedChars, { contextTokens: context.contextTokens, charsPerToken: services.charsPerToken });
+  let budget = currentBudget();
   if (needsCompaction(context.sessionStore.getState(), budget) && hooks) {
     await hooks.run("PreCompact", { session_id: sessionId, cwd, source: "auto" }, "auto");
   }
@@ -73,6 +73,7 @@ export async function runQueryLoop(
     if (lengthRetries > 0) request.reasoning = "off";
     let text = "";
     let finishReason: string | undefined;
+    let promptTokens: number | undefined;
     const toolCalls: Array<{ toolName: string; toolCallId: string; input: Record<string, unknown> }> = [];
 
     for await (const event of context.provider.stream(request)) {
@@ -85,6 +86,7 @@ export async function runQueryLoop(
         toolCalls.push({ toolName: event.toolName, toolCallId: event.toolCallId, input: event.input });
       } else if (event.type === "completed") {
         finishReason = event.finishReason;
+        promptTokens = event.promptTokens;
       } else if (event.type === "error") {
         context.sessionStore.updateState((s) =>
           appendSessionMessage(s, createAssistantTurnMessage(sessionId, `[Provider-Fehler] ${event.message}`, [], { source: "assistant", visibility: "hidden_from_model" }))
@@ -92,6 +94,13 @@ export async function runQueryLoop(
         throw new Error(event.message);
       }
     }
+
+    const digestChars = context.sessionStore.getState().context.historyDigest?.length ?? 0;
+    const measured = measuredCharsPerToken(fixedChars + digestChars + historyChars(context.sessionStore.getState()), promptTokens);
+    if (measured) services.charsPerToken = measured;
+    // Ohne Messwert (Abbruch durch den Server) vorsichtiger rechnen, damit der nächste Versuch wirklich Platz hat
+    else if (finishReason === "length") services.charsPerToken = Math.max(1, (services.charsPerToken ?? CHARS_PER_TOKEN) * 0.75);
+    budget = currentBudget();
 
     if (text.trim() || toolCalls.length > 0) {
       context.sessionStore.updateState((s) =>

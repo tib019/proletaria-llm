@@ -30,7 +30,7 @@ export function buildProviderRequest(
     messages: withDigest,
     systemPrompt: [context.systemPrompt, input.systemPrompt].filter(Boolean).join("\n\n") || undefined,
     allowTools: true,
-    reasoning: context.appStore.getState().config.reasoning,
+    reasoning: context.reasoning ?? context.appStore.getState().config.reasoning,
     maxOutputTokens: outputReserveTokens(context.contextTokens),
     tools: context.toolRegistry.list().map((tool) => ({
       name: tool.name,

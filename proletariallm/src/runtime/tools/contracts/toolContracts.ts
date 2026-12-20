@@ -66,7 +66,11 @@ export interface ToolServices {
   askUser?: (question: string, options?: string[]) => Promise<string>;
   askPermission?: (toolName: string, input: Record<string, unknown>, reason: string) => Promise<boolean>;
   runSubagent?: (request: SubagentRequest) => Promise<string>;
+  /** Arbeitet einen Plan mit Subagenten ab (core/plan) */
+  runPlan?: (request: { planPath: string; range?: string }) => Promise<{ ok: boolean; report: string }>;
   webSearchUrl?: string;
+  /** Gemessene Zeichen je Token, gilt für die ganze Sitzung (core/agent/contextBudget.ts) */
+  charsPerToken?: number;
   /** Adressen, die web_fetch ohne Nachfrage öffnen darf (siehe runtime/web/urls.ts) */
   seenUrls: Set<string>;
 }

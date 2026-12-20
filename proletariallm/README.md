@@ -82,6 +82,20 @@ docker compose -f docker/searxng/docker-compose.yml up -d
   zusammengesetzte Adressen und Ziele im eigenen Netz brauchen eine Bestätigung, damit eine manipulierte Seite keine Daten abziehen kann.
 - `github` liest mit dem angemeldeten `gh`-Konto und kann nichts ändern.
 
+## Pläne mit Subagenten abarbeiten
+
+```bash
+proletaria --plan PLAN.md                # alle offenen Aufgaben
+proletaria --plan PLAN.md --tasks T04-T06
+```
+
+In der REPL: `/plan PLAN.md T04`. Aufgaben stehen als `# T04 – Titel` im Plan, mit `git add …` und `git commit -m "…"` am Ende.
+
+1. **Umsetzer:** frischer Subagent, sieht nur die Regeln und seine Aufgabe im Wortlaut, hat keine Shell und darf nur die Dateien aus `git add` ändern.
+2. **Prüfung durch das Programm:** Prüfbefehle des Plans, erwartete Testzahl, geforderter Code wörtlich vorhanden, keine fremden Dateien.
+3. **Prüfer:** zweiter Subagent vergleicht Änderung und Aufgabe.
+4. Erst dann ein lokaler Commit. Nach zwei erfolglosen Korrekturen hält der Lauf an.
+
 ## Word und PDF
 
 Das Werkzeug `export_document` macht aus einer Markdown-Datei ein DOCX und ein PDF mit gleichem Inhalt (A4, einspaltig).
@@ -161,6 +175,7 @@ set PROLETARIA_API_KEY=dummy
 ```
 --prompt, -p <text>   Einmal-Prompt (auch: Text ohne Option)
 --once                nach einer Antwort beenden
+--new                 neue Sitzung statt die letzte dieses Ordners fortzusetzen
 --provider <id>       stub-local | openai-compatible
 --model <name>        Modellname
 --base-url <url>      Base-URL der OpenAI-kompatiblen API

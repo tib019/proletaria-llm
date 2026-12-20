@@ -134,7 +134,7 @@ const KEEP_TAIL = 200;
 function shortenOutput(output: string): string {
   if (output.length <= KEEP_HEAD + KEEP_TAIL + 100) return output;
   const dropped = output.length - KEEP_HEAD - KEEP_TAIL;
-  return `${output.slice(0, KEEP_HEAD)}\n…[gekürzt: ${dropped} Zeichen ausgelassen]…\n${output.slice(-KEEP_TAIL)}`;
+  return `${output.slice(0, KEEP_HEAD)}\n…[gekürzt: ${dropped} Zeichen ausgelassen, bei Bedarf erneut lesen]…\n${output.slice(-KEEP_TAIL)}`;
 }
 
 /**
@@ -171,6 +171,11 @@ function messageChars(message: RuntimeMessage): number {
     if (part.type === "tool_result") return n + part.output.length;
     return n + JSON.stringify(part.input).length + part.toolName.length;
   }, 0);
+}
+
+/** Zeichen des Verlaufs, den das Modell sieht. */
+export function historyChars(session: SessionState): number {
+  return session.messages.filter((m) => m.metadata?.visibility !== "hidden_from_model").reduce((n, m) => n + messageChars(m), 0);
 }
 
 export function needsCompaction(session: SessionState, budgetChars = DEFAULT_CONTEXT_CHARS): boolean {

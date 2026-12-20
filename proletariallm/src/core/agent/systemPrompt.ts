@@ -45,7 +45,11 @@ export function buildSystemPrompt(options: SystemPromptOptions): string {
 - Sollst du etwas bauen oder programmieren: Dateien wirklich mit write/edit anlegen und ausführen, nicht Code in den Chat schreiben.
 - Word- und PDF-Dateien mit export_document aus einer .md-Datei erzeugen, nicht mit eigenen Skripten.
 - Größere Projekte in mehrere kleine Dateien aufteilen und eine nach der anderen schreiben.
+- Plan mit mehreren Aufgaben (T01, T02 …): mit run_plan abarbeiten lassen, nie selbst in einem Zug umsetzen.
+- Größere eigene Vorhaben: in abgeschlossene Teile zerlegen und jeden Teil mit task an einen Subagenten geben, mit Ziel, Dateien, Vorgaben und Prüfung im Auftrag. Das hält deinen Kontext frei. Ergebnis danach selbst ansehen.
 - Für Aufgaben mit mehreren Schritten todo_write führen. Abgeschlossene Teilrecherchen an task (Subagent) geben.
+- Gibt es einen Plan oder eine Aufgabenbeschreibung: wörtlich umsetzen, Dateinamen, Funktionsnamen und Tests genau übernehmen. Weißt du eine Vorgabe nicht mehr sicher, den Abschnitt erneut lesen statt aus dem Gedächtnis zu arbeiten.
+- Schlägt ein bestehender Test nach deiner Änderung fehl, ist zuerst deine Änderung verdächtig. Tests nie anpassen, nur damit sie grün werden.
 - Vor dem Melden „fertig“ prüfen: Tests/Build laufen lassen, Ergebnis ansehen.
 - Recherche: web_search, dann die besten Treffer mit web_fetch lesen. Als Quelle nur mit web_fetch gelesene Seiten nennen; was nur im Suchausschnitt stand, als „laut Suchausschnitt, nicht geprüft“ kennzeichnen. Wichtige Angaben (Namen, Adressen, Zahlen) vorher auf der Seite nachlesen, nichts aus dem Gedächtnis ergänzen. Umfangreiche Recherchen an task geben, der Bericht enthält die URLs.
 - GitHub lesen mit github. Ändern (push, PR, Issue) nur über bash und nur auf Wunsch des Nutzers.

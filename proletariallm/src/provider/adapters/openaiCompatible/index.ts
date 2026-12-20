@@ -200,6 +200,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       tools,
       tool_choice: tools ? "auto" : undefined,
       max_tokens: request.maxOutputTokens,
+      stream_options: stream ? { include_usage: true } : undefined,
       reasoning_effort: request.reasoning === "off" ? "none" : undefined
     });
   }
@@ -228,6 +229,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         const text = await response.text();
         let message = `Provider request failed with status ${response.status}.`;
         try { message = (JSON.parse(text) as OpenAICompatibleResponse).error?.message ?? message; } catch { /* Rohtext */ }
+        if (isCutToolCall(message)) { yield { type: "completed", finishReason: "length" }; return; }
         yield { type: "error", message };
         return;
       }
@@ -236,6 +238,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       const decoder = new TextDecoder();
       let buffer = "";
       let finishReason: string | undefined;
+      let promptTokens: number | undefined;
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
         buffer += decoder.decode(chunk, { stream: true });
         let newline: number;
@@ -253,8 +256,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
               tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>;
             } }>;
             error?: { message?: string };
+            usage?: { prompt_tokens?: number } | null;
           };
           try { parsed = JSON.parse(data); } catch { continue; }
+          promptTokens = parsed.usage?.prompt_tokens ?? promptTokens;
+          if (parsed.error && isCutToolCall(parsed.error.message)) { yield { type: "completed", finishReason: "length", promptTokens }; return; }
           if (parsed.error) { yield { type: "error", message: parsed.error.message ?? "Stream-Fehler" }; return; }
           finishReason = parsed.choices?.[0]?.finish_reason ?? finishReason;
           const delta = parsed.choices?.[0]?.delta;
@@ -282,7 +288,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           input: parseArguments(call.args)
         };
       }
-      yield { type: "completed", finishReason };
+      yield { type: "completed", finishReason, promptTokens };
     } catch (error) {
       yield { type: "error", message: error instanceof Error ? error.message : "OpenAI-compatible adapter failed." };
     }
@@ -321,6 +327,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       yield { type: "error", message: error instanceof Error ? error.message : "OpenAI-compatible adapter failed." };
     }
   }
+}
+
+/** Ollama meldet einen am Fensterende abgeschnittenen Tool-Aufruf als Serverfehler statt als "length". */
+function isCutToolCall(message: string | undefined): boolean {
+  return /invalid tool call arguments/i.test(message ?? "");
 }
 
 /** Am Token-Limit abgeschnittene Argumente dürfen nicht ausgeführt werden (halbe Dateien). */

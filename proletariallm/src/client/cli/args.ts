@@ -10,6 +10,11 @@ export interface CliArgs {
   baseUrl?: string;
   apiKeyEnvVar?: string;
   permissionMode?: PermissionMode;
+  /** neue Sitzung statt die letzte dieses Ordners fortzusetzen */
+  fresh: boolean;
+  /** Plan-Datei, die mit Subagenten abgearbeitet wird */
+  plan?: string;
+  tasks?: string;
 }
 
 export function parseCliArgs(argv: string[]): CliArgs {
@@ -22,6 +27,9 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let baseUrl: string | undefined;
   let apiKeyEnvVar: string | undefined;
   let permissionMode: PermissionMode | undefined;
+  let fresh = false;
+  let plan: string | undefined;
+  let tasks: string | undefined;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -33,6 +41,23 @@ export function parseCliArgs(argv: string[]): CliArgs {
 
     if (arg === "--once") {
       once = true;
+      continue;
+    }
+
+    if (arg === "--plan") {
+      plan = argv[index + 1];
+      index += 1;
+      continue;
+    }
+
+    if (arg === "--tasks") {
+      tasks = argv[index + 1];
+      index += 1;
+      continue;
+    }
+
+    if (arg === "--new") {
+      fresh = true;
       continue;
     }
 
@@ -102,7 +127,10 @@ export function parseCliArgs(argv: string[]): CliArgs {
     model,
     baseUrl,
     apiKeyEnvVar,
-    permissionMode
+    permissionMode,
+    fresh,
+    plan,
+    tasks
   };
 }
 
@@ -117,6 +145,8 @@ export function formatHelpText(): string {
     "  proletariallm",
     "",
     "Optionen:",
+    "  --plan <datei> [--tasks T04-T06] Plan mit Subagenten abarbeiten, prüfen und lokal committen",
+    "  --new                            neue Sitzung beginnen statt die letzte fortzusetzen",
     "  --permission-mode <default|acceptEdits|plan|dontAsk|bypassPermissions>",
     "  --dangerously-skip-permissions   = bypassPermissions (Hooks und Guard bleiben aktiv)",
     "",

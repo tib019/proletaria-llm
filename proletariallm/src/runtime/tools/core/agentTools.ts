@@ -1,6 +1,6 @@
 import type { TodoItem, ToolDefinition } from "@/runtime/tools/contracts";
 import { clip, searchSkills } from "@/runtime/skills/search";
-import { fail, ok, requireString } from "./util";
+import { fail, ok, requireString, resolvePath } from "./util";
 
 const STATUS_MARK: Record<TodoItem["status"], string> = { pending: "[ ]", in_progress: "[~]", completed: "[x]" };
 
@@ -63,6 +63,28 @@ export const taskTool: ToolDefinition = {
       subagentType: typeof input.subagent_type === "string" ? input.subagent_type : undefined
     });
     return ok(report || "(Subagent ohne Bericht beendet)");
+  }
+};
+
+export const runPlanTool: ToolDefinition = {
+  name: "run_plan",
+  description:
+    "Arbeitet einen Umsetzungsplan (Markdown mit Aufgaben wie „# T01 – Titel“) selbständig ab: je Aufgabe ein frischer Subagent, " +
+    "automatische Prüfungen, ein zweiter Subagent als Prüfer, dann ein lokaler Commit. Bei Plänen mit mehreren Aufgaben immer das hier " +
+    "verwenden, statt sie selbst umzusetzen. Fertige Aufgaben werden übersprungen.",
+  dangerLevel: "high",
+  inputSchema: {
+    type: "object",
+    properties: { file_path: { type: "string", description: "Plan-Datei" }, tasks: { type: "string", description: "z. B. T04 oder T04-T06, sonst alle offenen" } },
+    required: ["file_path"]
+  },
+  permissionTarget: (input, context) => (typeof input.file_path === "string" ? resolvePath(context.cwd, input.file_path) : undefined),
+  async execute(input, context) {
+    const file = requireString(input, "file_path");
+    if (!file) return fail("Parameter file_path fehlt.");
+    if (!context.services.runPlan) return fail("Pläne kann nur der Haupt-Agent starten.");
+    const result = await context.services.runPlan({ planPath: resolvePath(context.cwd, file), range: requireString(input, "tasks") });
+    return result.ok ? ok(result.report) : fail(result.report);
   }
 };
 
