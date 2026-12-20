@@ -83,6 +83,10 @@ describe("Plan lesen", () => {
     expect(selectTasks(plan.tasks, "T02").map((t) => t.id)).toEqual(["T02"]);
     expect(selectTasks(plan.tasks, "T01-T02")).toHaveLength(2);
   });
+  test("Suchtext wird nie verlangt, auch mitten im Satz angekündigt", () => {
+    const plan = parsePlan(`# T01 – x\n**2a** Neue Kategorien. Suche:\n${F}ts\nalt;\n${F}\nErsetze durch:\n${F}ts\nneu;\n${F}\nSuche (eine Zeile):\n${F}ts\nauch alt;\n${F}\nNeue Datei \`a.ts\`:\n${F}ts\nganz neu;\n${F}\n`);
+    expect(plan.tasks[0].requiredCode).toEqual(["neu;", "ganz neu;"]);
+  });
   test("abweichender Code fällt auf, Einrückung nicht", () => {
     expect(missingCode(["if (a) {\n  b();\n}"], ["x\r\n    if (a) {\r\n      b();\r\n    }\r\n"])).toEqual([]);
     expect(missingCode(["localDateISO()"], ["todayISO()"])).toHaveLength(1);

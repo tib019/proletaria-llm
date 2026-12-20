@@ -60,6 +60,11 @@ function checkCommands(blocks: Fence[]): string[] {
     .filter((l) => RUNNERS.test(l) && !/[;&|<>`$(){}]/.test(l) && !/\b(install|add|publish|dev|start|watch)\b/.test(l));
 }
 
+/** „Suche:“, „**2a** Neue Kategorien. Suche:“, „Suche (eine Zeile):“, „Vorher:“ … */
+export function isSearchLead(lead: string): boolean {
+  return /(^|[\s.*:])(suche|such|search|find|vorher|bisher|alt|before)\b/i.test(lead) && !/ersetze|durch|replace|neue datei|new file/i.test(lead);
+}
+
 export function parsePlan(markdown: string): Plan {
   const lines = scan(markdown.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"));
   const heads = lines.flatMap(({ line, fenced }, index) => {
@@ -80,7 +85,8 @@ export function parsePlan(markdown: string): Plan {
       expectedTests: expected ? Number(expected) : undefined,
       requiredCode: blocks
         .filter((b) => b.lang && !SHELL.has(b.lang) && !["text", "txt", "diff", "md", "markdown"].includes(b.lang))
-        .filter((b) => !/^(\*\*[^*]+\*\*\s*)?(suche|vorher|alt|bisher|beispiel)\b/i.test(b.lead) && !/^\s*(\/\/\s*)?(\.\.\.|…)\s*$/m.test(b.code))
+        // Suchtext wird ersetzt und steht danach nicht mehr da – egal, wo „Suche“ in der Zeile davor steht
+        .filter((b) => !isSearchLead(b.lead) && !/^\s*(\/\/\s*)?(\.\.\.|…)\s*$/m.test(b.code))
         .map((b) => b.code),
       checks: checkCommands(blocks)
     };

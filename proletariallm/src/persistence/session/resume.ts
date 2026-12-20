@@ -10,6 +10,17 @@ export interface ResumeResult {
   resumed: boolean;
 }
 
+/**
+ * Nach einer längeren Pause beginnt eine neue Sitzung. Sonst arbeitet ein Agent an einer längst erledigten
+ * Aufgabe weiter, an die er sich aus dem alten Verlauf „erinnert“. Mit PROLETARIA_RESUME_HOURS änderbar.
+ */
+export const RESUME_HOURS = Number(process.env.PROLETARIA_RESUME_HOURS ?? 4);
+
+function isRecent(session: SessionState, now = Date.now()): boolean {
+  const last = Date.parse(session.context.lastUpdatedAt ?? "");
+  return Number.isFinite(last) && now - last < RESUME_HOURS * 3_600_000;
+}
+
 export async function loadOrCreateRuntimeState(cwd: string, fresh = false): Promise<ResumeResult> {
   const repository = new LocalStateRepository(createPersistencePaths(cwd));
   const storedAppState = await repository.loadAppState();
@@ -17,7 +28,7 @@ export async function loadOrCreateRuntimeState(cwd: string, fresh = false): Prom
   if (storedAppState?.currentSessionId && !fresh) {
     const storedSessionState = await repository.loadSessionState(storedAppState.currentSessionId);
 
-    if (storedSessionState) {
+    if (storedSessionState && isRecent(storedSessionState)) {
       const normalizedAppState = normalizeAppState(storedAppState);
       const compactedSessionState = compactSessionState(storedSessionState);
 
