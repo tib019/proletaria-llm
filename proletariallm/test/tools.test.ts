@@ -151,15 +151,19 @@ describe("bash", () => {
 
   test("Hintergrund-Shell: starten, Ausgabe lesen, beenden", async () => {
     const c = ctx(await tempDir());
-    const start = await bashTool.execute({ command: "echo start; sleep 10", run_in_background: true }, c);
+    const start = await bashTool.execute({ command: "echo start; sleep 60", run_in_background: true }, c);
     const id = (start.structuredData as { bash_id: string }).bash_id;
-    await Bun.sleep(300);
-    const out = await bashOutputTool.execute({ bash_id: id }, c);
+    // Auf die Ausgabe warten, nicht auf die Uhr: unter Last braucht PowerShell länger zum Starten
+    let out = await bashOutputTool.execute({ bash_id: id }, c);
+    for (const end = Date.now() + 15_000; !out.content.includes("start") && Date.now() < end; ) {
+      await Bun.sleep(50);
+      out = await bashOutputTool.execute({ bash_id: id }, c);
+    }
     expect(out.content).toContain("start");
     expect(out.content).toContain("läuft");
     const kill = await killShellTool.execute({ shell_id: id }, c);
     expect(kill.status).toBe("completed");
-  });
+  }, 20_000);
 });
 
 test("todo_write ersetzt die Liste", async () => {
