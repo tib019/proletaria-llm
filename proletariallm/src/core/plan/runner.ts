@@ -1,5 +1,5 @@
-import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { runProcess } from "@/runtime/tools/core/util";
 import { missingCode, parsePlan, selectTasks, type PlanTask } from "./parse";
 
@@ -54,6 +54,13 @@ async function dirty(repo: string): Promise<string[]> {
   return r.stdout.split("\n").map((l) => l.slice(3).trim()).filter(Boolean);
 }
 
+/** Stand aller offenen Dateien: Pfad und Inhalt. */
+async function fingerprint(repo: string): Promise<string> {
+  const files = (await dirty(repo)).map((f) => f.split(" -> ").pop()!.replace(/^"|"$/g, "")).sort();
+  const parts = await Promise.all(files.map(async (f) => `${f}\0${await readFile(join(repo, f), "utf8").catch(() => "")}`));
+  return parts.join("\0\0");
+}
+
 /** Merkt im .git-Ordner, welche Aufgabe gerade läuft. Nur so lässt sich eine halbe Aufgabe von fremden Änderungen unterscheiden. */
 async function markerPath(repo: string): Promise<string> {
   return resolve(repo, (await git(repo, "rev-parse", "--git-path", "proletaria-plan.json")).stdout.trim());
@@ -77,13 +84,33 @@ async function checkTask(task: PlanTask, commands: string[], repo: string, deps:
     const contents = await Promise.all(tracked.map((f) => readFile(join(repo, f), "utf8").catch(() => "")));
     for (const code of missingCode(task.requiredCode, contents)) problems.push(`Dieser Code aus der Aufgabe fehlt oder weicht ab. Wörtlich übernehmen:\n\`\`\`\n${code.slice(0, 1500)}\n\`\`\``);
   }
+  const before = new Set(changed);
   for (const command of commands) {
     const r = await deps.runCommand(command, repo);
     if (!r.ok) problems.push(`Prüfung fehlgeschlagen: ${command}\n${r.output.slice(-2500)}`);
     const counted = /Tests\s+(?:\d+ \w+ \| )*(\d+) passed/.exec(r.output.replace(/\u001b\[[0-9;]*m/g, ""))?.[1];
     if (r.ok && counted && task.expectedTests !== undefined && Number(counted) !== task.expectedTests) problems.push(`Der Plan erwartet ${task.expectedTests} Tests, gelaufen sind ${counted}.`);
   }
+  await excludeArtifacts(repo, task, before, deps);
   return problems;
+}
+
+/**
+ * Was erst die Prüfbefehle anlegen (Playwright schreibt test-results/), ist kein Werk des Umsetzers.
+ * Solche neuen, ungetrackten Pfade kommen in .git/info/exclude: lokal, nichts am Repo ändert sich.
+ */
+async function excludeArtifacts(repo: string, task: PlanTask, before: Set<string>, deps: PlanDeps): Promise<void> {
+  const r = await git(repo, "status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).proletaria");
+  const fresh = r.stdout.split("\n").filter((l) => l.startsWith("?? ")).map((l) => l.slice(3).trim().replace(/^"|"$/g, ""))
+    .filter((f) => f && ![...before].some((b) => b === f || b.startsWith(f)) && !inScope(repo, f, task.files));
+  if (fresh.length === 0) return;
+  const path = resolve(repo, (await git(repo, "rev-parse", "--git-path", "info/exclude")).stdout.trim());
+  const old = await readFile(path, "utf8").catch(() => "");
+  const lines = fresh.map((f) => `/${f}`).filter((l) => !old.split(/\r?\n/).includes(l));
+  if (lines.length === 0) return;
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `${old}${old && !old.endsWith("\n") ? "\n" : ""}# von Prüfbefehlen angelegt (proletaria --plan)\n${lines.join("\n")}\n`);
+  deps.log(`  ℹ Von Prüfbefehlen angelegt, lokal ausgeblendet: ${lines.join(", ")}`);
 }
 
 async function stagedDiff(repo: string, task: PlanTask): Promise<string> {
@@ -153,7 +180,16 @@ export async function runPlan(options: { planPath: string; cwd: string; range?: 
     await writeFile(await markerPath(repo), JSON.stringify({ head: await headOf(), task: task.id }));
     for (let attempt = 0; attempt <= MAX_FIXES && !passed; attempt += 1) {
       deps.log(`▶ ${task.id} ${task.title}${attempt ? ` · Korrektur ${attempt}/${MAX_FIXES}` : ""}`);
-      const runChecks = async () => { const p = await checkTask(task, checks, repo, deps); return p.length ? `NICHT BESTANDEN\n${p.join("\n\n")}` : "Alle Prüfungen bestanden."; };
+      // Ohne Änderung an den Dateien käme dasselbe heraus; ein erneuter Lauf (z. B. alle E2E-Tests) kostet nur Zeit
+      let last: { print: string; report: string } | undefined;
+      const runChecks = async () => {
+        const print = await fingerprint(repo);
+        if (last && last.print === print) return `UNVERÄNDERT: Seit dem letzten run_checks hat sich an den Dateien nichts geändert, das Ergebnis bleibt:\n${last.report}\nLiegt der Fehler nicht in deinen Dateien, höre auf und beschreibe ihn in deinem Bericht.`;
+        const p = await checkTask(task, checks, repo, deps);
+        const report = p.length ? `NICHT BESTANDEN\n${p.join("\n\n")}` : "Alle Prüfungen bestanden.";
+        last = { print: await fingerprint(repo), report };
+        return report;
+      };
       try {
         await deps.runAgent({ role: "umsetzer", taskId: task.id, prompt: implementPrompt(plan.rules, task, problems), repo, files: task.files, runChecks });
       } catch (error) { return stop(interrupted(task, error, done)); }

@@ -130,6 +130,37 @@ describe("Plan abarbeiten", () => {
     expect((await runPlan(p.options, again.d)).report).toContain("nicht committete Änderungen");
     expect(again.jobs).toHaveLength(0);
   }, 30_000);
+  test("was die Prüfbefehle anlegen (test-results/), blockiert weder Aufgabe noch nächsten Start", async () => {
+    const p = await project();
+    const { d } = deps(async (job) => { if (job.role === "umsetzer") { await write(job); return ""; } return "URTEIL: OK"; });
+    d.runCommand = async (_c, cwd) => {
+      await mkdir(join(cwd, "test-results"), { recursive: true });
+      await writeFile(join(cwd, "test-results", ".last-run.json"), "{}");
+      return { ok: true, output: "      Tests  2 passed (2)" };
+    };
+    expect((await runPlan({ ...p.options, range: "T01" }, d)).done).toEqual(["T01"]);
+    expect((await runPlan({ ...p.options, range: "T02" }, d)).done).toEqual(["T02"]);
+    expect((await p.git("status", "--porcelain")).stdout.trim()).toBe("");
+    expect((await p.git("ls-files")).stdout).not.toContain("test-results");
+  }, 30_000);
+  test("run_checks ohne Änderung dazwischen prüft nicht noch einmal", async () => {
+    const p = await project();
+    const reports: string[] = [];
+    const { d } = deps(async (job) => {
+      if (job.role !== "umsetzer") return "URTEIL: OK";
+      reports.push(await job.runChecks(), await job.runChecks());
+      await write(job);
+      reports.push(await job.runChecks());
+      return "";
+    });
+    let runs = 0;
+    const inner = d.runCommand;
+    d.runCommand = async (c, cwd) => { runs += 1; return inner(c, cwd); };
+    expect((await runPlan({ ...p.options, range: "T01" }, d)).done).toEqual(["T01"]);
+    expect(reports[1]).toStartWith("UNVERÄNDERT");
+    expect(reports[2]).toBe("Alle Prüfungen bestanden.");
+    expect(runs).toBe(3); // zweimal für den Umsetzer, einmal die Prüfung des Runners
+  }, 30_000);
 });
 
 describe("Grenzen des Umsetzers", () => {
