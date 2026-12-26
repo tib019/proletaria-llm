@@ -61,6 +61,10 @@ proletaria --ui
 in dem du den Befehl startest. `Strg+K` oder `/` im leeren Eingabefeld sucht in Befehlen, Skills und Sitzungen.
 Seite neu laden ist jederzeit möglich, auch während der Agent arbeitet. Beenden mit `Strg+C` im Terminal.
 
+Bilder und Screenshots fügst du mit `Strg+V` ein, ziehst sie auf das Eingabefeld oder wählst sie über den Bildknopf:
+bis zu vier je Nachricht, als PNG, JPEG, WebP oder GIF (davon das erste Einzelbild). Im Terminal reicht der Pfad, etwa
+„Was steht in seite.png?“. Das Modell muss Bilder verstehen; kann es das nicht, steht es am Eingabefeld.
+
 Der Server ist nur auf diesem Rechner erreichbar (127.0.0.1) und verlangt den Schlüssel aus der Startadresse. Er gilt
 bis zum Beenden. `BROWSER=none` verhindert, dass sich der Browser von selbst öffnet.
 

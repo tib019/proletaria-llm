@@ -2,10 +2,9 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ImageRef } from "@/shared/types";
+import { MAX_EDGE, MAX_IMAGE_BYTES } from "./limits";
 
-export const MAX_EDGE = 1280;
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-export const MAX_IMAGES = 4;
+export * from "./limits";
 
 export interface NormalizedImage {
   bytes: Uint8Array;
