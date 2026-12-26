@@ -146,6 +146,12 @@ function interrupted(task: PlanTask, error: unknown, done: string[]): string {
   return `■ Unterbrochen bei ${task.id}: ${error instanceof Error ? error.message : String(error)}\nFertig: ${done.join(", ") || "keine"}. Denselben Befehl noch einmal starten, dann geht es bei ${task.id} weiter.`;
 }
 
+/** Erkennt an den letzten 500 Commits, ob eine Aufgabe schon erledigt ist. */
+export async function committedTasks(repo: string): Promise<(task: PlanTask) => boolean> {
+  const subjects = new Set((await git(repo, "log", "--format=%s", "-500")).stdout.split("\n"));
+  return (task) => task.commitMessage !== undefined && subjects.has(task.commitMessage);
+}
+
 export interface PlanStart {
   repo?: string;
   /** noch nicht committete Aufgaben in Reihenfolge */
@@ -160,8 +166,8 @@ export interface PlanStart {
 export async function planStart(selected: PlanTask[], cwd: string, planPath: string): Promise<PlanStart> {
   const repo = await findRepo(cwd, resolve(planPath, ".."));
   if (!repo) return { tasks: selected, resuming: false, blocker: "Kein eindeutiges Git-Repository gefunden. Im Projektordner starten." };
-  const subjects = new Set((await git(repo, "log", "--format=%s", "-500")).stdout.split("\n"));
-  const tasks = selected.filter((t) => !(t.commitMessage && subjects.has(t.commitMessage)));
+  const committed = await committedTasks(repo);
+  const tasks = selected.filter((t) => !committed(t));
   const open = await dirty(repo);
   if (tasks.length === 0 || open.length === 0) return { repo, tasks, resuming: false };
   // Eine unterbrochene Aufgabe wird fortgesetzt, aber nur, wenn alles Offene zu ihr gehört
