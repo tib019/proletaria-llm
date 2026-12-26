@@ -109,6 +109,8 @@ In der REPL: `/plan PLAN.md T04`. Aufgaben stehen als `# T04 – Titel` im Plan,
 3. **Prüfer:** zweiter Subagent vergleicht Änderung und Aufgabe.
 4. Erst dann ein lokaler Commit. Nach zwei erfolglosen Korrekturen hält der Lauf an.
 
+Mit der Oberfläche (`--ui`) stehen die Pläne des Ordners im Bereich „Pläne“: Aufgaben, Stand und Prüfbefehle ansehen, dann starten. „Starten“ gibt den ganzen Lauf samt Prüfbefehlen frei.
+
 Unterbrechen geht jederzeit mit `Strg+C`. Derselbe Befehl überspringt Fertiges und setzt eine angefangene Aufgabe fort.
 
 ## Word und PDF

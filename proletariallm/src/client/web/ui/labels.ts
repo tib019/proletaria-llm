@@ -1,5 +1,6 @@
 import type { PermissionMode } from "@/shared/types";
-import type { ToolStatus } from "../state";
+import type { PlanPhase } from "@/core/plan/events";
+import type { ToolStatus, UiPlanTask } from "../state";
 
 const TOOLS: Record<string, string> = {
   bash: "Befehl", bash_output: "Ausgabe", kill_shell: "Beenden", read: "Lesen", write: "Schreiben", edit: "Ändern", multi_edit: "Ändern",
@@ -36,4 +37,17 @@ export function shortPath(path: string, cwd: string): string {
   const clean = path.replaceAll("\\", "/");
   const base = `${cwd.replaceAll("\\", "/").replace(/\/$/, "")}/`;
   return cwd && clean.toLowerCase().startsWith(base.toLowerCase()) ? clean.slice(base.length) : clean;
+}
+
+export const PLAN_STATUS_LABELS: Record<UiPlanTask["status"], string> = { open: "offen", running: "läuft", done: "erledigt", failed: "gescheitert", stopped: "angehalten" };
+
+const PHASES: Record<PlanPhase, string> = { umsetzen: "Wird umgesetzt", pruefen: "Prüfbefehle laufen", begutachten: "Prüfer liest" };
+export const phaseLabel = (phase: PlanPhase) => PHASES[phase];
+
+/** 42 s, 6 min, 2 h 5 min */
+export function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
 }
