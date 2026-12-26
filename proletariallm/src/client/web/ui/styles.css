@@ -52,6 +52,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; backg
 .user .images { display: flex; flex-wrap: wrap; gap: 8px; }
 .user .images:not(:last-child) { margin-bottom: 8px; }
 .user .images a { display: block; max-width: min(320px, 100%); }
+.user .images a:not(:only-child) { flex: 0 1 calc(50% - 4px); }
 .user .images img { display: block; max-width: 100%; height: auto; border-radius: 6px; }
 .user { align-self: flex-end; max-width: 85%; padding: 10px 16px; border-radius: var(--radius); background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; }
 .notice { font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ClientMessage, UiItem, UiState } from "../state";
 import { Composer, type Draft } from "./Composer";
 import { Icon } from "./Icon";
@@ -17,7 +17,7 @@ const Entry = memo(function Entry({ item, cwd }: { item: UiItem; cwd: string }) 
         {item.images && <div className="images">{item.images.map((image, i) => (
           <a key={i} href={imageUrl(image.id)} target="_blank" rel="noopener"><img src={imageUrl(image.id)} alt={image.name} width={image.width} height={image.height} /></a>
         ))}</div>}
-        {item.text}
+        {item.text && <div>{item.text}</div>}
       </div>
     );
     case "assistant": return <Markdown text={item.text} />;
@@ -43,6 +43,16 @@ export function Chat({ state, send, online, draft, vision, onSettings, onSearch 
   const toEnd = () => { const el = scroller.current; if (el) el.scrollTop = el.scrollHeight; };
 
   useLayoutEffect(() => { if (following) toEnd(); }, [state.items, state.question, following]);
+
+  // Wächst das Eingabefeld oder ändert sich das Fenster, bleibt das Ende trotzdem im Blick
+  useEffect(() => {
+    const el = scroller.current;
+    if (!following || !el) return;
+    const observer = new ResizeObserver(toEnd);
+    observer.observe(el);
+    observer.observe(el.firstElementChild!);
+    return () => observer.disconnect();
+  }, [following]);
 
   const busy = activity(state);
   const asking = state.question?.kind === "permission" ? state.items.findLast((item) => item.kind === "tool" && item.status === "running") : undefined;

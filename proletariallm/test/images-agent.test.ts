@@ -24,12 +24,14 @@ async function setup(script: ProviderStreamEvent[][]) {
   app.permissionContext.mode = "bypassPermissions";
   const sessionStore = createStore(createSessionState(asSessionId("s1"), cwd));
   const images = createImageStore(join(cwd, "bilder"));
+  const notices: string[] = [];
   const engine = new QueryEngine({
     provider: { id: "test", capabilities: { supported: [] }, async *stream(request: ProviderRequest) { requests.push(request); yield* script[Math.min(requests.length, script.length) - 1]; } },
     toolRegistry: createToolRegistry([readTool]), appStore: createStore(app), sessionStore,
-    runtimeContext: { cwd, isGitRepository: false }, services: createToolServices(), systemPrompt: "SYS", images, retryDelayMs: 1
+    runtimeContext: { cwd, isGitRepository: false }, services: createToolServices(), systemPrompt: "SYS", images, retryDelayMs: 1,
+    events: { onNotice: (text) => { notices.push(text); } }
   });
-  return { cwd, engine, requests, sessionStore, images };
+  return { cwd, engine, requests, sessionStore, images, notices };
 }
 
 test("Bilder folgen gesammelt nach allen Werkzeugergebnissen", async () => {
@@ -47,13 +49,30 @@ test("angehängte Bilder stehen in der Nachricht des Nutzers", async () => {
   await engine.runTurn({ prompt: "", images: [image] });
   expect(requests[0].messages[0].parts).toContainEqual(expect.objectContaining({ type: "image", name: "schirm.png", data: expect.any(String) }));
 });
-test("lehnt der Server das Bild ab, geht die nächste Nachricht ohne es durch", async () => {
-  const { engine, requests, images } = await setup([[{ type: "error", message: "invalid image input" }], done]);
+const hasImage = (request: ProviderRequest) => request.messages.some((m) => m.parts.some((p) => p.type === "image"));
+
+test("lehnt der Server das Bild ab, geht es ohne weiter, mit Hinweis und auch danach", async () => {
+  const { engine, requests, images, notices } = await setup([[{ type: "error", message: "invalid image input" }], done]);
   const image = await images.save(await normalizeImage(PNG), "schirm.png");
-  await expect(engine.runTurn({ prompt: "sieh", images: [image] })).rejects.toThrow("Der Modellserver hat die Anfrage mit Bild abgelehnt: invalid image input");
+  await engine.runTurn({ prompt: "sieh", images: [image] });
   await engine.runTurn({ prompt: "weiter" });
-  expect(requests[1].messages.flatMap((m) => m.parts).some((p) => p.type === "image")).toBe(false);
-  expect(JSON.stringify(requests[1].messages)).toContain("vom Modellserver abgelehnt");
+  expect(requests.map(hasImage)).toEqual([true, false, false]);
+  expect(JSON.stringify(requests[2].messages)).toContain("vom Modellserver abgelehnt");
+  expect(notices).toEqual(["[Der Modellserver nimmt das Bild nicht an, weiter ohne: invalid image input]"]);
+});
+test("kann das Modell keine Bilder, bricht read auf ein Bild den Auftrag nicht ab", async () => {
+  const { engine, requests } = await setup([[read("1", "a.png")], [{ type: "error", message: "does not support images" }], done]);
+  expect((await engine.runTurn({ prompt: "räum auf" })).assistantText).toBe("fertig");
+  expect(requests.map(hasImage)).toEqual([false, true, false]);
+});
+test("liegt der Fehler nicht am Bild, bleibt es erhalten und der echte Fehler steht da", async () => {
+  const broken: ProviderStreamEvent[] = [{ type: "error", message: "model requires more system memory" }];
+  const { engine, requests, images, notices } = await setup([broken, broken, done]);
+  const image = await images.save(await normalizeImage(PNG), "schirm.png");
+  await expect(engine.runTurn({ prompt: "sieh", images: [image] })).rejects.toThrow(/^model requires more system memory$/);
+  await engine.runTurn({ prompt: "nochmal" });
+  expect(requests.map(hasImage)).toEqual([true, false, true]);
+  expect(notices).toEqual([]);
 });
 test("read: Bild mit Maßen, Schein-Bild als Fehler", async () => {
   const { cwd } = await setup([done]);
@@ -70,4 +89,11 @@ test("ist nur der Server weg, bleibt das Bild für den nächsten Versuch erhalte
   await expect(engine.runTurn({ prompt: "sieh", images: [image] })).rejects.toThrow(/^ECONNREFUSED$/);
   await engine.runTurn({ prompt: "weiter" });
   expect(requests[3].messages[0].parts.some((p) => p.type === "image" && p.data)).toBe(true);
+});
+test("beim Versuch ohne Bilder rücken keine älteren nach", async () => {
+  const { engine, requests, images } = await setup([done, [{ type: "error", message: "invalid image input" }], done]);
+  const saved = await Promise.all(["1", "2", "3", "4", "5", "6"].map((id) => images.save({ bytes: Buffer.from(id), width: 1, height: 1, ext: "png" }, `${id}.png`)));
+  await engine.runTurn({ prompt: "erst", images: saved.slice(0, 3) });
+  await engine.runTurn({ prompt: "dann", images: saved.slice(3) });
+  expect(requests.map(hasImage)).toEqual([true, true, false]);
 });

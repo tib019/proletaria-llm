@@ -107,8 +107,8 @@ function clip(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }
 
-/** Bilder aus Werkzeugen kommen als Nutzernachricht, gehören aber zum Werkzeugaufruf davor. */
-const isUserTurn = (message: RuntimeMessage) => message.role === "user" && message.metadata?.source !== "tool";
+/** Bilder aus Werkzeugen und Erinnerungen der Runtime kommen als Nutzernachricht, gehören aber zum laufenden Auftrag. */
+const isUserTurn = (message: RuntimeMessage) => message.role === "user" && !["tool", "system"].includes(message.metadata?.source ?? "");
 
 /**
  * Deterministische Zusammenfassung der weggeschnittenen Nachrichten: Nutzerfragen, Antworten,

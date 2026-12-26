@@ -1,5 +1,5 @@
 import { prepareImages, selectImages } from "@/core/images/select";
-import { createAssistantTurnMessage, createToolResultMessage, createUserMessage } from "@/shared/messages";
+import { createAssistantTurnMessage, createToolResultMessage, createUserMessage, createUserTextMessage } from "@/shared/messages";
 import { asSessionId, type ImageRef } from "@/shared/types";
 import { appendSessionMessage, compactSessionState, createSessionState, historyChars } from "@/state/session";
 import { historyBudgetChars } from "@/core/agent/contextBudget";
@@ -96,4 +96,15 @@ test("Kürzen schneidet nicht zwischen Auftrag und Bild aus einem Werkzeug", () 
   const kept = compactSessionState(session, 5000).messages;
   expect(kept[0].parts[0]).toMatchObject({ text: "Auftrag" });
   expect(kept).toHaveLength(4);
+});
+test("Kürzen mitten im Auftrag verliert das angehängte Bild nicht an eine Erinnerung der Runtime", () => {
+  const id = asSessionId("s1");
+  const image = { id: `${"a".repeat(64)}.png`, name: "schirm.png", width: 10, height: 10 };
+  const messages = [
+    createUserMessage(id, "bau das nach", [image], { source: "user", visibility: "normal" }),
+    createToolResultMessage(id, "read", "1", "x".repeat(9000), false, { source: "tool", visibility: "normal" }),
+    createUserTextMessage(id, "Token-Limit erreicht, mach weiter", { source: "system", visibility: "normal" })
+  ];
+  const session = { ...createSessionState(id, "/tmp"), messages };
+  expect(compactSessionState(session, 2000).messages[0].parts).toContainEqual(expect.objectContaining({ type: "image", name: "schirm.png" }));
 });

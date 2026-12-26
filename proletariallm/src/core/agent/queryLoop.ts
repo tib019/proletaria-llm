@@ -80,6 +80,8 @@ export async function runQueryLoop(
   let lengthRetries = 0;
   let connectionRetries = 0;
   let passes = 0;
+  /** Fehler einer Anfrage mit Bildern, die gerade ohne sie wiederholt wird */
+  let withoutImages: { ids: string[]; error: string } | undefined;
   const stopped = () => services.signal?.aborted === true;
 
   for (; passes < maxTurns; passes += 1) {
@@ -93,7 +95,8 @@ export async function runQueryLoop(
     }
     const request = buildProviderRequest(context, input);
     request.signal = services.signal;
-    request.messages = await prepareImages(request.messages, imageStore, imageLimit);
+    const { messages } = withoutImages ? rejectImages({ ...context.sessionStore.getState(), messages: request.messages }, withoutImages.ids) : request;
+    request.messages = await prepareImages(messages, imageStore, imageLimit);
     const sentImages = request.messages.flatMap((m) => m.parts).filter((part): part is ImagePart => part.type === "image");
     // Nach einem Abbruch am Token-Limit ohne Denken weiter, sonst verbraucht es das Budget gleich wieder.
     if (lengthRetries > 0) request.reasoning = "off";
@@ -101,6 +104,7 @@ export async function runQueryLoop(
     let finishReason: string | undefined;
     let promptTokens: number | undefined;
     let connectionLost: string | undefined;
+    let retry = false;
     const toolCalls: Array<{ toolName: string; toolCallId: string; input: Record<string, unknown> }> = [];
 
     for await (const event of context.provider.stream(request)) {
@@ -118,11 +122,15 @@ export async function runQueryLoop(
       } else if (event.type === "error" && CONNECTION_ERROR.test(event.message) && connectionRetries < MAX_CONNECTION_RETRIES) {
         connectionLost = event.message;
         break;
+      } else if (event.type === "error" && sentImages.length && !withoutImages && !CONNECTION_ERROR.test(event.message)) {
+        // Lag es an den Bildern? Das zeigt nur ein Versuch ohne sie; der Fehlertext verrät es nicht zuverlässig
+        // Alle, nicht nur die gesendeten: Sonst rücken ältere nach
+        const all = context.sessionStore.getState().messages.flatMap((m) => m.parts).flatMap((part) => (part.type === "image" && !part.rejected ? [part.id] : []));
+        withoutImages = { ids: all, error: event.message };
+        retry = true;
+        break;
       } else if (event.type === "error") {
-        // Ist nur die Verbindung weg, liegt es nicht am Bild
-        const blamed = CONNECTION_ERROR.test(event.message) ? [] : sentImages.map((image) => image.id);
-        const reason = blamed.length ? `Der Modellserver hat die Anfrage mit Bild abgelehnt: ${event.message}` : event.message;
-        if (blamed.length) context.sessionStore.updateState((s) => rejectImages(s, blamed));
+        const reason = withoutImages?.error ?? event.message;
         context.sessionStore.updateState((s) =>
           appendSessionMessage(s, createAssistantTurnMessage(sessionId, `[Provider-Fehler] ${reason}`, [], { source: "assistant", visibility: "hidden_from_model" }))
         );
@@ -147,6 +155,13 @@ export async function runQueryLoop(
       continue;
     }
     connectionRetries = 0;
+    if (retry) continue;
+    if (withoutImages) {
+      const { ids, error } = withoutImages;
+      withoutImages = undefined;
+      context.sessionStore.updateState((s) => rejectImages(s, ids));
+      context.events?.onNotice?.(`[Der Modellserver nimmt ${ids.length === 1 ? "das Bild" : "die Bilder"} nicht an, weiter ohne: ${error}]`);
+    }
 
     if (promptTokens) services.promptTokens = promptTokens;
     const digestChars = context.sessionStore.getState().context.historyDigest?.length ?? 0;
