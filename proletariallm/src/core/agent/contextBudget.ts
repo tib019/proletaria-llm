@@ -45,9 +45,9 @@ export function outputReserveTokens(contextOverride?: number): number {
     Math.max(DEFAULT_OUTPUT_RESERVE_TOKENS, contextTokens(contextOverride) > DEFAULT_CONTEXT_TOKENS ? Math.floor(contextTokens(contextOverride) / 4) : 0);
 }
 
-/** Bilder dürfen höchstens die Hälfte dessen belegen, was neben der Antwort bleibt. */
-export function maxImageTokens(contextOverride?: number): number {
-  return Math.floor((contextTokens(contextOverride) - outputReserveTokens(contextOverride)) / 2);
+/** Bilder dürfen höchstens die Hälfte dessen belegen, was neben festem Anteil und Antwort bleibt. */
+export function maxImageTokens(contextOverride?: number, fixedTokens = 0): number {
+  return Math.max(0, Math.floor((contextTokens(contextOverride) - outputReserveTokens(contextOverride) - fixedTokens) / 2));
 }
 
 /** Zeichen, die jede Anfrage unabhängig vom Verlauf mitschickt. */

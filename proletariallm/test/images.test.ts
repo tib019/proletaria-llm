@@ -2,7 +2,8 @@ import { prepareImages, selectImages } from "@/core/images/select";
 import { createAssistantTurnMessage, createToolResultMessage, createUserMessage, createUserTextMessage } from "@/shared/messages";
 import { asSessionId, type ImageRef } from "@/shared/types";
 import { appendSessionMessage, compactSessionState, createSessionState, historyChars } from "@/state/session";
-import { historyBudgetChars } from "@/core/agent/contextBudget";
+import { historyBudgetChars, maxImageTokens } from "@/core/agent/contextBudget";
+import { lastPrompt } from "@/core/app/boot";
 import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -107,4 +108,17 @@ test("Kürzen mitten im Auftrag verliert das angehängte Bild nicht an eine Erin
   ];
   const session = { ...createSessionState(id, "/tmp"), messages };
   expect(compactSessionState(session, 2000).messages[0].parts).toContainEqual(expect.objectContaining({ type: "image", name: "schirm.png" }));
+});
+test("Bilder sprengen auch ein kleines Fenster nicht: der feste Anteil geht vorher ab", () => {
+  const fixed = 4000;
+  expect(maxImageTokens(8192, fixed)).toBe(Math.floor((8192 - 1536 - fixed) / 2));
+  expect(maxImageTokens(2048, fixed)).toBe(0);
+  expect(maxImageTokens(32768, fixed)).toBeGreaterThan(4 * imageTokens({ width: 1280, height: 1280 }));
+});
+test("die letzte Eingabe nennt das Bild, wenn kein Text dabei war", () => {
+  const image = { id: `${"a".repeat(64)}.png`, name: "schirm.png", width: 1, height: 1 };
+  const message = (text: string) => createUserMessage(sid, text, [image], { source: "user", visibility: "normal" });
+  expect(lastPrompt([message("")])).toBe("Bild: schirm.png");
+  expect(lastPrompt([message("sieh mal")])).toBe("sieh mal");
+  expect(lastPrompt([])).toBe("keine");
 });

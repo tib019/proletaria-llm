@@ -3,13 +3,16 @@ import { stdin, stdout } from "node:process";
 import { formatHelpText, type CliArgs, startRepl } from "@/client/cli";
 import { attachTerminalPrompts, terminalEvents } from "@/client/cli/terminal";
 import { resolvePath } from "@/runtime/tools/core/util";
+import type { RuntimeMessage } from "@/shared/types";
 import { closeRuntime, openRuntime } from "./lifecycle";
 import { createEngineForRuntime, type AppRuntime } from "./runtime";
 
-function lastPrompt(runtime: AppRuntime): string {
-  const user = [...runtime.sessionStore.getState().messages].reverse().find((m) => m.role === "user" && m.metadata?.source === "user");
+export function lastPrompt(messages: RuntimeMessage[]): string {
+  const user = [...messages].reverse().find((m) => m.role === "user" && m.metadata?.source === "user");
   const text = user?.parts.find((p) => p.type === "text");
   const flat = text?.type === "text" ? text.text.split("<system-reminder>")[0].replace(/\s+/g, " ").trim() : "";
+  const image = user?.parts.find((p) => p.type === "image");
+  if (!flat && image?.type === "image") return `Bild: ${image.name}`;
   return flat.length > 70 ? `${flat.slice(0, 69)}…` : flat || "keine";
 }
 
@@ -19,7 +22,7 @@ function printRuntimeSummary(runtime: AppRuntime): void {
   const lines = [
     "ProletariaLLM online.",
     runtime.resumed
-      ? `Sitzung fortgesetzt, letzte Eingabe: „${lastPrompt(runtime)}“ · neu beginnen mit /clear`
+      ? `Sitzung fortgesetzt, letzte Eingabe: „${lastPrompt(runtime.sessionStore.getState().messages)}“ · neu beginnen mit /clear`
       : `Neue Sitzung: ${runtime.sessionStore.getState().id}`,
     `Verzeichnis: ${runtime.runtimeContext.cwd}`,
     `Provider: ${provider.id} · Modell: ${runtime.appStore.getState().config.model}`,

@@ -51,7 +51,7 @@ export async function runQueryLoop(
   // Budget aus dem echten Kontextfenster: System-Prompt und Tool-Schemas gehen von jedem Aufruf ab.
   const fixedChars = fixedRequestChars(buildProviderRequest(context, input));
   const imageStore = context.images ?? createImageStore(join(cwd, ".proletaria", "images"));
-  const imageLimit = maxImageTokens(context.contextTokens);
+  const imageLimit = maxImageTokens(context.contextTokens, Math.ceil(fixedChars / (services.charsPerToken ?? CHARS_PER_TOKEN)));
   // Bilder zählen in Token und kommen mitten im Lauf dazu: das Budget immer dort rechnen, wo es gilt
   const currentBudget = (coming = 0) => historyBudgetChars(fixedChars, {
     contextTokens: context.contextTokens,
