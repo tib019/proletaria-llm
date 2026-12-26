@@ -169,6 +169,7 @@ function messageChars(message: RuntimeMessage): number {
   return message.parts.reduce((n, part) => {
     if (part.type === "text") return n + part.text.length;
     if (part.type === "tool_result") return n + part.output.length;
+    if (part.type === "image") return n;
     return n + JSON.stringify(part.input).length + part.toolName.length;
   }, 0);
 }
