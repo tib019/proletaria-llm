@@ -40,6 +40,8 @@ export interface ProviderRequest {
   reasoning?: "on" | "off";
   /** Obergrenze für Denken + Antwort, damit ein Durchlauf nie das ganze Fenster verbraucht */
   maxOutputTokens?: number;
+  /** Bricht die laufende Antwort ab */
+  signal?: AbortSignal;
 }
 
 export type ProviderStreamEvent =

@@ -71,6 +71,10 @@ export interface ToolServices {
   webSearchUrl?: string;
   /** Gemessene Zeichen je Token, gilt für die ganze Sitzung (core/agent/contextBudget.ts) */
   charsPerToken?: number;
+  /** Tokens der letzten Anfrage, vom Server gezählt */
+  promptTokens?: number;
+  /** Stopp für den laufenden Auftrag; je Auftrag ein neues Signal */
+  signal?: AbortSignal;
   /** Adressen, die web_fetch ohne Nachfrage öffnen darf (siehe runtime/web/urls.ts) */
   seenUrls: Set<string>;
 }

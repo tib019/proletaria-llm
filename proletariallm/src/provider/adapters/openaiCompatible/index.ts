@@ -223,7 +223,8 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       const response = await longFetch(`${this.baseUrl}/chat/completions`, {
         method: "POST",
         headers: this.headers(),
-        body: this.buildBody(request, true)
+        body: this.buildBody(request, true),
+        signal: request.signal
       });
       if (!response.ok || !response.body) {
         const text = await response.text();
@@ -299,7 +300,8 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       const response = await longFetch(`${this.baseUrl}/chat/completions`, {
         method: "POST",
         headers: this.headers(),
-        body: this.buildBody(request, false)
+        body: this.buildBody(request, false),
+        signal: request.signal
       });
       const data = (await response.json()) as OpenAICompatibleResponse;
       if (!response.ok) {
@@ -337,7 +339,8 @@ const MAX_REQUEST_MS = 45 * 60_000;
  * aber nichts; ein lokales Modell braucht für eine größere Datei leicht länger.
  */
 function longFetch(url: string, init: RequestInit): Promise<Response> {
-  return fetch(url, { ...init, signal: AbortSignal.timeout(MAX_REQUEST_MS), timeout: false } as RequestInit);
+  const limit = AbortSignal.timeout(MAX_REQUEST_MS);
+  return fetch(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, limit]) : limit, timeout: false } as RequestInit);
 }
 
 /** Ollama meldet einen am Fensterende abgeschnittenen Tool-Aufruf als Serverfehler statt als "length". */

@@ -15,7 +15,7 @@ export interface AgentTurnResult {
   assistantText: string;
   /** Anzahl Modell-Durchläufe in diesem Turn */
   passes: number;
-  stoppedBy?: "end" | "max_turns" | "hook" | "error" | "length";
+  stoppedBy?: "end" | "max_turns" | "hook" | "error" | "length" | "aborted";
 }
 
 /** Rückmeldungen während eines Turns – fürs Terminal und für die Sprachausgabe (ADR-008). */

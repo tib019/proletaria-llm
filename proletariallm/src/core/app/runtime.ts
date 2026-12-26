@@ -249,7 +249,8 @@ export async function createAppRuntime(
       askPermission: services.askPermission,
       askUser: services.askUser,
       shellCwd: services.shellCwd,
-      seenUrls: services.seenUrls
+      seenUrls: services.seenUrls,
+      signal: services.signal
     });
     const model = definition?.data.model && definition.data.model !== "inherit" && !CLAUDE_MODELS.test(definition.data.model) ? definition.data.model : undefined;
     const engine = new QueryEngine({
@@ -284,7 +285,7 @@ export async function createAppRuntime(
       appStore,
       sessionStore: createStore(createSessionState(asSessionId(crypto.randomUUID()), job.repo, job.repo)),
       runtimeContext: { ...runtimeContext, cwd: job.repo, projectRoot: job.repo },
-      services: createToolServices({ askPermission: services.askPermission }),
+      services: createToolServices({ askPermission: services.askPermission, signal: services.signal }),
       systemPrompt: PLAN_SYSTEM_PROMPTS[job.role],
       maxTurns: 60,
       contextTokens: settings.contextTokens,
@@ -296,13 +297,16 @@ export async function createAppRuntime(
         onToolEnd: (name, toolResult) => eventSink.current?.onToolEnd?.(name, toolResult)
       }
     });
-    return (await engine.runTurn({ prompt: job.prompt })).assistantText;
+    const result = await engine.runTurn({ prompt: job.prompt });
+    // Als Fehler melden: der Plan bleibt dann unterbrochen stehen, statt Halbfertiges zu prüfen
+    if (result.stoppedBy === "aborted") throw new Error("Vom Nutzer angehalten.");
+    return result.assistantText;
   };
   services.runPlan = ({ planPath, range }) => runPlan({ planPath, cwd: runtimeContext.cwd, range }, {
     runAgent: runPlanAgent,
     log: (text) => eventSink.current?.onNotice?.(text),
     async runCommand(command, commandCwd) {
-      const result = await bashTool.execute({ command: `${command} 2>&1`, timeout: 600_000 }, { cwd: commandCwd, sessionId: "plan", permissionContext: appStore.getState().permissionContext, services: createToolServices() });
+      const result = await bashTool.execute({ command: `${command} 2>&1`, timeout: 600_000 }, { cwd: commandCwd, sessionId: "plan", permissionContext: appStore.getState().permissionContext, services: createToolServices({ signal: services.signal }) });
       return { ok: result.status === "completed", output: result.content };
     }
   });

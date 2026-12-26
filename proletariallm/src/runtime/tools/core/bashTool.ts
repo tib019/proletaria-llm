@@ -85,6 +85,8 @@ export const bashTool: ToolDefinition = {
       return ok(`Im Hintergrund gestartet. bash_id: ${id}`, { structuredData: { bash_id: id } });
     }
 
+    const { signal } = context.services;
+    if (signal?.aborted) return fail("Vom Nutzer angehalten.");
     const timeout = Math.min(typeof input.timeout === "number" ? input.timeout : DEFAULT_TIMEOUT, MAX_TIMEOUT);
     const result = await new Promise<{ out: string; code: number | null; timedOut: boolean }>((done) => {
       const child = spawn(file, args, { cwd, env: shellEnv(), stdio: ["ignore", "pipe", "pipe"], detached: !isWindows });
@@ -95,16 +97,20 @@ export const bashTool: ToolDefinition = {
         killTree(child);
         setTimeout(() => killTree(child, "SIGKILL"), 2000).unref();
       }, timeout);
+      const onStop = () => killTree(child);
+      signal?.addEventListener("abort", onStop, { once: true });
+      const cleanup = () => { clearTimeout(timer); signal?.removeEventListener("abort", onStop); };
       child.stdout?.on("data", (c) => (out += c.toString()));
       child.stderr?.on("data", (c) => (out += c.toString()));
-      child.on("error", (e) => { clearTimeout(timer); done({ out: out + e.message, code: 127, timedOut }); });
-      child.on("close", (code) => { clearTimeout(timer); done({ out, code, timedOut }); });
+      child.on("error", (e) => { cleanup(); done({ out: out + e.message, code: 127, timedOut }); });
+      child.on("close", (code) => { cleanup(); done({ out, code, timedOut }); });
     });
 
     const { text, cwd: newCwd } = splitCwd(result.out);
     if (newCwd) context.services.shellCwd = newCwd;
     const body = truncate(text.trimEnd()) || "(keine Ausgabe)";
 
+    if (signal?.aborted) return fail(`${body}\n\nVom Nutzer angehalten.`);
     if (result.timedOut) return fail(`${body}\n\n[Abbruch nach ${timeout} ms]`);
     if (result.code !== 0) {
       return { status: "failed", content: `${body}\n\n[Exit-Code ${result.code}]`, errorMessage: `Exit-Code ${result.code}` };

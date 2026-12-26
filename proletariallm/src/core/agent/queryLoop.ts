@@ -13,6 +13,7 @@ const DEFAULT_MAX_TURNS = 100;
 const MAX_STOP_HOOK_RETRIES = 3;
 const MAX_LENGTH_RETRIES = 3;
 const MAX_CONNECTION_RETRIES = 2;
+const STOPPED = "[Vom Nutzer angehalten]";
 /** Verbindung weg oder Server kurz nicht da; ein neuer Versuch lohnt sich. */
 const CONNECTION_ERROR = /timed? ?out|ECONNREFUSED|ECONNRESET|socket|unable to connect|connection (closed|refused|reset)|status 50[234]/i;
 
@@ -64,8 +65,10 @@ export async function runQueryLoop(
   let lengthRetries = 0;
   let connectionRetries = 0;
   let passes = 0;
+  const stopped = () => services.signal?.aborted === true;
 
   for (; passes < maxTurns; passes += 1) {
+    if (stopped()) return { assistantText: lastText, passes, stoppedBy: "aborted" };
     // Auch mitten im Lauf kompaktieren: Viele Tool-Ergebnisse sprengen sonst das Fenster,
     // bevor der Nutzer die nächste Eingabe macht.
     if (passes > 0 && needsCompaction(context.sessionStore.getState(), budget)) {
@@ -73,6 +76,7 @@ export async function runQueryLoop(
       context.sessionStore.updateState((session) => compactSessionState(session, budget));
     }
     const request = buildProviderRequest(context, input);
+    request.signal = services.signal;
     // Nach einem Abbruch am Token-Limit ohne Denken weiter, sonst verbraucht es das Budget gleich wieder.
     if (lengthRetries > 0) request.reasoning = "off";
     let text = "";
@@ -82,6 +86,7 @@ export async function runQueryLoop(
     const toolCalls: Array<{ toolName: string; toolCallId: string; input: Record<string, unknown> }> = [];
 
     for await (const event of context.provider.stream(request)) {
+      if (stopped()) break;
       if (event.type === "text_delta") {
         text += event.text;
         context.events?.onText?.(event.text);
@@ -103,6 +108,16 @@ export async function runQueryLoop(
       }
     }
 
+    if (stopped()) {
+      if (text.trim()) {
+        context.sessionStore.updateState((s) =>
+          appendSessionMessage(s, createAssistantTurnMessage(sessionId, text, [], { source: "assistant", visibility: "normal" }))
+        );
+        lastText = text;
+      }
+      return { assistantText: lastText, passes: passes + 1, stoppedBy: "aborted" };
+    }
+
     if (connectionLost) {
       connectionRetries += 1;
       context.events?.onNotice?.(`[Verbindung zum Modell verloren: ${connectionLost} Neuer Versuch ${connectionRetries}/${MAX_CONNECTION_RETRIES}]`);
@@ -111,6 +126,7 @@ export async function runQueryLoop(
     }
     connectionRetries = 0;
 
+    if (promptTokens) services.promptTokens = promptTokens;
     const digestChars = context.sessionStore.getState().context.historyDigest?.length ?? 0;
     const measured = measuredCharsPerToken(fixedChars + digestChars + historyChars(context.sessionStore.getState()), promptTokens);
     if (measured) services.charsPerToken = measured;
@@ -159,6 +175,13 @@ export async function runQueryLoop(
     }
 
     for (const call of toolCalls) {
+      // Jeder gespeicherte Aufruf braucht ein Ergebnis, sonst lehnen Server die nächste Anfrage ab
+      if (stopped()) {
+        context.sessionStore.updateState((s) =>
+          appendSessionMessage(s, createToolResultMessage(sessionId, call.toolName, call.toolCallId, STOPPED, true, { source: "tool", visibility: "normal" }))
+        );
+        continue;
+      }
       context.events?.onToolStart?.(call.toolName, call.input);
       const toolContext = createToolInvocationContext(
         cwd,
@@ -179,6 +202,7 @@ export async function runQueryLoop(
         )
       );
     }
+    if (stopped()) return { assistantText: lastText, passes: passes + 1, stoppedBy: "aborted" };
   }
 
   return { assistantText: lastText || `[Abbruch nach ${maxTurns} Durchläufen]`, passes, stoppedBy: "max_turns" };
