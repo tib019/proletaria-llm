@@ -26,6 +26,11 @@ export const MODES: Array<{ mode: PermissionMode; label: string; hint: string; r
 ];
 export const modeLabel = (mode: PermissionMode) => MODES.find((m) => m.mode === mode)?.label ?? mode;
 
+const FILE_TOOLS = ["read", "write", "edit", "multi_edit", "notebook_edit"];
+
+/** Kürzt nur Dateipfade. Befehle und andere Eingaben bleiben Zeichen für Zeichen, sonst erlaubt der Nutzer etwas anderes, als er sieht. */
+export const shortDetail = (toolName: string, detail: string, cwd: string) => (FILE_TOOLS.includes(toolName.split(": ").at(-1)!) ? shortPath(detail, cwd) : detail);
+
 /** Pfad relativ zum Projektordner, wenn er darin liegt. */
 export function shortPath(path: string, cwd: string): string {
   const clean = path.replaceAll("\\", "/");

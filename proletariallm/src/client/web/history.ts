@@ -48,7 +48,8 @@ export async function listSessions(cwd: string): Promise<SessionSummary[]> {
     try {
       const session = JSON.parse(await readFile(join(sessionsDir, file), "utf8")) as SessionState;
       const title = session.messages.map(typedText).find(Boolean)?.replace(/\s+/g, " ");
-      if (!title) return undefined;
+      // Die Kennung wird später zum Dateinamen: Sie muss zur Datei passen, sonst könnte eine präparierte Datei nach draußen zeigen
+      if (!title || `${session.id}.json` !== file || typeof session.context.lastUpdatedAt !== "string") return undefined;
       return { id: session.id, title: title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1)}…` : title, updatedAt: session.context.lastUpdatedAt, messages: session.messages.length };
     } catch { return undefined; }
   }));

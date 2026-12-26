@@ -4,10 +4,9 @@ import type { AppRuntime } from "./runtime";
 /** Eigene Befehle und Skills („/name args“) in den Auftrag für den Agenten übersetzen; alles andere bleibt, wie es ist. */
 export async function resolvePrompt(runtime: Pick<AppRuntime, "commands" | "services">, raw: string): Promise<string> {
   if (!raw.startsWith("/")) return raw;
-  const [name, ...rest] = raw.slice(1).split(/\s+/);
-  const args = rest.join(" ");
+  const [, name, args] = /^\/(\S*)\s*([\s\S]*)$/.exec(raw)!;
   const command = runtime.commands.find((c) => c.name === name);
-  if (command) return command.body.includes("$ARGUMENTS") ? command.body.replaceAll("$ARGUMENTS", args) : `${command.body}\n\n${args}`.trim();
+  if (command) return command.body.includes("$ARGUMENTS") ? command.body.replaceAll("$ARGUMENTS", () => args) : `${command.body}\n\n${args}`.trim();
   const skill = await runtime.services.skills?.load(name);
   if (!skill) throw new Error(`Unbekannter Befehl /${name}.`);
   return `Lade zuerst den Skill ${skill.summary.name} mit dem Tool skill und arbeite dann danach.\n\n${args}`.trim();

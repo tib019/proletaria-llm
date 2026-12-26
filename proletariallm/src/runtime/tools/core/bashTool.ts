@@ -4,6 +4,8 @@ import { fail, ok, requireString, truncate } from "./util";
 
 const DEFAULT_TIMEOUT = 120_000;
 const MAX_TIMEOUT = 600_000;
+/** So lange darf ein beendeter Befehl noch aufräumen */
+const KILL_GRACE = 1500;
 const CWD_MARKER = "__PROLETARIA_CWD__";
 const isWindows = process.platform === "win32";
 
@@ -92,18 +94,24 @@ export const bashTool: ToolDefinition = {
       const child = spawn(file, args, { cwd, env: shellEnv(), stdio: ["ignore", "pipe", "pipe"], detached: !isWindows });
       let out = "";
       let timedOut = false;
-      const timer = setTimeout(() => {
-        timedOut = true;
+      let grace: ReturnType<typeof setTimeout> | undefined;
+      const finish = (code: number | null) => {
+        clearTimeout(timer);
+        clearTimeout(grace);
+        signal?.removeEventListener("abort", end);
+        done({ out, code, timedOut });
+      };
+      const end = () => {
         killTree(child);
-        setTimeout(() => killTree(child, "SIGKILL"), 2000).unref();
-      }, timeout);
-      const onStop = () => killTree(child);
-      signal?.addEventListener("abort", onStop, { once: true });
-      const cleanup = () => { clearTimeout(timer); signal?.removeEventListener("abort", onStop); };
+        // Ein losgelöster Prozess kann die Ausgabe offen halten, dann käme „close“ nie
+        grace ??= setTimeout(() => { killTree(child, "SIGKILL"); child.stdout?.destroy(); child.stderr?.destroy(); finish(null); }, KILL_GRACE);
+      };
+      const timer = setTimeout(() => { timedOut = true; end(); }, timeout);
+      signal?.addEventListener("abort", end, { once: true });
       child.stdout?.on("data", (c) => (out += c.toString()));
       child.stderr?.on("data", (c) => (out += c.toString()));
-      child.on("error", (e) => { cleanup(); done({ out: out + e.message, code: 127, timedOut }); });
-      child.on("close", (code) => { cleanup(); done({ out, code, timedOut }); });
+      child.on("error", (e) => { out += e.message; finish(127); });
+      child.on("close", (code) => finish(code));
     });
 
     const { text, cwd: newCwd } = splitCwd(result.out);

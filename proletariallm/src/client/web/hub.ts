@@ -148,10 +148,19 @@ export class UiHub {
   }
 }
 
-/** Beim Erlauben zählt jedes Zeichen: Hier wird nichts gekürzt und kein Feld verschwiegen. */
+/** Beim Erlauben zählt jedes Zeichen: Hier wird nichts gekürzt und keine wirksame Angabe verschwiegen. */
 function fullDetail(toolName: string, input: Record<string, unknown>): string {
-  if (toolName.endsWith("bash") && typeof input.command === "string") return input.command;
-  // Bei Dateien stehen die Änderungen schon als Vorher/Nachher im Verlauf
-  if (/(^|\W)(edit|multi_edit|write)$/.test(toolName) && typeof input.file_path === "string") return input.file_path;
+  const tool = toolName.split(": ").at(-1)!;
+  const withRest = (main: string, shown: string[]) => {
+    const rest = Object.entries(input).filter(([name]) => !shown.includes(name)).map(([name, value]) => `${name}: ${JSON.stringify(value)}`);
+    return rest.length ? `${main}\n\n${rest.join("\n")}` : main;
+  };
+  if (tool === "bash" && typeof input.command === "string") return withRest(input.command, ["command", "description"]);
+  // Vorher und Nachher zeigt die Karte darunter
+  if ((tool === "edit" || tool === "write") && typeof input.file_path === "string") return withRest(input.file_path, ["file_path", "old_string", "new_string", "content"]);
+  if (tool === "multi_edit" && typeof input.file_path === "string" && Array.isArray(input.edits)) {
+    const all = input.edits.flatMap((edit, i) => (edit?.replace_all ? [i + 1] : []));
+    return withRest(input.file_path, ["file_path", "edits"]) + (all.length ? `\n\nreplace_all bei Änderung ${all.join(", ")}` : "");
+  }
   return JSON.stringify(input, null, 2);
 }

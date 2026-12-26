@@ -48,3 +48,14 @@ test("Stopp während eines Befehls: er endet, und jeder Aufruf hat ein Ergebnis"
   expect(results).toHaveLength(2);
   expect(results.every((p) => p.type === "tool_result" && !p.output.includes("zwei"))).toBe(true);
 }, 30_000);
+test("Stopp gibt die Sitzung auch frei, wenn ein zurückgelassener Prozess die Ausgabe offen hält", async () => {
+  const command = process.platform === "win32" ? "Start-Process ping -ArgumentList '-n','15','127.0.0.1' -NoNewWindow; echo fertig" : "setsid sleep 15 & echo fertig";
+  const { engine, controller } = await setup(async function* () {
+    yield { type: "tool_call", toolName: "bash", toolCallId: "1", input: { command } };
+    yield { type: "completed" };
+  });
+  setTimeout(() => controller.abort(), 3000);
+  const started = Date.now();
+  expect((await engine.runTurn({ prompt: "los" })).stoppedBy).toBe("aborted");
+  expect(Date.now() - started).toBeLessThan(8000);
+}, 30_000);

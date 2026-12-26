@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ClientMessage, FileEdit, UiQuestion } from "../state";
 import { DiffBody } from "./Diff";
-import { shortPath, toolLabel } from "./labels";
+import { shortDetail, toolLabel } from "./labels";
 
 /** Standardtext der Rechteprüfung, sagt dem Nutzer nichts Neues */
 const GENERIC = /^ask für \S+ im Modus \S+\.$/;
@@ -18,8 +18,8 @@ export function QuestionCard({ question, edits = [], cwd = "", send }: { questio
   if (question.kind === "permission") {
     return (
       <section className="question" aria-label="Rückfrage">
-        <h2>{question.toolName.endsWith("bash") ? "Diesen Befehl ausführen?" : `${toolLabel(question.toolName)} erlauben?`}</h2>
-        <pre>{shortPath(question.detail, cwd)}</pre>
+        <h2>{question.toolName.split(": ").at(-1) === "bash" ? "Diesen Befehl ausführen?" : `${toolLabel(question.toolName)} erlauben?`}</h2>
+        <pre>{shortDetail(question.toolName, question.detail, cwd)}</pre>
         {edits.map((edit, i) => <DiffBody key={i} edit={edit} />)}
         {question.reason && !GENERIC.test(question.reason) && <p className="reason">{question.reason}</p>}
         <div className="actions">

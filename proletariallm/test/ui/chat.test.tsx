@@ -42,3 +42,14 @@ test("vor dem Schreiben zeigt die Rückfrage, was geschrieben wird", () => {
   );
   expect(page.slice(page.indexOf('class="question"'))).toContain("Moin");
 });
+test("die Rückfrage zeigt den Befehl unverändert, nur Dateipfade werden gekürzt", () => {
+  const state = emptyState();
+  state.status.cwd = "C:\\proj";
+  const card = (toolName: string, detail: string) => renderToStaticMarkup(
+    <Chat state={applyEvent(state, { type: "question", question: { id: "1", kind: "permission", toolName, detail, reason: "", canAlways: true } })} send={() => undefined} />);
+  expect(card("bash", "C:\\proj\\tool.exe -replace \\d+")).toContain("C:\\proj\\tool.exe -replace \\d+");
+  expect(card("write", "C:\\proj\\src\\a.ts")).toContain("<pre>src/a.ts</pre>");
+});
+test("auch im Verlauf bleibt der Befehl unverändert", () => {
+  expect(html({ type: "tool_start", name: "bash", input: { command: "echo a\\b" } })).toContain("echo a\\b");
+});

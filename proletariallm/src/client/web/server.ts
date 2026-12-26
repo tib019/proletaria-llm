@@ -44,8 +44,12 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
         socket.data.unsubscribe = backend.subscribe((event) => socket.send(JSON.stringify(event)));
       },
       async message(socket, raw) {
-        try { await backend.handle(JSON.parse(String(raw)) as ClientMessage); }
-        catch (error) { socket.send(JSON.stringify({ type: "notice", level: "error", text: error instanceof Error ? error.message : String(error) })); }
+        let message: ClientMessage | undefined;
+        try { message = JSON.parse(String(raw)) as ClientMessage; await backend.handle(message); }
+        catch (error) {
+          socket.send(JSON.stringify({ type: "notice", level: "error", text: error instanceof Error ? error.message : String(error) }));
+          if (message?.type === "send") socket.send(JSON.stringify({ type: "returned", text: message.text }));
+        }
       },
       close(socket) { socket.data.unsubscribe?.(); }
     }

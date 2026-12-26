@@ -66,3 +66,16 @@ describe("Zugriff auf die Oberfläche", () => {
     expect((await fetch(new URL(script, base))).status).toBe(200);
   });
 });
+test("ein abgelehnter Auftrag kommt zurück, damit der Text nicht verloren geht", async () => {
+  const backend = { snapshot: () => ({ items: [] }), subscribe: () => () => undefined, handle: async () => { throw new Error("Der Agent arbeitet noch."); } } as unknown as UiBackend;
+  const ui = startUiServer(backend, { port: 0, key: "geheim" });
+  stop = ui.stop;
+  const events: Array<{ type: string; text?: string }> = [];
+  const socket = connect(ui.port, { cookie: `plm_${ui.port}=geheim`, origin: `http://127.0.0.1:${ui.port}` });
+  socket.onmessage = (e) => { events.push(JSON.parse(String(e.data))); };
+  await new Promise((done) => { socket.onopen = done; });
+  socket.send(JSON.stringify({ type: "send", text: "langer Text" }));
+  for (let i = 0; i < 100 && events.length < 3; i += 1) await Bun.sleep(10);
+  expect(events.slice(1)).toEqual([{ type: "notice", level: "error", text: "Der Agent arbeitet noch." }, { type: "returned", text: "langer Text" }] as never);
+  socket.close();
+});

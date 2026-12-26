@@ -41,6 +41,8 @@ export type UiEvent =
   | { type: "tool_end"; status: Exclude<ToolStatus, "running">; output: string }
   | { type: "question"; question: UiQuestion | null }
   | { type: "todos"; todos: UiTodo[] }
+  /** abgelehnter Auftrag, kommt zurück ins Eingabefeld */
+  | { type: "returned"; text: string }
   | { type: "status"; status: UiStatus }
   | { type: "turn_start" }
   | { type: "turn_end" };
@@ -120,6 +122,7 @@ export function applyEvent(state: UiState, event: UiEvent): UiState {
       return { ...state, items: items.map((item, i) => (i === index && item.kind === "tool" ? { ...item, status, output } : item)) };
     }
     case "question": return { ...state, question: event.question };
+    case "returned": return state;
     case "todos": return { ...state, todos: event.todos };
     case "status": return { ...state, status: event.status };
     case "turn_start": return { ...state, running: true };

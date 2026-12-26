@@ -114,3 +114,17 @@ test("nach dem Anhalten steht das im Verlauf", async () => {
   await until(() => !hub.snapshot().running);
   expect(hub.snapshot().items.at(-1)).toMatchObject({ kind: "notice", level: "info", text: "Angehalten." });
 });
+test("die Rückfrage verschweigt keine wirksame Angabe", async () => {
+  const { hub, services } = setup(async () => {});
+  const detail = async (tool: string, input: Record<string, unknown>) => {
+    const done = services.askPermission!(tool, input, "x");
+    await until(() => hub.snapshot().question !== null);
+    const question = hub.snapshot().question!;
+    await hub.handle({ type: "answer", id: question.id, value: "no" });
+    await done;
+    return question.kind === "permission" ? question.detail : "";
+  };
+  expect(await detail("bash", { command: "npm start", run_in_background: true })).toContain("run_in_background: true");
+  expect(await detail("Subagent: edit", { file_path: "a.ts", old_string: "a", new_string: "b", replace_all: true })).toContain("replace_all: true");
+  expect(await detail("mcp__fs__file-write", { file_path: "a.ts", content: "geheimer Inhalt" })).toContain("geheimer Inhalt");
+});

@@ -29,7 +29,10 @@ export function App() {
       if (response) setDenied(response.status === 401);
       if (response?.ok) setInfo((await response.json()) as UiInfo);
     };
-    out.current = connect(dispatch, (now) => { setOnline(now); void load(); });
+    out.current = connect((event) => {
+      if (event.type === "returned") setDraft((old) => ({ text: event.text, n: (old?.n ?? 0) + 1 }));
+      else dispatch(event);
+    }, (now) => { setOnline(now); void load(); });
   }, []);
 
   const { running, status } = state;

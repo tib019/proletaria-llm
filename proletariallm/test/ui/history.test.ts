@@ -40,3 +40,16 @@ test("Liste: neueste zuerst, leere und kaputte Sitzungen fehlen", async () => {
   expect(sessions.map((s) => s.id)).toEqual(["neu", "alt"]);
   expect(sessions[0]).toMatchObject({ title: "zweite Frage", messages: 1 });
 });
+test("eine Datei mit fremder Kennung oder ohne Datum wird übergangen, die anderen bleiben", async () => {
+  const cwd = await tempDir();
+  const paths = createPersistencePaths(cwd);
+  const write = async (file: string, change: object) => {
+    const session = appendSessionMessage(createSessionState(asSessionId(file), cwd), user("Frage"));
+    await writeFile(join(paths.sessionsDir, `${file}.json`), JSON.stringify({ ...session, ...change }));
+  };
+  await mkdir(paths.sessionsDir, { recursive: true });
+  await write("gut", {});
+  await write("fremd", { id: "../../draussen" });
+  await write("ohne-datum", { context: {} });
+  expect((await listSessions(cwd)).map((s) => s.id)).toEqual(["gut"]);
+});
