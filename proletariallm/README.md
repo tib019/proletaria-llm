@@ -125,6 +125,30 @@ Mit der Oberfläche (`--ui`) stehen die Pläne des Ordners im Bereich „Pläne�
 
 Unterbrechen geht jederzeit mit `Strg+C`. Derselbe Befehl überspringt Fertiges und setzt eine angefangene Aufgabe fort.
 
+## Analyse mit anti-ki
+
+Ist [anti-ki](https://github.com/tib019/anti-ki) als MCP-Server eingetragen, prüft der Bereich „Analyse“ der Oberfläche Texte auf Narrative und zeigt Themen, Netzwerk, zeitnahe Cluster und Quellen des Archivs.
+
+Eintrag in `~/.proletaria/settings.json`, der Name muss `anti-ki` lauten:
+
+```json
+{
+  "mcpServers": {
+    "anti-ki": {
+      "type": "stdio",
+      "command": "<anti-ki>/.venv/Scripts/python.exe",
+      "args": ["-m", "mcp_server.server"],
+      "env": { "PYTHONPATH": "<anti-ki>", "LLM_MODEL": "proletaria-llm", "EMBED_MODEL": "ollama:bge-m3" }
+    }
+  }
+}
+```
+
+- „Text prüfen“ und „Quellen“ brauchen nur Ollama. Themen, Netzwerk und Cluster liegen in Neo4j. Läuft es nicht, startet der Knopf „Datenbank starten“ Docker Desktop.
+- Eine Prüfung dauert etwa eine halbe Minute, mit Gegennarrativen länger. So lange arbeitet der Agent nicht, beide teilen sich das Modell.
+- Neue Artikel liest anti-ki im Terminal ein: `python cli/antiki.py ingest --rss --graph`.
+- Das Ergebnis ist die Einschätzung eines Sprachmodells, kein Faktencheck. Cluster zeigen nur, dass Medien zeitnah über dasselbe Thema berichten.
+
 ## Word und PDF
 
 Das Werkzeug `export_document` macht aus einer Markdown-Datei ein DOCX und ein PDF mit gleichem Inhalt (A4, einspaltig).
