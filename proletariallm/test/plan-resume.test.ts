@@ -66,9 +66,9 @@ describe("Verbindung zum Modell", () => {
     expect(notices).toHaveLength(2);
   });
   test("Negativ: dauerhafter Ausfall und andere Fehler werden gemeldet", async () => {
-    expect(engine(9, "ECONNREFUSED").e.runTurn({ prompt: "x" })).rejects.toThrow("ECONNREFUSED");
+    await expect(engine(9, "ECONNREFUSED").e.runTurn({ prompt: "x" })).rejects.toThrow("ECONNREFUSED");
     const other = engine(9, "model not found");
-    expect(other.e.runTurn({ prompt: "x" })).rejects.toThrow("model not found");
+    await expect(other.e.runTurn({ prompt: "x" })).rejects.toThrow("model not found");
     expect(other.calls()).toBe(1);
   });
 });

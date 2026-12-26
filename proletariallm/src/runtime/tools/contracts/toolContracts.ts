@@ -1,3 +1,4 @@
+import type { NormalizedImage } from "@/core/images";
 import type { ChildProcess } from "node:child_process";
 import type { PermissionContext } from "@/shared/types";
 
@@ -12,6 +13,8 @@ export interface ToolExecutionResult<TData = unknown> {
   content: string;
   structuredData?: TData;
   artifacts?: string[];
+  /** Ergebnisse sind Text; Bilder folgen dem Modell als eigene Nachricht */
+  images?: Array<{ image: NormalizedImage; name: string }>;
   errorMessage?: string;
   observations?: string[];
 }
