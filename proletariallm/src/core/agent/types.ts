@@ -1,3 +1,4 @@
+import type { PlanEvent } from "@/core/plan/events";
 import type { ProviderAdapter } from "@/provider/core/contracts";
 import type { RuntimeContext } from "@/core/context";
 import type { ToolRegistry, ToolExecutionResult, ToolServices } from "@/runtime/tools";
@@ -24,6 +25,8 @@ export interface AgentEventSink {
   onReasoning?(text: string): void;
   /** Hinweis der Runtime an den Nutzer, nicht vom Modell */
   onNotice?(text: string): void;
+  /** Fortschritt des Plan-Modus */
+  onPlan?(event: PlanEvent): void;
   onToolStart?(toolName: string, input: Record<string, unknown>): void;
   onToolEnd?(toolName: string, result: ToolExecutionResult): void;
 }

@@ -1,4 +1,5 @@
 import type { AgentEventSink } from "@/core/agent/types";
+import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
 import type { ToolServices } from "@/runtime/tools";
 import { PERMISSION_MODES, type PermissionMode } from "@/shared/types";
 import { applyEvent, emptyState, type ClientMessage, type SessionSummary, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus } from "./state";
@@ -15,9 +16,14 @@ export interface HubDeps {
   setReasoning(value: "on" | "off"): void;
   sessions(): Promise<SessionSummary[]>;
   info(): UiInfo;
+  plans(): Promise<PlanSummary[]>;
+  plan(file: string): Promise<PlanOverview>;
+  runPlan(file: string, range?: string): Promise<void>;
 }
 
 type NewQuestion = UiQuestion extends infer Q ? (Q extends UiQuestion ? Omit<Q, "id"> : never) : never;
+
+export const PLAN_MODE_REFUSAL = "Im Modus „Nur planen“ wird kein Plan ausgeführt.";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -31,7 +37,7 @@ export class UiHub {
   private pending?: { id: string; resolve: (value: string) => void };
   /** Es ist immer nur eine Frage offen, weitere warten */
   private queue: Promise<unknown> = Promise.resolve();
-  /** Sitzungswechsel laden Dateien; solange darf kein Auftrag starten */
+  /** Sitzungswechsel und Plan-Prüfung laden Dateien; solange darf kein Auftrag starten */
   private switching = false;
 
   constructor(private readonly deps: HubDeps) {
@@ -44,7 +50,8 @@ export class UiHub {
       onToolEnd: (_name, result) => {
         this.emit({ type: "tool_end", status: result.status, output: result.content });
         this.emitTodos();
-      }
+      },
+      onPlan: (event) => this.emit({ type: "plan", event })
     };
     deps.services.askPermission = async (toolName, input, reason) => {
       const canAlways = !reason.includes("Guard");
@@ -60,6 +67,8 @@ export class UiHub {
   snapshot(): UiState { return this.state; }
   sessions(): Promise<SessionSummary[]> { return this.deps.sessions(); }
   info(): UiInfo { return this.deps.info(); }
+  plans(): Promise<PlanSummary[]> { return this.deps.plans(); }
+  plan(file: string): Promise<PlanOverview> { return this.deps.plan(file); }
 
   subscribe(listener: (event: UiEvent) => void): () => void {
     this.listeners.add(listener);
@@ -72,7 +81,7 @@ export class UiHub {
         const text = input.text.trim();
         if (!text) return;
         this.assertIdle();
-        void this.run(text);
+        void this.run(text, () => this.deps.runTurn(text));
         return;
       }
       case "stop":
@@ -84,6 +93,7 @@ export class UiHub {
         return;
       case "new_session": return this.switchSession(() => this.deps.newSession());
       case "open_session": return this.switchSession(() => this.deps.openSession(input.id));
+      case "start_plan": return this.startPlan(input.file, input.digest, input.range);
       case "set_mode":
         if (!PERMISSION_MODES.includes(input.mode)) throw new Error("Unbekannter Modus.");
         this.deps.setMode(input.mode); this.emit({ type: "status", status: this.deps.status() }); return;
@@ -91,7 +101,11 @@ export class UiHub {
     }
   }
 
-  private fresh(): UiState { return { ...emptyState(this.deps.status()), items: this.deps.items() }; }
+  /** Der Plan-Lauf gehört zum Ordner, nicht zur Sitzung: Er bleibt beim Wechsel sichtbar */
+  private fresh(plan: UiState["plan"] = null): UiState {
+    const items = this.deps.items();
+    return { ...emptyState(this.deps.status()), items, plan: plan && { ...plan, from: items.length } };
+  }
 
   private emit(event: UiEvent): void {
     this.state = applyEvent(this.state, event);
@@ -106,12 +120,22 @@ export class UiHub {
     if (this.state.running || this.switching) throw new Error("Der Agent arbeitet noch.");
   }
 
-  private async run(text: string): Promise<void> {
+  private async startPlan(file: string, digest: string, range?: string): Promise<void> {
+    this.assertIdle();
+    this.switching = true;
+    try {
+      if (this.deps.status().mode === "plan") throw new Error(PLAN_MODE_REFUSAL);
+      if ((await this.deps.plan(file)).digest !== digest) throw new Error("Der Plan wurde geändert. Bitte noch einmal ansehen.");
+    } finally { this.switching = false; }
+    void this.run(`/plan ${file}${range ? ` ${range}` : ""}`, () => this.deps.runPlan(file, range));
+  }
+
+  private async run(text: string, job: () => Promise<void>): Promise<void> {
     this.controller = new AbortController();
     this.deps.services.signal = this.controller.signal;
     this.emit({ type: "turn_start" });
     this.emit({ type: "user", text });
-    try { await this.deps.runTurn(text); }
+    try { await job(); }
     catch (error) { this.emit({ type: "notice", text: message(error), level: "error" }); }
     if (this.controller.signal.aborted) this.emit({ type: "notice", text: "Angehalten.", level: "info" });
     this.emitTodos();
@@ -125,7 +149,7 @@ export class UiHub {
     try {
       await change();
       this.allowed.clear();
-      this.emit({ type: "reset", state: this.fresh() });
+      this.emit({ type: "reset", state: this.fresh(this.state.plan) });
     } finally { this.switching = false; }
   }
 

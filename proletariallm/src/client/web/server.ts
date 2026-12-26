@@ -1,4 +1,5 @@
 import page from "./ui/index.html";
+import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
 import type { ClientMessage, SessionSummary, UiEvent, UiInfo, UiState } from "./state";
 
 export interface UiBackend {
@@ -7,6 +8,8 @@ export interface UiBackend {
   handle(message: ClientMessage): Promise<void>;
   sessions(): Promise<SessionSummary[]>;
   info(): UiInfo;
+  plans(): Promise<PlanSummary[]>;
+  plan(file: string): Promise<PlanOverview>;
 }
 
 interface SocketData { unsubscribe?: () => void }
@@ -35,6 +38,11 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
       if (url.pathname === "/ws") return self.upgrade(request, { data: {} }) ? undefined : new Response("WebSocket erwartet", { status: 400 });
       if (request.method === "GET" && url.pathname === "/api/sessions") return Response.json(await backend.sessions());
       if (request.method === "GET" && url.pathname === "/api/info") return Response.json(backend.info());
+      if (request.method === "GET" && url.pathname === "/api/plans") return Response.json(await backend.plans());
+      if (request.method === "GET" && url.pathname === "/api/plan") {
+        try { return Response.json(await backend.plan(url.searchParams.get("file") ?? "")); }
+        catch (error) { return new Response(error instanceof Error ? error.message : String(error), { status: 404 }); }
+      }
       return new Response("Nicht gefunden", { status: 404 });
     },
     websocket: {

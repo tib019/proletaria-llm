@@ -78,6 +78,8 @@ export type ClientMessage =
   | { type: "answer"; id: string; value: string }
   | { type: "new_session" }
   | { type: "open_session"; id: string }
+  /** digest: gestartet wird nur, was der Nutzer angesehen hat */
+  | { type: "start_plan"; file: string; digest: string; range?: string }
   | { type: "set_mode"; mode: PermissionMode }
   | { type: "set_reasoning"; value: "on" | "off" };
 

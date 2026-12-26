@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { createAppState } from "@/state/app";
 import { createSessionState } from "@/state/session";
 import { createStore } from "@/state/store";
@@ -305,6 +305,12 @@ export async function createAppRuntime(
   services.runPlan = ({ planPath, range }) => runPlan({ planPath, cwd: runtimeContext.cwd, range }, {
     runAgent: runPlanAgent,
     log: (text) => eventSink.current?.onNotice?.(text),
+    onEvent(event) {
+      if (!("file" in event)) { eventSink.current?.onPlan?.(event); return; }
+      const file = relative(runtimeContext.cwd, event.file);
+      eventSink.current?.onPlan?.({ ...event, file: file.startsWith("..") || isAbsolute(file) ? event.file : file.replaceAll("\\", "/") });
+    },
+    aborted: () => services.signal?.aborted ?? false,
     async runCommand(command, commandCwd) {
       const result = await bashTool.execute({ command: `${command} 2>&1`, timeout: 600_000 }, { cwd: commandCwd, sessionId: "plan", permissionContext: appStore.getState().permissionContext, services: createToolServices({ signal: services.signal }) });
       return { ok: result.status === "completed", output: result.content };

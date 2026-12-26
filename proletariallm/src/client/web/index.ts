@@ -1,12 +1,14 @@
 import { spawn } from "node:child_process";
 import { resolvePrompt, runPlanCommand } from "@/core/app/commands";
 import { createEngineForRuntime, type AppRuntime } from "@/core/app/runtime";
+import { inspectPlan, listPlans } from "@/core/plan/overview";
 import { checkpointRuntime } from "@/persistence/session";
 import { clip } from "@/runtime/skills";
+import { resolvePath } from "@/runtime/tools/core/util";
 import { asSessionId } from "@/shared/types";
 import { createSessionState, type SessionState } from "@/state/session";
 import { itemsFromMessages, listSessions } from "./history";
-import { UiHub } from "./hub";
+import { PLAN_MODE_REFUSAL, UiHub } from "./hub";
 import { startUiServer } from "./server";
 
 const FIRST_PORT = 4747;
@@ -37,9 +39,18 @@ export function createUiHub(runtime: AppRuntime): UiHub {
       try {
         const engine = createEngineForRuntime(runtime, hub.events);
         const plan = /^\/plan(?:\s+(.*))?$/s.exec(text);
-        if (plan) await runPlanCommand(runtime, plan[1] ?? "");
-        else await engine.runTurn({ prompt: await resolvePrompt(runtime, text) });
+        if (plan) {
+          if (appStore.getState().permissionContext.mode === "plan") throw new Error(PLAN_MODE_REFUSAL);
+          await runPlanCommand(runtime, plan[1] ?? "");
+        } else await engine.runTurn({ prompt: await resolvePrompt(runtime, text) });
       } finally { await checkpointRuntime(runtime); }
+    },
+    plans: () => listPlans(runtimeContext.cwd),
+    plan: (file) => inspectPlan(runtimeContext.cwd, file),
+    async runPlan(file, range) {
+      createEngineForRuntime(runtime, hub.events);
+      try { await services.runPlan!({ planPath: resolvePath(runtimeContext.cwd, file), range }); }
+      finally { await checkpointRuntime(runtime); }
     },
     items: () => itemsFromMessages(sessionStore.getState().messages),
     status() {
