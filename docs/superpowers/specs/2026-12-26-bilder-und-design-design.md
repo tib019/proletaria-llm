@@ -1,6 +1,6 @@
 # Bilder und Bereich „Design“ für ProletariaLLM
 
-Stand: 26.12.2026. Freigegeben am 26.12.2026. Bauplan Stufe 1: `../plans/2026-12-26-bilder.md`. Ergänzt `2026-12-26-oberflaeche-design.md`.
+Stand: 26.12.2026. Freigegeben am 26.12.2026. Baupläne: Stufe 1 `../plans/2026-12-26-bilder.md` (fertig), Stufe 2 `../plans/2026-12-26-design-grundlage.md`. Ergänzt `2026-12-26-oberflaeche-design.md`.
 
 ## Auftrag
 Worte des Nutzers:
@@ -110,7 +110,7 @@ Je Projekt `design/stil.json`: Farben, Schriften, Ecken, Logo. Erscheint als CSS
 - Screenshots und PDF laufen mit derselben CSP in einem frischen Browserprofil.
 - Entwurfsnamen werden zu Kleinbuchstaben, Ziffern und Bindestrichen, damit kein Pfad aus `design/` herausführt.
 
-Im Versuch belegt sind Sandbox, CSP und `frame-src` zusammen. Die Nonce beim Bearbeiten ist noch nicht erprobt.
+Im Versuch belegt sind Sandbox, CSP und `frame-src` zusammen. Die Nonce beim Bearbeiten ist am 26.12.2026 ebenfalls belegt.
 
 ## Wege, die zur Wahl standen
 
