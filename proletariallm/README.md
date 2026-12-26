@@ -51,6 +51,19 @@ die überall gelten sollen, stehen in `~/.proletaria/settings.json`:
 
 Der Chat in der Ollama-App ist **nicht** ProletariaLLM: Dort antwortet nur das Modell, ohne Dateien, Shell und Subagenten.
 
+## Oberfläche im Browser
+
+```powershell
+proletaria --ui
+```
+
+Öffnet Chat, Rückfragen, geänderte Dateien, Aufgaben, frühere Sitzungen und Einstellungen im Browser, für den Ordner,
+in dem du den Befehl startest. `Strg+K` oder `/` im leeren Eingabefeld sucht in Befehlen, Skills und Sitzungen.
+Seite neu laden ist jederzeit möglich, auch während der Agent arbeitet. Beenden mit `Strg+C` im Terminal.
+
+Der Server ist nur auf diesem Rechner erreichbar (127.0.0.1) und verlangt den Schlüssel aus der Startadresse. Er gilt
+bis zum Beenden. `BROWSER=none` verhindert, dass sich der Browser von selbst öffnet.
+
 ## Skills und Plugins aus Claude Code
 
 `~/.proletaria/settings.json` kann vorhandene Plugin-Ordner einbinden, ohne sie zu kopieren:
@@ -177,6 +190,7 @@ set PROLETARIA_API_KEY=dummy
 ```
 --prompt, -p <text>   Einmal-Prompt (auch: Text ohne Option)
 --once                nach einer Antwort beenden
+--ui                  Oberfläche im Browser statt im Terminal
 --new                 neue Sitzung statt die letzte dieses Ordners fortzusetzen
 --provider <id>       stub-local | openai-compatible
 --model <name>        Modellname
