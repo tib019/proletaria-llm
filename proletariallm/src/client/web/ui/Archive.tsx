@@ -8,12 +8,21 @@ export interface Source { source: string; articles: number; first: string | null
 interface Failure { reason: string; message: string }
 
 /** Neo4j von anti-ki: nur auf Klick starten, dann warten, bis Abfragen durchkommen */
-export interface Database { starting: boolean; problem: string; start(): void; done(problem?: string): void }
+export interface Database { attempt: number; refresh: number; problem: string; start(): void; done(problem?: string): void }
 const DATABASE_WAIT_MS = 90_000;
 const RETRY_MS = 3000;
 
-export function useDatabase(state: UiState, send: (message: ClientMessage) => void): Database {
+/** Was die Antwort einer Abfrage für das Warten auf die Datenbank bedeutet; `attempt` 0 heißt: Es wird nicht gewartet. */
+export function databaseStep(attempt: number, query: string, result: { attempt: number; failure?: { reason: string } }): "retry" | "done" | "none" {
+  if (!attempt) return "none";
+  if (result.failure?.reason === "database") return "retry";
+  // Quellen und Suche gehen ohne Neo4j, und vor dem Start Geladenes sagt nichts
+  return result.attempt === attempt && !/^(sources|search)\b/.test(query) ? "done" : "none";
+}
+
+export function useDatabase(state: UiState, send: (message: ClientMessage) => void, refresh: number): Database {
   const [asked, setAsked] = useState<number | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [problem, setProblem] = useState("");
   // Der Server meldet einen gescheiterten Start als Hinweis im Verlauf
   const refusal = asked === null ? undefined : state.items.slice(asked).find((i) => i.kind === "notice" && i.level === "error");
@@ -25,8 +34,8 @@ export function useDatabase(state: UiState, send: (message: ClientMessage) => vo
     return () => clearTimeout(timer);
   }, [asked]);
   return {
-    starting: asked !== null, problem,
-    start() { setProblem(""); setAsked(state.items.length); send({ type: "start_database" }); },
+    attempt: asked === null ? 0 : attempt, refresh, problem,
+    start() { setAttempt((n) => n + 1); setProblem(""); setAsked(state.items.length); send({ type: "start_database" }); },
     done() { setAsked(null); setProblem(""); }
   };
 }
@@ -49,35 +58,39 @@ export function Problem({ reason, message, starting = false, onStart }: { reason
 
 /** Lädt eine Abfrage und zeigt statt einer leeren Liste, woran es liegt. */
 export function Loaded<T>({ query, database, children }: { query: string; database: Database; children: (data: T) => ReactNode }) {
-  const [result, setResult] = useState<{ query: string; data?: T; failure?: Failure } | null>(null);
+  const [result, setResult] = useState<{ query: string; attempt: number; data?: T; failure?: Failure } | null>(null);
   const [round, setRound] = useState(0);
-  const { starting, done } = database;
+  const { attempt, refresh, done } = database;
   const latest = useRef(done);
   latest.current = done;
+  const during = useRef(attempt);
+  during.current = attempt;
 
   useEffect(() => {
     let current = true;
+    const attempt = during.current;
     void fetch(`/api/anti-ki/${query}`)
       .then(async (r) => (r.ok ? { data: (await r.json()) as T } : { failure: r.status === 503 ? ((await r.json()) as Failure) : { reason: "other", message: await r.text() } }))
       .catch(() => ({ failure: { reason: "other", message: "Keine Verbindung zu ProletariaLLM." } }))
-      .then((next) => { if (current) setResult({ query, ...next }); });
+      .then((next) => { if (current) setResult({ query, attempt, ...next }); });
     return () => { current = false; };
-  }, [query, round]);
+  }, [query, round, refresh]);
 
   const shown = result?.query === query ? result : null;
   useEffect(() => {
-    if (!starting || !shown) return;
-    if (shown.failure?.reason !== "database") { latest.current(); return; }
+    const step = shown ? databaseStep(attempt, query, shown) : "none";
+    if (step === "done") latest.current();
+    if (step !== "retry") return;
     // Erst nach der Antwort neu fragen: Ein Versuch ohne Datenbank dauert selbst mehrere Sekunden
     const timer = setTimeout(() => setRound((n) => n + 1), RETRY_MS);
     return () => clearTimeout(timer);
-  }, [starting, shown]);
+  }, [attempt, query, shown]);
 
   if (!shown) return <p className="hint" role="status">Lädt …</p>;
   if (shown.failure) {
     return (
       <>
-        <Problem {...shown.failure} starting={starting} onStart={database.start} />
+        <Problem {...shown.failure} starting={attempt > 0} onStart={database.start} />
         {database.problem && <p className="error" role="alert">{database.problem}</p>}
         {shown.failure.reason !== "database" && <button className="again" onClick={() => setRound((n) => n + 1)}>Noch einmal versuchen</button>}
       </>

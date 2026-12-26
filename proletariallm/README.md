@@ -137,13 +137,14 @@ Eintrag in `~/.proletaria/settings.json`, der Name muss `anti-ki` lauten:
     "anti-ki": {
       "type": "stdio",
       "command": "<anti-ki>/.venv/Scripts/python.exe",
-      "args": ["-m", "mcp_server.server"],
+      "args": ["-P", "-m", "mcp_server.server"],
       "env": { "PYTHONPATH": "<anti-ki>", "LLM_MODEL": "proletaria-llm", "EMBED_MODEL": "ollama:bge-m3" }
     }
   }
 }
 ```
 
+- `-P` (ab Python 3.11) gehört dazu: Sonst lädt Python Ordner wie `config` oder `agents` aus dem geöffneten Projekt statt aus anti-ki.
 - „Text prüfen“ und „Quellen“ brauchen nur Ollama. Themen, Netzwerk und Cluster liegen in Neo4j. Läuft es nicht, startet der Knopf „Datenbank starten“ Docker Desktop.
 - Eine Prüfung dauert etwa eine halbe Minute, mit Gegennarrativen länger. So lange arbeitet der Agent nicht, beide teilen sich das Modell.
 - Neue Artikel liest anti-ki im Terminal ein: `python cli/antiki.py ingest --rss --graph`.

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { UiAnalysis } from "@/client/web/state";
 import { TextCheck } from "@/client/web/ui/Analysis";
-import { ArticleList, ClusterList, Problem } from "@/client/web/ui/Archive";
+import { ArticleList, ClusterList, databaseStep, Problem } from "@/client/web/ui/Archive";
 import { certainty, safeUrl } from "@/client/web/ui/labels";
 import { Sidebar } from "@/client/web/ui/Sidebar";
 
@@ -51,4 +51,22 @@ test("Sicherheit in Worten, Bereich in der Navigation", () => {
   const nav = renderToStaticMarkup(<Sidebar view="analysis" current="" sessions={[]} running={false} onView={none} send={none} />);
   expect(nav.indexOf("Pläne")).toBeLessThan(nav.indexOf("Analyse"));
   expect(nav.indexOf("Analyse")).toBeLessThan(nav.indexOf("Einstellungen"));
+});
+test("eine Absage steht im Bereich selbst", () => {
+  expect(renderToStaticMarkup(<TextCheck analysis={null} refusal="Der Ordner wird gewechselt." send={none} />)).toMatch(/role="alert"[^>]*>Der Ordner wird gewechselt\./);
+});
+test("ohne Verbindung lässt sich nicht anhalten", () => {
+  const page = renderToStaticMarkup(<TextCheck analysis={{ ...DONE, running: true, outcome: null }} online={false} send={none} />);
+  expect(page).toMatch(/<button[^>]*disabled=""[^>]*>Anhalten/);
+});
+test("nur eine frische Antwort aus der Datenbank beendet das Warten auf sie", () => {
+  const off = { reason: "database", message: "" };
+  expect(databaseStep(0, "topics", { attempt: 0, failure: off })).toBe("none");
+  expect(databaseStep(7, "topics", { attempt: 0, failure: off })).toBe("retry");
+  expect(databaseStep(7, "topics", { attempt: 7 })).toBe("done");
+  // vor dem Start geladen, aus einem früheren Versuch, oder ohne Datenbank beantwortet
+  expect(databaseStep(7, "topics", { attempt: 0 })).toBe("none");
+  expect(databaseStep(8, "topics", { attempt: 7 })).toBe("none");
+  expect(databaseStep(7, "sources", { attempt: 7 })).toBe("none");
+  expect(databaseStep(7, "search?query=x", { attempt: 7 })).toBe("none");
 });

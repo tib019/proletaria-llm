@@ -5,6 +5,8 @@ type Args = Record<string, unknown>;
 export interface AntiKiClient {
   tools: Array<{ name: string }>;
   error?: string;
+  /** false, wenn der Prozess nicht mehr läuft */
+  readonly alive?: boolean;
   connect(): Promise<void>;
   call(tool: string, args: Args): Promise<{ content?: Array<{ type: string; text?: string }>; isError?: boolean }>;
   close(): void;
@@ -35,6 +37,9 @@ export const isAntiKiView = (view: string): view is AntiKiView => Object.hasOwn(
 
 const MAX_COUNTERS = 3;
 const MIN_CONFIDENCE = 0.5;
+const READER_IDLE_MS = 30_000;
+
+const UNREADABLE = "Die Antwort des Modells ließ sich nicht auswerten.";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const record = (value: unknown): Args => (value && typeof value === "object" && !Array.isArray(value) ? (value as Args) : {});
@@ -61,14 +66,23 @@ const modelFailure = (raw: string) => (raw === "" ? "Das Modell antwortet nicht.
 /** Verbindung zu anti-ki, getrennt vom Agenten: ein Prozess für Abfragen, je Analyse ein eigener. */
 export class AntiKi {
   private reader?: Promise<AntiKiClient>;
+  private reading = 0;
+  private idle?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly create?: () => AntiKiClient) {}
+  constructor(private readonly create?: () => AntiKiClient, private readonly idleMs = READER_IDLE_MS) {}
 
   async read(view: AntiKiView, params: URLSearchParams): Promise<unknown> {
     const { tool, args } = VIEWS[view];
-    const reader = this.reader ??= this.open();
+    clearTimeout(this.idle);
+    this.reading += 1;
+    let reader = this.reader ??= this.open();
     let client: AntiKiClient | undefined;
     try {
+      if ((await reader).alive === false) {
+        // Im Leerlauf gestorben; eine gleichzeitige Abfrage kann ihn schon ersetzt haben
+        if (this.reader === reader) this.reader = undefined;
+        reader = this.reader ??= this.open();
+      }
       client = await reader;
       return await this.call(client, tool, args(params));
     } catch (error) {
@@ -78,7 +92,20 @@ export class AntiKi {
         if (this.reader === reader) this.reader = undefined;
       }
       throw error instanceof AntiKiError ? error : new AntiKiError("other", message(error));
+    } finally {
+      this.reading -= 1;
+      if (this.reading === 0) this.rest();
     }
+  }
+
+  /** Beendet den Leseprozess nach einer Pause: Chroma sieht neu eingelesene Artikel erst in einem neuen. */
+  private rest(): void {
+    this.idle = setTimeout(() => {
+      const reader = this.reader;
+      this.reader = undefined;
+      reader?.then((client) => client.close(), () => undefined);
+    }, this.idleMs);
+    this.idle.unref?.();
   }
 
   async analyze(input: string, counter: boolean, signal: AbortSignal, onChange: (analysis: UiAnalysis) => void): Promise<void> {
@@ -96,10 +123,11 @@ export class AntiKi {
       if (found.parse_error) {
         const raw = text(found.raw_analysis);
         const failure = modelFailure(raw);
-        return end("failed", failure ? { error: failure } : { error: "Die Antwort des Modells ließ sich nicht auswerten.", raw });
+        return end("failed", failure ? { error: failure } : { error: UNREADABLE, raw });
       }
+      if (!Array.isArray(found.narratives)) return end("failed", { error: UNREADABLE, raw: JSON.stringify(found, null, 2) });
       update({
-        narratives: Array.isArray(found.narratives) ? found.narratives.flatMap(narrative) : [],
+        narratives: found.narratives.flatMap(narrative),
         frames: texts(found.frames), topics: texts(found.topics), redFlags: texts(found.red_flags), sentiment: text(found.sentiment)
       });
       if (counter) await this.counters(client, () => state, update, signal);
@@ -115,20 +143,22 @@ export class AntiKi {
   }
 
   private async counters(client: AntiKiClient, state: () => UiAnalysis, update: (change: Partial<UiAnalysis>) => void, signal: AbortSignal): Promise<void> {
-    const chosen = state().narratives.filter((n) => (n.confidence ?? 0) > MIN_CONFIDENCE).slice(0, MAX_COUNTERS);
+    // Ohne brauchbare Angabe zählt der Wunsch des Nutzers, nur ausdrücklich Unsicheres fällt weg
+    const chosen = [...state().narratives.entries()].filter(([, n]) => n.confidence === null || n.confidence > MIN_CONFIDENCE).slice(0, MAX_COUNTERS);
     if (chosen.length) update({ phase: "gegennarrative" });
-    for (const { label, confidence, evidence } of chosen) {
+    for (const [index, { label, confidence, evidence }] of chosen) {
       let counter: UiCounter | null = null;
       let failure: string | undefined;
       try {
-        counter = counterOf(await this.call(client, "generate_counter_narrative", { narrative: { label, confidence, evidence }, use_archive: true }));
-        failure = modelFailure(counter.text);
+        const answer = await this.call(client, "generate_counter_narrative", { narrative: { label, confidence, evidence }, use_archive: true });
+        counter = counterOf(answer);
+        failure = modelFailure(counter.text) ?? (answer.parse_error ? UNREADABLE : undefined);
       } catch (error) {
         if (signal.aborted) throw error;
         failure = message(error);
       }
       if (failure) update({ error: [state().error, `Kein Gegennarrativ zu „${label}“: ${failure}`].filter(Boolean).join("\n") });
-      else update({ narratives: state().narratives.map((n) => (n.label === label ? { ...n, counter } : n)) });
+      else update({ narratives: state().narratives.map((n, i) => (i === index ? { ...n, counter } : n)) });
     }
   }
 
@@ -151,7 +181,7 @@ export class AntiKi {
     try { answer = record(JSON.parse(content)); }
     catch { throw new AntiKiError("other", "Die Antwort von anti-ki ist unlesbar."); }
     if (typeof answer.error === "string") {
-      throw answer.error.startsWith("ServiceUnavailable") ? new AntiKiError("database", "Die Datenbank läuft nicht.") : new AntiKiError("other", answer.error);
+      throw /^(Service|Database)Unavailable/.test(answer.error) ? new AntiKiError("database", "Die Datenbank läuft nicht.") : new AntiKiError("other", answer.error);
     }
     return answer;
   }

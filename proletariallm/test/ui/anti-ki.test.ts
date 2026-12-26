@@ -9,7 +9,7 @@ import { tempDir } from "../helpers";
 const TOOLS = ["analyze_narratives", "generate_counter_narrative", "network_narratives", "network_posts", "network_graph", "network_coordination", "sources", "rag_search"];
 type Answer = unknown | ((args: Record<string, unknown>) => unknown);
 
-function setup(answers: Record<string, Answer>, tools = TOOLS) {
+function setup(answers: Record<string, Answer>, tools = TOOLS, idle?: number) {
   const log: string[] = [];
   let open = 0;
   const service = new AntiKi((): AntiKiClient => {
@@ -27,7 +27,7 @@ function setup(answers: Record<string, Answer>, tools = TOOLS) {
         return { content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }] };
       }
     };
-  });
+  }, idle);
   return { service, log, open: () => open };
 }
 async function analyze(service: AntiKi, counter = false, signal = new AbortController().signal) {
@@ -117,4 +117,78 @@ test("clone startet einen eigenen Prozess, und close des Originals beendet beide
   original.close();
   expect(await pid(original).catch(() => "zu")).toBe("zu");
   expect(await pid(copy).catch(() => "zu")).toBe("zu");
+});
+
+test("ein im Leerlauf gestorbener Prozess wird ersetzt statt abgewartet", async () => {
+  const dir = await tempDir();
+  const script = join(dir, "server.ts");
+  await writeFile(script, `
+    for await (const line of console) {
+      const { id, method } = JSON.parse(line);
+      if (id === undefined) continue;
+      const result = method === "tools/list" ? { tools: [{ name: "sources" }] } : { content: [{ type: "text", text: JSON.stringify({ pid: process.pid }) }] };
+      console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      if (method === "tools/call") setTimeout(() => process.exit(), 20);
+    }`);
+  const clients: McpClient[] = [];
+  const service = new AntiKi(() => { const c = new McpClient("test", { command: process.execPath, args: ["run", script] }, dir); clients.push(c); return c; });
+  const first = await service.read("sources", new URLSearchParams()) as { pid: number };
+  await Bun.sleep(400);
+  const late = Bun.sleep(3000).then(() => "hängt");
+  expect(await Promise.race([clients[0]!.call("sources", {}).catch(() => "beendet"), late])).toBe("beendet");
+  const second = await Promise.race([service.read("sources", new URLSearchParams()), late]) as { pid: number };
+  expect(second.pid).toBeGreaterThan(0);
+  expect(second.pid).not.toBe(first.pid);
+  for (const c of clients) c.close();
+}, 10_000);
+test("Umlaute überstehen zerschnittene Blöcke", async () => {
+  const dir = await tempDir();
+  const script = join(dir, "server.ts");
+  await writeFile(script, `
+    for await (const line of console) {
+      const { id, method } = JSON.parse(line);
+      if (id === undefined) continue;
+      const result = method === "tools/list" ? { tools: [] } : { content: [{ type: "text", text: "Käse" }] };
+      const bytes = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+      const cut = bytes.indexOf(0xc3) + 1;
+      process.stdout.write(bytes.subarray(0, cut));
+      await Bun.sleep(80);
+      process.stdout.write(bytes.subarray(cut));
+    }`);
+  const client = new McpClient("test", { command: process.execPath, args: ["run", script] }, dir);
+  await client.connect();
+  expect((await client.call("x", {})).content?.[0]?.text).toBe("Käse");
+  client.close();
+});
+test("der Leseprozess endet nach einer Ruhezeit und kommt bei Bedarf wieder", async () => {
+  // Chroma sieht neu eingelesene Artikel erst in einem neuen Prozess
+  const { service, open } = setup({ sources: { total: 1 } }, TOOLS, 30);
+  await service.read("sources", new URLSearchParams());
+  expect(open()).toBe(1);
+  await Bun.sleep(80);
+  expect(open()).toBe(0);
+  expect(await service.read("sources", new URLSearchParams())).toEqual({ total: 1 });
+});
+test("eine laufende Abfrage wird von der Ruhezeit nicht abgebrochen", async () => {
+  const { service } = setup({ sources: { total: 1 }, network_graph: () => Bun.sleep(120).then(() => ({ topics: [] })) }, TOOLS, 30);
+  const slow = service.read("graph", new URLSearchParams());
+  await service.read("sources", new URLSearchParams());
+  expect(await slow).toEqual({ topics: [] });
+});
+test("Neo4j im Hochlauf zählt als Datenbank aus", async () => {
+  expect(await reasonOf(setup({ network_graph: { error: "DatabaseUnavailable: starting" } }).service.read("graph", new URLSearchParams()))).toBe("database");
+});
+test("unlesbare Antworten gelten nicht als Ergebnis", async () => {
+  const empty = await analyze(setup({ analyze_narratives: { narrative: [{ label: "A" }] } }).service);
+  expect(empty.last).toMatchObject({ outcome: "failed" });
+  expect(empty.last.raw).toContain('"narrative"');
+  const { last } = await analyze(setup({ analyze_narratives: { narratives: [{ label: "A", confidence: 0.9 }] }, generate_counter_narrative: { counter_narrative: '{"counter_narrative": "Halb', parse_error: true, archive: [] } }).service, true);
+  expect(last.narratives[0]!.counter).toBeNull();
+  expect(last.error).toContain("Kein Gegennarrativ zu „A“");
+});
+test("Gegennarrative auch ohne Angabe zur Sicherheit, bei gleichem Namen jedes für sich", async () => {
+  let n = 0;
+  const { service } = setup({ analyze_narratives: { narratives: [{ label: "A", confidence: 90 }, { label: "A" }] }, generate_counter_narrative: () => ({ counter_narrative: `Rede ${++n}` }) });
+  const { last } = await analyze(service, true);
+  expect(last.narratives.map((x) => x.counter?.text)).toEqual(["Rede 1", "Rede 2"]);
 });
