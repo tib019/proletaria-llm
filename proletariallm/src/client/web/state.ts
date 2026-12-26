@@ -46,6 +46,31 @@ export interface UiPlanRun {
   from: number;
 }
 
+export const MIN_ANALYSIS_CHARS = 20;
+/** Grenze von anti-ki (MAX_TEXT_CHARS) */
+export const MAX_ANALYSIS_CHARS = 8000;
+
+export interface UiArticle { text: string; url: string; source: string; timestamp: string | null }
+/** claimed: Quellen, die das Modell nennt; niemand hat sie geprüft */
+export interface UiCounter { text: string; facts: string[]; claimed: string[]; archive: UiArticle[] }
+export interface UiNarrative { label: string; confidence: number | null; evidence: string; counter: UiCounter | null }
+
+export interface UiAnalysis {
+  text: string;
+  running: boolean;
+  startedAt: number;
+  phase: "narrative" | "gegennarrative" | null;
+  outcome: "done" | "stopped" | "failed" | null;
+  error: string;
+  /** Antwort des Modells, wenn sie sich nicht lesen ließ */
+  raw: string;
+  narratives: UiNarrative[];
+  frames: string[];
+  topics: string[];
+  redFlags: string[];
+  sentiment: string;
+}
+
 export interface UiState {
   items: UiItem[];
   running: boolean;

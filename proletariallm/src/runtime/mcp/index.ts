@@ -128,6 +128,8 @@ export class McpClient {
   private transport?: McpTransport;
   tools: McpTool[] = [];
   error?: string;
+  private readonly copies = new Set<McpClient>();
+  private original?: McpClient;
 
   constructor(readonly name: string, private readonly config: McpServerConfig, private readonly cwd: string) {}
 
@@ -156,7 +158,20 @@ export class McpClient {
     return (await this.transport.request("tools/call", { name: tool, arguments: args }, 600_000)) as McpCallResult;
   }
 
-  close() { this.transport?.close(); }
+  /** Gleicher Server in einem eigenen Prozess, etwa für lange Aufrufe. Endet spätestens mit dem Original. */
+  clone(): McpClient {
+    const copy = new McpClient(this.name, this.config, this.cwd);
+    copy.original = this;
+    this.copies.add(copy);
+    return copy;
+  }
+
+  close() {
+    this.transport?.close();
+    this.transport = undefined;
+    for (const copy of this.copies) copy.close();
+    this.original?.copies.delete(this);
+  }
 
   toToolDefinitions(): ToolDefinition[] {
     return this.tools.map((tool) => ({
