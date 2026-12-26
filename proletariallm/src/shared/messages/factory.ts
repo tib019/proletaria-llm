@@ -1,5 +1,6 @@
 import type {
   AssistantMessage,
+  ImageRef,
   MessageContentPart,
   RuntimeMessage,
   SessionId,
@@ -40,6 +41,19 @@ export function createUserTextMessage(
   metadata?: RuntimeMessage["metadata"]
 ): UserMessage {
   return createBaseMessage("user", sessionId, [{ type: "text", text }], metadata) as UserMessage;
+}
+
+/** Text und angehängte Bilder; im Verlauf stehen nur Verweise auf die Ablage. */
+export function createUserMessage(
+  sessionId: SessionId,
+  text: string,
+  images: ImageRef[],
+  metadata?: RuntimeMessage["metadata"]
+): UserMessage {
+  return createBaseMessage("user", sessionId, [
+    { type: "text", text },
+    ...images.map(({ id, name, width, height }): MessageContentPart => ({ type: "image", id, name, width, height }))
+  ], metadata) as UserMessage;
 }
 
 export function createAssistantTextMessage(

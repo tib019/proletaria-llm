@@ -32,3 +32,14 @@ test("SSE: Text, Reasoning und zerstückelte Tool-Call-Argumente werden zusammen
   expect(call.input).toEqual({ command: "ls" });
   expect(call.toolCallId).toBe("call_1");
 });
+test("Bilder gehen als image_url mit, reiner Text bleibt eine Zeichenkette", async () => {
+  let body: { messages: Array<{ content: unknown }> } = { messages: [] };
+  const server = Bun.serve({ port: 0, async fetch(req) { body = await req.json(); return new Response("data: [DONE]\n\n"); } });
+  const adapter = new OpenAICompatibleAdapter({ baseUrl: `http://localhost:${server.port}/v1` });
+  const user = (parts: unknown[]) => ({ id: "1", role: "user", createdAt: "", parts }) as never;
+  const image = { type: "image", id: "x", name: "a.png", width: 1, height: 1, data: "data:image/png;base64,AA" };
+  for await (const _ of adapter.stream({ model: "m", allowTools: false, messages: [user([{ type: "text", text: "nur Text" }]), user([{ type: "text", text: "sieh" }, image]), user([{ type: "text", text: "" }, image])] })) { /* leeren */ }
+  server.stop();
+  const url = { type: "image_url", image_url: { url: image.data } };
+  expect(body.messages.map((m) => m.content)).toEqual(["nur Text", [{ type: "text", text: "sieh" }, url], [url]]);
+});

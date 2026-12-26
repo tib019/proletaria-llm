@@ -22,9 +22,11 @@ interface OpenAICompatibleToolCall {
   };
 }
 
+type OpenAICompatibleContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
 interface OpenAICompatibleMessage {
   role: "system" | "user" | "assistant" | "tool";
-  content?: string | null;
+  content?: string | OpenAICompatibleContentPart[] | null;
   tool_calls?: OpenAICompatibleToolCall[];
   tool_call_id?: string;
 }
@@ -57,6 +59,15 @@ function extractText(message: RuntimeMessage): string {
     })
     .join("\n")
     .trim();
+}
+
+/** Reiner Text bleibt eine Zeichenkette: Nicht jeder Server nimmt eine Liste an. */
+function contentOf(message: RuntimeMessage): string | OpenAICompatibleContentPart[] {
+  if (!message.parts.some((part) => part.type === "image" && part.data)) return extractText(message);
+  return message.parts.flatMap((part): OpenAICompatibleContentPart[] => {
+    if (part.type === "text" && part.text.trim()) return [{ type: "text", text: part.text }];
+    return part.type === "image" && part.data ? [{ type: "image_url", image_url: { url: part.data } }] : [];
+  });
 }
 
 function toOpenAICompatibleMessages(messages: RuntimeMessage[]): OpenAICompatibleMessage[] {
@@ -105,7 +116,7 @@ function toOpenAICompatibleMessages(messages: RuntimeMessage[]): OpenAICompatibl
           : message.role === "user"
             ? "user"
             : "assistant",
-      content: extractText(message)
+      content: contentOf(message)
     });
   }
 

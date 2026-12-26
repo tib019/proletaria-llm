@@ -1,3 +1,8 @@
+import { prepareImages, selectImages } from "@/core/images/select";
+import { createAssistantTurnMessage, createToolResultMessage, createUserMessage } from "@/shared/messages";
+import { asSessionId, type ImageRef } from "@/shared/types";
+import { appendSessionMessage, compactSessionState, createSessionState, historyChars } from "@/state/session";
+import { historyBudgetChars } from "@/core/agent/contextBudget";
 import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -50,4 +55,45 @@ test("eine fremde Kennung erreicht keine andere Datei", async () => {
 test("Kosten nach Fläche", () => {
   expect(imageTokens({ width: 1280, height: 1280 })).toBe(1610);
   expect(imageTokens({ width: 1280, height: 800 })).toBe(1010);
+});
+
+const sid = asSessionId("s1");
+const ref = (n: number): ImageRef => ({ id: `${String(n).repeat(64)}.png`, name: `${n}.png`, width: 1280, height: 1280 });
+const withImage = (n: number, source: "user" | "tool" = "user") => createUserMessage(sid, `Frage ${n}`, [ref(n)], { source, visibility: "normal" });
+
+test("nur die letzten vier Bilder gehen mit, bei wenig Platz weniger, das neueste immer", () => {
+  const messages = [1, 2, 3, 4, 5].map((n) => withImage(n));
+  const names = (max: number) => selectImages(messages, max).map((p) => p.name);
+  expect(names(100_000)).toEqual(["5.png", "4.png", "3.png", "2.png"]);
+  expect(names(3300)).toEqual(["5.png", "4.png"]);
+  expect(names(10)).toEqual(["5.png"]);
+});
+test("Anfrage: ältere, gelöschte und abgelehnte Bilder werden zu Text, die Sitzung bleibt unverändert", async () => {
+  const store = createImageStore(join(await tempDir(), "images"));
+  const saved = await store.save(await normalizeImage(PNG), "da.png");
+  const messages = [createUserMessage(sid, "sieh", [ref(7), saved], { source: "user", visibility: "normal" })];
+  const parts = (await prepareImages(messages, store, 100_000))[0].parts;
+  expect(parts[1]).toEqual({ type: "text", text: "[Bild: 7.png, nicht mehr vorhanden]" });
+  expect(parts[2]).toMatchObject({ type: "image", data: expect.stringMatching(/^data:image\/png;base64,/) });
+  expect(JSON.stringify(messages)).not.toContain("base64");
+  const old = (await prepareImages([1, 2, 3, 4, 5].map((n) => withImage(n)), store, 100_000))[0].parts;
+  expect(old[1]).toEqual({ type: "text", text: "[Bild: 1.png, nicht mehr im Verlauf]" });
+});
+test("Budget: Bilder zählen in Token, nicht in Zeichen", () => {
+  const options = { contextTokens: 32768, outputReserveTokens: 8192, charsPerToken: 3 };
+  expect(historyBudgetChars(0, options) - historyBudgetChars(0, { ...options, imageTokens: 1610 })).toBe(1610 * 3);
+  const session = appendSessionMessage(createSessionState(sid, "/x"), withImage(1));
+  expect(historyChars(session)).toBe("Frage 1".length);
+});
+test("Kürzen schneidet nicht zwischen Auftrag und Bild aus einem Werkzeug", () => {
+  let session = createSessionState(sid, "/x");
+  for (const m of [
+    createUserMessage(sid, "Auftrag", [], { source: "user", visibility: "normal" }),
+    createAssistantTurnMessage(sid, "", [{ toolName: "read", toolCallId: "1", input: { file_path: "a.png" } }], { source: "assistant", visibility: "normal" }),
+    createToolResultMessage(sid, "read", "1", "x".repeat(9000), false, { source: "tool", visibility: "normal" }),
+    withImage(1, "tool")
+  ]) session = appendSessionMessage(session, m);
+  const kept = compactSessionState(session, 5000).messages;
+  expect(kept[0].parts[0]).toMatchObject({ text: "Auftrag" });
+  expect(kept).toHaveLength(4);
 });
