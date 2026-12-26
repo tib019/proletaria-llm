@@ -59,6 +59,7 @@ export class FolderSwitch implements UiBackend {
   image(id: string): Promise<StoredImage | undefined> { return this.hub.image(id); }
   plans(): Promise<PlanSummary[]> { return this.hub.plans(); }
   plan(file: string): Promise<PlanOverview> { return this.hub.plan(file); }
+  antiKi: UiBackend["antiKi"] = (view, params) => this.hub.antiKi(view, params);
   subscribe(listener: (event: UiEvent) => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };

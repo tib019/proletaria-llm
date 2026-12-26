@@ -55,7 +55,7 @@ Links stehen die Bereiche und die Sitzungen des Ordners, `Strg+K` öffnet die Su
 - Der Agent meldet Text, Denken, Hinweise und Werkzeuge bereits über `AgentEventSink`. Rückfragen laufen über `askPermission` und `askUser`.
 - **Abbrechen gibt es noch nicht.** Das muss zuerst in den Agenten: Modellanfrage, Shell-Befehl und Subagenten müssen auf einen Stopp reagieren.
 - Der Plan-Modus meldet seinen Fortschritt nur als Text. Für Stufe 2 braucht er eigene Ereignisse.
-- anti-ki hat eine HTTP-API, aber ohne Narrativliste und Quellen. Die Narrativliste gibt es bisher nur als MCP-Werkzeug. Beides kommt in Stufe 3 in die API.
+- anti-ki hat eine HTTP-API, aber ohne Narrativliste und Quellen. Die Narrativliste gibt es bisher nur als MCP-Werkzeug. Beides kommt in Stufe 3 in die API. Die Oberfläche selbst nutzt die vorhandene MCP-Verbindung: Sie ist schon eingerichtet und braucht weder Port noch weiteren Schlüssel.
 
 ## Wege, die zur Wahl standen
 | Weg | Vorteil | Nachteil |

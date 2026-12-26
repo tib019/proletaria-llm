@@ -18,6 +18,8 @@ interface McpCallResult { content?: Array<{ type: string; text?: string; data?: 
 const PROTOCOL_VERSION = "2025-06-18";
 
 abstract class McpTransport {
+  /** false, sobald keine Antwort mehr kommen kann */
+  get alive(): boolean { return true; }
   abstract request(method: string, params?: unknown, timeoutMs?: number): Promise<unknown>;
   abstract notify(method: string, params?: unknown): void;
   abstract close(): void;
@@ -27,6 +29,7 @@ class StdioTransport extends McpTransport {
   private child: ChildProcess;
   private nextId = 1;
   private buffer = "";
+  private ended?: Error;
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 
   constructor(config: McpServerConfig, cwd: string) {
@@ -37,17 +40,21 @@ class StdioTransport extends McpTransport {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: inApp()
     });
-    this.child.stdout!.on("data", (chunk) => this.onData(chunk.toString()));
+    // Sonst zerreißt ein Umlaut, der auf zwei Blöcke fällt
+    this.child.stdout!.setEncoding("utf8");
+    this.child.stdout!.on("data", (chunk: string) => this.onData(chunk));
     this.child.stdin!.on("error", () => {});
     this.child.stderr!.on("data", () => { /* Server-Logs ignorieren */ });
-    this.child.on("exit", () => {
-      for (const p of this.pending.values()) p.reject(new Error("MCP-Server beendet"));
-      this.pending.clear();
-    });
-    this.child.on("error", (e) => {
-      for (const p of this.pending.values()) p.reject(e);
-      this.pending.clear();
-    });
+    this.child.on("exit", () => this.end(new Error("MCP-Server beendet")));
+    this.child.on("error", (e) => this.end(e));
+  }
+
+  get alive() { return !this.ended; }
+
+  private end(error: Error) {
+    this.ended ??= error;
+    for (const p of this.pending.values()) p.reject(error);
+    this.pending.clear();
   }
 
   private onData(text: string) {
@@ -70,6 +77,7 @@ class StdioTransport extends McpTransport {
   }
 
   request(method: string, params?: unknown, timeoutMs = 60_000): Promise<unknown> {
+    if (this.ended) return Promise.reject(this.ended);
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`MCP ${method}: Timeout`)); }, timeoutMs);
@@ -128,6 +136,8 @@ export class McpClient {
   private transport?: McpTransport;
   tools: McpTool[] = [];
   error?: string;
+  private readonly copies = new Set<McpClient>();
+  private original?: McpClient;
 
   constructor(readonly name: string, private readonly config: McpServerConfig, private readonly cwd: string) {}
 
@@ -151,12 +161,27 @@ export class McpClient {
     }
   }
 
+  get alive(): boolean { return this.transport?.alive ?? false; }
+
   async call(tool: string, args: Record<string, unknown>): Promise<McpCallResult> {
     if (!this.transport) throw new Error(`MCP-Server ${this.name} nicht verbunden: ${this.error ?? "unbekannt"}`);
     return (await this.transport.request("tools/call", { name: tool, arguments: args }, 600_000)) as McpCallResult;
   }
 
-  close() { this.transport?.close(); }
+  /** Gleicher Server in einem eigenen Prozess, etwa für lange Aufrufe. Endet spätestens mit dem Original. */
+  clone(): McpClient {
+    const copy = new McpClient(this.name, this.config, this.cwd);
+    copy.original = this;
+    this.copies.add(copy);
+    return copy;
+  }
+
+  close() {
+    this.transport?.close();
+    this.transport = undefined;
+    for (const copy of this.copies) copy.close();
+    this.original?.copies.delete(this);
+  }
 
   toToolDefinitions(): ToolDefinition[] {
     return this.tools.map((tool) => ({

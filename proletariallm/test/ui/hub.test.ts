@@ -18,6 +18,8 @@ function setup(runTurn: (hub: UiHub, text: string) => Promise<void>) {
     openSession: async (id) => { calls.push(`öffnen ${id}`); },
     setMode: (mode) => { calls.push(mode); },
     setReasoning: (value) => { calls.push(value); },
+    antiKi: { read: async () => ({}), analyze: async () => undefined },
+    startDatabase: async () => undefined,
     plans: async () => [],
     plan: async () => { throw new Error("Plan nicht gefunden"); },
     runPlan: async () => undefined,

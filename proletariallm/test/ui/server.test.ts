@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { startUiServer, type UiBackend } from "@/client/web/server";
+import { AntiKiError } from "@/client/web/anti-ki";
 import type { ClientMessage, UiEvent } from "@/client/web/state";
 
 let stop: (() => void) | undefined;
@@ -12,6 +13,7 @@ function start() {
     snapshot: () => ({ items: [] }),
     subscribe: (fn: (event: UiEvent) => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     handle: async (message: ClientMessage) => { received.push(message); },
+    antiKi: async (view: string) => { if (view === "graph") throw new AntiKiError("database", "Die Datenbank läuft nicht."); return { view }; },
     plans: async () => [],
     plan: async () => { throw new Error("Plan nicht gefunden"); },
     sessions: async () => [],
@@ -103,4 +105,14 @@ test("ein abgelehnter Auftrag bringt auch seine Bilder zurück", async () => {
   for (let i = 0; i < 100 && events.length < 3; i += 1) await Bun.sleep(10);
   expect(events[2]).toEqual({ type: "returned", text: "", images });
   socket.close();
+});
+
+test("Abfragen an anti-ki: nur angemeldet, nur bekannte Bereiche, Fehler mit Grund", async () => {
+  const { base, cookie } = start();
+  const get = (view: string, headers: Record<string, string> = { cookie }) => fetch(`${base}/api/anti-ki/${view}`, { headers });
+  expect((await get("graph", {})).status).toBe(401);
+  const off = await get("graph");
+  expect([off.status, await off.json()]).toEqual([503, { reason: "database", message: "Die Datenbank läuft nicht." }]);
+  expect(await (await get("sources?limit=5")).json()).toEqual({ view: "sources" });
+  for (const view of ["__proto__", "constructor", "unsinn", ""]) expect((await get(view)).status).toBe(404);
 });
