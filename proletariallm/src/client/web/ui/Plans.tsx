@@ -51,6 +51,12 @@ function Task({ task, run, state }: { task: PlanOverview["tasks"][number]; run?:
   );
 }
 
+/** Von/Bis für den Server; ohne Angabe nimmt er alles, was nach seinem Stand offen ist. */
+export function startRange(tasks: PlanOverview["tasks"], selected: PlanOverview["tasks"]): string | undefined {
+  if (selected.length === tasks.filter((t) => !t.committed).length) return undefined;
+  return selected.length === 1 ? selected[0].id : `${selected[0].id}-${selected.at(-1)!.id}`;
+}
+
 export function PlanDetail({ plan, state, send, online = true, external = false }: { plan: PlanOverview; state: UiState; send: Send; online?: boolean; external?: boolean }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -59,9 +65,10 @@ export function PlanDetail({ plan, state, send, online = true, external = false 
   const run = state.plan?.file === plan.file ? state.plan : null;
   const running = run?.running ?? false;
   const busy = state.running || (state.plan?.running ?? false);
-  useEffect(() => { if (!running) setStopping(false); }, [running]);
-  // Neu gelesen heißt neu angesehen: die alte Ablehnung gilt nicht mehr
-  useEffect(() => setAsked(null), [plan.digest, plan.blocker]);
+  // Ging „Anhalten“ mit der Verbindung verloren, muss es noch einmal gehen
+  useEffect(() => { if (!running || !online) setStopping(false); }, [running, online]);
+  // Neu gelesen heißt neu angesehen, und nach einem Lauf zählt sein Bericht: die alte Ablehnung gilt nicht mehr
+  useEffect(() => setAsked(null), [plan.digest, plan.blocker, running]);
 
   const runTask = (id: string) => run?.tasks.find((t) => t.id === id);
   const open = plan.tasks.filter((t) => !t.committed && runTask(t.id)?.status !== "done");
@@ -70,10 +77,9 @@ export function PlanDetail({ plan, state, send, online = true, external = false 
   const refusal = asked === null || running ? undefined : state.items.slice(asked).findLast((i) => i.kind === "notice" && i.level === "error");
   const blocker = plan.blocker ?? (state.status.mode === "plan" ? "Im Modus „Nur planen“ wird kein Plan ausgeführt. Den Modus änderst du in den Einstellungen." : null);
   const start = () => {
-    const whole = first === 0 && last === open.length - 1;
-    const range = first === last ? open[first].id : `${open[first].id}-${open[last].id}`;
+    const range = startRange(plan.tasks, open.slice(first, last + 1));
     setAsked(state.items.length);
-    send({ type: "start_plan", file: plan.file, digest: plan.digest, ...(whole ? {} : { range }) });
+    send({ type: "start_plan", file: plan.file, digest: plan.digest, ...(range ? { range } : {}) });
   };
 
   return (
@@ -83,7 +89,7 @@ export function PlanDetail({ plan, state, send, online = true, external = false 
       {run && !running && run.report && <p className={`report ${run.outcome ?? ""}`} role="status">{run.report.replace(/^■ /, "")}</p>}
       {refusal?.kind === "notice" && <p className="report failed" role="alert">{refusal.text}</p>}
       {running && <div className="actions"><button disabled={stopping || !online} onClick={() => { setStopping(true); send({ type: "stop" }); }}>{stopping ? "Hält an …" : "Anhalten"}</button></div>}
-      {!running && external && <p className="hint">Dieser Plan liegt außerhalb des Ordners. Im Chat geht es weiter mit <code>/plan {plan.file}</code>.</p>}
+      {!running && external && <p className="hint">Dieser Plan steht nicht in der Liste, etwa weil er außerhalb des Ordners oder in einem versteckten Unterordner liegt. Im Chat geht es weiter mit <code>/plan {plan.file}</code>.</p>}
       {!running && !external && open.length === 0 && <p className="hint">Alle Aufgaben sind committet.</p>}
       {!running && !external && open.length > 0 && (
         <div className="start">

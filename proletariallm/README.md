@@ -72,7 +72,9 @@ bun run --cwd proletariallm build:exe    # im Repo-Ordner; ergibt proletariallm\
 
 Doppelklick startet Agent, Oberfläche und bei Bedarf Ollama zusammen und öffnet ein eigenes Fenster. Beim ersten Mal
 wählst du den Projektordner, danach öffnet sich der letzte; wechseln geht oben links. Ist das Fenster zu, endet das
-Programm nach etwa zehn Sekunden. Ollama und das Modell müssen installiert sein, sie stecken nicht in der exe.
+Programm nach etwa zehn Sekunden. Ist der Ordner schon offen, bringt ein weiterer Doppelklick nur ein zweites Fenster dazu.
+Bringt ein Ordner eigene Hooks, MCP-Server, Rechte oder einen gespeicherten Stand mit, fragt das Programm vor dem ersten
+Öffnen, ob du ihm vertraust. Im Terminal gibt es diese Rückfrage nicht. Ollama und das Modell müssen installiert sein, sie stecken nicht in der exe.
 
 ## Skills und Plugins aus Claude Code
 

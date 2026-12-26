@@ -41,18 +41,27 @@ export async function pickFolder(current?: string): Promise<string | undefined> 
   return folder ? resolve(folder) : undefined;
 }
 
+export async function askTrust(folder: string, reasons: string[]): Promise<boolean> {
+  const text = `${folder}\n\nDieser Ordner:\n${reasons.map((r) => `- ${r}`).join("\n")}\n\nÖffne ihn nur, wenn du weißt, woher er stammt. Vertraust du ihm?`;
+  return (await dialog("[Console]::Write([System.Windows.Forms.MessageBox]::Show($env:PLM_TEXT, 'ProletariaLLM', 'YesNo', 'Warning', 'Button2'))", { PLM_TEXT: text })) === "Yes";
+}
+
 export async function showError(text: string): Promise<void> {
   await dialog("[void][System.Windows.Forms.MessageBox]::Show($env:PLM_TEXT, 'ProletariaLLM', 'OK', 'Error')", { PLM_TEXT: text }).catch(() => undefined);
 }
 
-/** Eigenes Fenster ohne Adressleiste; das eigene Profil hält es vom normalen Browser getrennt. */
-export function openWindow(url: string): void {
-  if (process.env.BROWSER === "none") return;
+const launch = (command: string, args: string[], hidden: boolean) => new Promise<boolean>((done) => {
+  const child = spawn(command, args, { stdio: "ignore", detached: true, windowsHide: hidden });
+  child.once("error", () => done(false));
+  child.once("spawn", () => { child.unref(); done(true); });
+});
+
+/** Eigenes Fenster ohne Adressleiste, sonst der Standardbrowser; das eigene Profil hält es vom normalen Browser getrennt. */
+export async function openWindow(url: string): Promise<boolean> {
+  if (process.env.BROWSER === "none") return true;
   const browser = findBrowser();
-  const [command, args] = browser
-    ? [browser, [`--app=${url}`, `--user-data-dir=${join(HOME, "window")}`, "--no-first-run", "--no-default-browser-check", "--window-size=1360,880"]] as const
-    : ["cmd", ["/c", "start", "", url]] as const;
-  spawn(command, [...args], { stdio: "ignore", detached: true, windowsHide: !browser }).on("error", () => undefined).unref();
+  if (browser && await launch(browser, [`--app=${url}`, `--user-data-dir=${join(HOME, "window")}`, "--no-first-run", "--no-default-browser-check", "--window-size=1360,880"], false)) return true;
+  return launch("cmd", ["/c", "start", "", url], true);
 }
 
 export function isLocalOllama(baseUrl: string): boolean {

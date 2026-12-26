@@ -65,6 +65,8 @@ export class UiHub {
   }
 
   snapshot(): UiState { return this.state; }
+  /** Läuft etwas oder startet es gerade? */
+  get busy(): boolean { return this.state.running || this.switching; }
   sessions(): Promise<SessionSummary[]> { return this.deps.sessions(); }
   info(): UiInfo { return this.deps.info(); }
   plans(): Promise<PlanSummary[]> { return this.deps.plans(); }
@@ -118,7 +120,7 @@ export class UiHub {
   }
 
   private assertIdle(): void {
-    if (this.state.running || this.switching) throw new Error("Der Agent arbeitet noch.");
+    if (this.busy) throw new Error("Der Agent arbeitet noch.");
   }
 
   private async startPlan(file: string, digest: string, range?: string): Promise<void> {

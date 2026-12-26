@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { PlanEvent } from "@/core/plan/events";
 import type { PlanOverview } from "@/core/plan/overview";
 import { applyEvent, emptyState, type UiState } from "@/client/web/state";
-import { PlanDetail, PlanList } from "@/client/web/ui/Plans";
+import { PlanDetail, PlanList, startRange } from "@/client/web/ui/Plans";
 import { formatDuration, phaseLabel } from "@/client/web/ui/labels";
 
 const plan: PlanOverview = {
@@ -51,4 +51,10 @@ test("ein anderer laufender Plan ändert diese Ansicht nicht", () => {
 test("Dauer und Phasen in Worten", () => {
   expect([formatDuration(42), formatDuration(372), formatDuration(7500)]).toEqual(["42 s", "6 min", "2 h 5 min"]);
   expect([phaseLabel("umsetzen"), phaseLabel("pruefen"), phaseLabel("begutachten")]).toEqual(["Wird umgesetzt", "Prüfbefehle laufen", "Prüfer liest"]);
+});
+test("gestartet wird genau die Auswahl, auch wenn der Server mehr Aufgaben für offen hält", () => {
+  const [one, two] = [{ ...plan.tasks[0], committed: false }, plan.tasks[1]];
+  expect(startRange([one, two], [one, two])).toBeUndefined();
+  expect(startRange([one, two], [two])).toBe("T02");
+  expect(startRange([one, two, { ...two, id: "T03" }], [one, two])).toBe("T01-T02");
 });

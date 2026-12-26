@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { createAppState } from "@/state/app";
@@ -310,7 +310,9 @@ export async function createAppRuntime(
     log: (text) => eventSink.current?.onNotice?.(text),
     onEvent(event) {
       if (!("file" in event)) { eventSink.current?.onPlan?.(event); return; }
-      const file = relative(runtimeContext.cwd, event.file);
+      // „plan.md“ und „PLAN.md“ sind unter Windows dieselbe Datei und sollen auch so erscheinen
+      const real = (path: string) => { try { return realpathSync.native(path); } catch { return path; } };
+      const file = relative(real(runtimeContext.cwd), real(event.file));
       eventSink.current?.onPlan?.({ ...event, file: file.startsWith("..") || isAbsolute(file) ? event.file : file.replaceAll("\\", "/") });
     },
     aborted: () => services.signal?.aborted ?? false,

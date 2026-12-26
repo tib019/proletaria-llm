@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { runProcess } from "@/runtime/tools/core/util";
 import type { PlanEvent, PlanPhase } from "./events";
@@ -72,10 +72,14 @@ async function markerPath(repo: string): Promise<string> {
   return resolve(repo, (await git(repo, "rev-parse", "--git-path", "proletaria-plan.json")).stdout.trim());
 }
 
-async function interruptedTask(repo: string, head: string): Promise<string | undefined> {
+/** Derselbe Plan bleibt derselbe, auch wenn der Pfad anders geschrieben ist. */
+const planKey = (path: string) => realpath(path).catch(() => resolve(path));
+
+async function interruptedTask(repo: string, head: string, planPath: string): Promise<string | undefined> {
   try {
-    const m = JSON.parse(await readFile(await markerPath(repo), "utf8")) as { head?: string; task?: string };
-    return m.head === head ? m.task : undefined;
+    const m = JSON.parse(await readFile(await markerPath(repo), "utf8")) as { head?: string; task?: string; plan?: string };
+    // T01 gibt es in jedem Plan: Halbes aus einem anderen darf hier nicht weiterlaufen
+    return m.head === head && m.plan === (await planKey(planPath)) ? m.task : undefined;
   } catch { return undefined; }
 }
 
@@ -146,10 +150,14 @@ function interrupted(task: PlanTask, error: unknown, done: string[]): string {
   return `■ Unterbrochen bei ${task.id}: ${error instanceof Error ? error.message : String(error)}\nFertig: ${done.join(", ") || "keine"}. Denselben Befehl noch einmal starten, dann geht es bei ${task.id} weiter.`;
 }
 
+const commitMessage = (task: PlanTask) => task.commitMessage ?? `feat: ${task.id} ${task.title}`;
+/** So zeigt git den ersten Absatz einer Nachricht in %s. */
+const commitSubject = (task: PlanTask) => commitMessage(task).trim().split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, " ");
+
 /** Erkennt an den letzten 500 Commits, ob eine Aufgabe schon erledigt ist. */
 export async function committedTasks(repo: string): Promise<(task: PlanTask) => boolean> {
   const subjects = new Set((await git(repo, "log", "--format=%s", "-500")).stdout.split("\n"));
-  return (task) => task.commitMessage !== undefined && subjects.has(task.commitMessage);
+  return (task) => subjects.has(commitSubject(task));
 }
 
 export interface PlanStart {
@@ -171,7 +179,7 @@ export async function planStart(selected: PlanTask[], cwd: string, planPath: str
   const open = await dirty(repo);
   if (tasks.length === 0 || open.length === 0) return { repo, tasks, resuming: false };
   // Eine unterbrochene Aufgabe wird fortgesetzt, aber nur, wenn alles Offene zu ihr gehört
-  const resuming = (await interruptedTask(repo, await headOf(repo))) === tasks[0].id &&
+  const resuming = (await interruptedTask(repo, await headOf(repo), planPath)) === tasks[0].id &&
     open.every((f) => inScope(repo, f.split(" -> ").pop()!.replace(/^"|"$/g, ""), tasks[0].files));
   if (resuming) return { repo, tasks, resuming };
   return { repo, tasks, resuming, blocker: `Im Repo liegen nicht committete Änderungen, darauf baue ich nicht auf:\n${open.slice(0, 15).map((f) => `- ${f}`).join("\n")}\nErst committen oder mit git stash -u beiseitelegen.` };
@@ -223,7 +231,7 @@ async function execute(options: { planPath: string; cwd: string; range?: string 
       ? ["Der letzte Lauf wurde mitten in dieser Aufgabe unterbrochen. Stelle zuerst fest, welche Schritte schon in den Dateien stehen, und setze die fehlenden um."]
       : [];
     let passed = false;
-    await writeFile(await markerPath(repo), JSON.stringify({ head: await headOf(repo), task: task.id }));
+    await writeFile(await markerPath(repo), JSON.stringify({ head: await headOf(repo), task: task.id, plan: await planKey(options.planPath) }));
     for (let attempt = 0; attempt <= MAX_FIXES && !passed; attempt += 1) {
       const phase = (name: PlanPhase) => deps.onEvent?.({ type: "phase", task: task.id, phase: name, attempt, at: Date.now() });
       phase("umsetzen");
@@ -268,7 +276,7 @@ async function execute(options: { planPath: string; cwd: string; range?: string 
     const left = (await dirty(repo)).filter((f) => !inScope(repo, f.split(" -> ").pop()!.replace(/^"|"$/g, ""), task.files));
     if (left.length) return stop(`■ Gestoppt bei ${task.id}: fremde Dateien geändert: ${left.join(", ")}`);
     await stagedDiff(repo, task);
-    const commit = await git(repo, "commit", "-m", task.commitMessage ?? `feat: ${task.id} ${task.title}`);
+    const commit = await git(repo, "commit", "-m", commitMessage(task));
     if (commit.code !== 0) return stop(`■ ${task.id} bestanden, aber der Commit schlug fehl: ${commit.stderr.trim() || commit.stdout.trim()}`);
     done.push(task.id);
     deps.onEvent?.({ type: "done", task: task.id, commit: (await git(repo, "rev-parse", "--short", "HEAD")).stdout.trim(), at: Date.now() });

@@ -81,7 +81,7 @@ export function parsePlan(markdown: string): Plan {
     const expected = [...body.matchAll(/Tests\s+(\d+)\s+passed/g)].at(-1)?.[1];
     return {
       id: head.id, title: head.title, body, files,
-      commitMessage: /^\s*git commit\s+-m\s+"([^"]+)"/m.exec(git)?.[1],
+      commitMessage: /^\s*git commit\s+-m\s+(["'])([\s\S]+?)\1/m.exec(git)?.[2],
       expectedTests: expected ? Number(expected) : undefined,
       requiredCode: blocks
         .filter((b) => b.lang && !SHELL.has(b.lang) && !["text", "txt", "diff", "md", "markdown"].includes(b.lang))
@@ -94,12 +94,19 @@ export function parsePlan(markdown: string): Plan {
   return { rules, checks: checkCommands(fences(rules)), tasks };
 }
 
-/** "T04", "T04-T06" oder leer für alle. */
+/** "T04", "T04-T06", "4-6" oder leer für alle. Mit Buchstaben zählt die Reihenfolge im Plan: „A2-B1“ meint nicht A1. */
 export function selectTasks(tasks: PlanTask[], range?: string): PlanTask[] {
   if (!range) return tasks;
-  const [from, to = from] = range.split("-").map((p) => Number(/\d+/.exec(p)?.[0]));
-  if (!Number.isFinite(from) || !Number.isFinite(to)) return [];
-  return tasks.filter((t) => { const n = Number(/\d+/.exec(t.id)![0]); return n >= from && n <= to; });
+  const split = (id: string) => { const m = /([a-z]*)\s*(\d+)/i.exec(id); return { letters: m?.[1].toUpperCase() ?? "", n: Number(m?.[2]) }; };
+  const [from, to = from] = range.split("-").map(split);
+  if (!Number.isFinite(from.n) || !Number.isFinite(to.n)) return [];
+  if (!from.letters) return tasks.filter((t) => { const { n } = split(t.id); return n >= from.n && n <= to.n; });
+  const end = { letters: to.letters || from.letters, n: to.n };
+  const is = (want: typeof from) => (t: PlanTask) => { const id = split(t.id); return id.letters === want.letters && id.n === want.n; };
+  const [first, last] = [tasks.findIndex(is(from)), tasks.findLastIndex(is(end))];
+  if (first >= 0 && last >= 0) return tasks.slice(first, last + 1);
+  // „T02-T09“ in einem Plan bis T05
+  return from.letters === end.letters ? tasks.filter((t) => { const id = split(t.id); return id.letters === from.letters && id.n >= from.n && id.n <= end.n; }) : [];
 }
 
 const squeeze = (code: string) => code.replace(/\r\n/g, "\n").split("\n").map((l) => l.trim()).filter(Boolean).join("\n");

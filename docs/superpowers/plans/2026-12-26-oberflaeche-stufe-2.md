@@ -557,4 +557,6 @@ git commit -m "feat(ui): Pläne in Navigation und Suche"
 - **Fenster:** Chrome oder Edge ohne Adressleiste mit eigenem Profil unter `~/.proletaria/window`. Fehlen beide, öffnet sich der Standardbrowser.
 - **Ordner:** übergeben (`ProletariaLLM.exe <ordner>`), sonst der zuletzt offene (`~/.proletaria/app.json`), sonst Auswahlfenster. Wechseln geht in der Navigation; Umgebungswerte des alten Projekts werden dabei entfernt.
 - **Ende:** zehn Sekunden nachdem kein Fenster mehr verbunden ist. Laufende Arbeit wird angehalten, vorher warnt das Fenster.
-- `.env` und `bunfig.toml` aus dem Arbeitsordner lädt die exe nicht, sonst könnte ein fremdes Projekt beim Start Code ausführen.
+- **Fremde Ordner:** `.env` und `bunfig.toml` lädt die exe nicht. Bringt ein Ordner Hooks, MCP-Server, Plugins, Umgebungswerte, gelockerte Rechte, einen anderen Modellserver oder einen gespeicherten Stand mit, fragt sie vor dem Öffnen; gemerkt in `~/.proletaria/trusted.json`, neue Arten fragen erneut.
+- **Ein Programm je Ordner:** Sperre in `~/.proletaria/instances`; der zweite Start öffnet ein weiteres Fenster zum laufenden Programm. Gilt nur für die exe, nicht für `proletaria` im Terminal.
+- **Plan-Merker:** enthält jetzt den Planpfad. Eine vor dieser Änderung unterbrochene Aufgabe wird deshalb nicht fortgesetzt, sondern als offene Änderung gemeldet.
