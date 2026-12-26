@@ -10,6 +10,8 @@ function setup(runTurn: (hub: UiHub, text: string) => Promise<void>) {
   const deps: HubDeps = {
     services,
     runTurn: (text) => runTurn(hub, text),
+    saveImages: async (uploads) => uploads.map((u) => ({ id: u.name, name: u.name, width: 1, height: 1 })),
+    image: async () => undefined,
     items: () => [],
     status: () => emptyState().status,
     newSession: async () => { calls.push("neu"); },
@@ -130,4 +132,17 @@ test("die Rückfrage verschweigt keine wirksame Angabe", async () => {
   expect(await detail("bash", { command: "npm start", run_in_background: true })).toContain("run_in_background: true");
   expect(await detail("Subagent: edit", { file_path: "a.ts", old_string: "a", new_string: "b", replace_all: true })).toContain("replace_all: true");
   expect(await detail("mcp__fs__file-write", { file_path: "a.ts", content: "geheimer Inhalt" })).toContain("geheimer Inhalt");
+});
+const upload = (name: string) => ({ name, type: "image/png" as const, data: "AA" });
+test("Bilder allein sind ein Auftrag und erscheinen im Verlauf", async () => {
+  const { hub } = setup(async () => undefined);
+  await hub.handle({ type: "send", text: "", images: [upload("a.png")] });
+  await until(() => !hub.snapshot().running);
+  expect(hub.snapshot().items[0]).toMatchObject({ kind: "user", text: "", images: [{ name: "a.png" }] });
+});
+test("mehr als vier Bilder oder Bilder an /plan werden abgelehnt", async () => {
+  const { hub } = setup(async () => undefined);
+  await expect(hub.handle({ type: "send", text: "x", images: [1, 2, 3, 4, 5].map((n) => upload(`${n}.png`)) })).rejects.toThrow("Höchstens 4 Bilder");
+  await expect(hub.handle({ type: "send", text: "/plan a.md", images: [upload("a.png")] })).rejects.toThrow("/plan nimmt keine Bilder");
+  expect(hub.snapshot().items).toEqual([]);
 });

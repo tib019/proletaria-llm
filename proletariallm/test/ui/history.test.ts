@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { itemsFromMessages, listSessions } from "@/client/web/history";
 import { createPersistencePaths, LocalStateRepository } from "@/persistence/storage";
-import { createAssistantTurnMessage, createToolResultMessage, createUserTextMessage } from "@/shared/messages";
+import { createAssistantTurnMessage, createToolResultMessage, createUserMessage, createUserTextMessage } from "@/shared/messages";
 import { asSessionId } from "@/shared/types";
 import { appendSessionMessage, createSessionState } from "@/state/session";
 import { tempDir } from "../helpers";
@@ -52,4 +52,9 @@ test("eine Datei mit fremder Kennung oder ohne Datum wird übergangen, die ander
   await write("fremd", { id: "../../draussen" });
   await write("ohne-datum", { context: {} });
   expect((await listSessions(cwd)).map((s) => s.id)).toEqual(["gut"]);
+});
+test("eigene Bilder erscheinen wieder, Bilder aus Werkzeugen nicht als Nutzernachricht", () => {
+  const image = { id: "x.png", name: "a.png", width: 1, height: 1 };
+  const items = itemsFromMessages([createUserMessage(id, "", [image], { source: "user", visibility: "normal" }), createUserMessage(id, "[Bilder aus read: a.png]", [image], { source: "tool", visibility: "normal" })]);
+  expect(items).toEqual([{ id: "1", kind: "user", text: "", images: [image] }]);
 });

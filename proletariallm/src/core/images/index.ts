@@ -50,9 +50,11 @@ export async function normalizeImage(bytes: Uint8Array): Promise<NormalizedImage
   return { bytes: out, width: result.width, height: result.height, ext: result.format === "jpeg" ? "jpg" : "png" };
 }
 
+export interface StoredImage { bytes: Uint8Array; type: "image/png" | "image/jpeg" }
+
 export interface ImageStore {
   save(image: NormalizedImage, name: string): Promise<ImageRef>;
-  load(id: string): Promise<{ bytes: Uint8Array; type: "image/png" | "image/jpeg" } | undefined>;
+  load(id: string): Promise<StoredImage | undefined>;
 }
 
 const ID_PATTERN = /^[0-9a-f]{64}\.(png|jpg)$/;

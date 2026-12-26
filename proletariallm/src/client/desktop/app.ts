@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
 import type { AppRuntime } from "@/core/app/runtime";
+import type { StoredImage } from "@/core/images";
 import { createUiHub } from "@/client/web";
 import type { UiBackend } from "@/client/web/server";
 import type { ClientMessage, SessionSummary, UiEvent, UiInfo, UiState } from "@/client/web/state";
@@ -54,7 +55,8 @@ export class FolderSwitch implements UiBackend {
 
   snapshot(): UiState { return this.hub.snapshot(); }
   sessions(): Promise<SessionSummary[]> { return this.hub.sessions(); }
-  info(): UiInfo { return { ...this.hub.info(), folders: true }; }
+  async info(): Promise<UiInfo> { return { ...(await this.hub.info()), folders: true }; }
+  image(id: string): Promise<StoredImage | undefined> { return this.hub.image(id); }
   plans(): Promise<PlanSummary[]> { return this.hub.plans(); }
   plan(file: string): Promise<PlanOverview> { return this.hub.plan(file); }
   subscribe(listener: (event: UiEvent) => void): () => void {

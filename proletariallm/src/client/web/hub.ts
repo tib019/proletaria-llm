@@ -1,13 +1,17 @@
 import type { AgentEventSink } from "@/core/agent/types";
 import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
 import type { ToolServices } from "@/runtime/tools";
-import { PERMISSION_MODES, type PermissionMode } from "@/shared/types";
-import { applyEvent, emptyState, type ClientMessage, type SessionSummary, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus } from "./state";
+import { MAX_IMAGES, type StoredImage } from "@/core/images";
+import { PERMISSION_MODES, type ImageRef, type PermissionMode } from "@/shared/types";
+import { applyEvent, emptyState, type ClientMessage, type SessionSummary, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus, type UiUpload } from "./state";
 
 export interface HubDeps {
   services: ToolServices;
   /** ein Auftrag bis zum Ende, inklusive Speichern */
-  runTurn(text: string): Promise<void>;
+  runTurn(text: string, images?: ImageRef[]): Promise<void>;
+  /** prüft und speichert; scheitert eines, gilt keines */
+  saveImages(uploads: UiUpload[]): Promise<ImageRef[]>;
+  image(id: string): Promise<StoredImage | undefined>;
   items(): UiItem[];
   status(): UiStatus;
   newSession(): Promise<void>;
@@ -15,7 +19,7 @@ export interface HubDeps {
   setMode(mode: PermissionMode): void;
   setReasoning(value: "on" | "off"): void;
   sessions(): Promise<SessionSummary[]>;
-  info(): UiInfo;
+  info(): UiInfo | Promise<UiInfo>;
   plans(): Promise<PlanSummary[]>;
   plan(file: string): Promise<PlanOverview>;
   runPlan(file: string, range?: string): Promise<void>;
@@ -68,7 +72,8 @@ export class UiHub {
   /** Läuft etwas oder startet es gerade? */
   get busy(): boolean { return this.state.running || this.switching; }
   sessions(): Promise<SessionSummary[]> { return this.deps.sessions(); }
-  info(): UiInfo { return this.deps.info(); }
+  async info(): Promise<UiInfo> { return this.deps.info(); }
+  image(id: string): Promise<StoredImage | undefined> { return this.deps.image(id); }
   plans(): Promise<PlanSummary[]> { return this.deps.plans(); }
   plan(file: string): Promise<PlanOverview> { return this.deps.plan(file); }
 
@@ -81,9 +86,11 @@ export class UiHub {
     switch (input.type) {
       case "send": {
         const text = input.text.trim();
-        if (!text) return;
+        const uploads = input.images ?? [];
+        if (!text && uploads.length === 0) return;
         this.assertIdle();
-        void this.run(text, () => this.deps.runTurn(text));
+        const images = await this.saveImages(text, uploads);
+        void this.run(text, () => this.deps.runTurn(text, images), images);
         return;
       }
       case "stop":
@@ -123,6 +130,15 @@ export class UiHub {
     if (this.busy) throw new Error("Der Agent arbeitet noch.");
   }
 
+  private async saveImages(text: string, uploads: UiUpload[]): Promise<ImageRef[]> {
+    if (uploads.length === 0) return [];
+    if (uploads.length > MAX_IMAGES) throw new Error(`Höchstens ${MAX_IMAGES} Bilder je Nachricht.`);
+    if (/^\/plan(\s|$)/.test(text)) throw new Error("/plan nimmt keine Bilder an.");
+    this.switching = true;
+    try { return await this.deps.saveImages(uploads); }
+    finally { this.switching = false; }
+  }
+
   private async startPlan(file: string, digest: string, range?: string): Promise<void> {
     this.assertIdle();
     this.switching = true;
@@ -133,11 +149,11 @@ export class UiHub {
     void this.run(`/plan ${file}${range ? ` ${range}` : ""}`, () => this.deps.runPlan(file, range));
   }
 
-  private async run(text: string, job: () => Promise<void>): Promise<void> {
+  private async run(text: string, job: () => Promise<void>, images: ImageRef[] = []): Promise<void> {
     this.controller = new AbortController();
     this.deps.services.signal = this.controller.signal;
     this.emit({ type: "turn_start" });
-    this.emit({ type: "user", text });
+    this.emit({ type: "user", text, ...(images.length ? { images } : {}) });
     try { await job(); }
     catch (error) { this.emit({ type: "notice", text: message(error), level: "error" }); }
     if (this.controller.signal.aborted) this.emit({ type: "notice", text: "Angehalten.", level: "info" });

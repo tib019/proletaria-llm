@@ -190,6 +190,18 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
   }
 
+  /** Nur Ollama verrät das, über seine eigene Schnittstelle neben /v1. */
+  async vision(model: string): Promise<boolean | undefined> {
+    try {
+      const response = await fetch(`${this.baseUrl.replace(/\/v1$/, "")}/api/show`, {
+        method: "POST", headers: this.headers(), body: JSON.stringify({ model }), signal: AbortSignal.timeout(3000)
+      });
+      if (!response.ok) return undefined;
+      const { capabilities } = (await response.json()) as { capabilities?: unknown };
+      return Array.isArray(capabilities) ? capabilities.includes("vision") : undefined;
+    } catch { return undefined; }
+  }
+
   private buildBody(request: ProviderRequest, stream: boolean) {
     const messages = toOpenAICompatibleMessages(request.messages);
     if (request.systemPrompt) messages.unshift({ role: "system", content: request.systemPrompt });

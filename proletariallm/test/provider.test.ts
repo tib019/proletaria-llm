@@ -43,3 +43,12 @@ test("Bilder gehen als image_url mit, reiner Text bleibt eine Zeichenkette", asy
   const url = { type: "image_url", image_url: { url: image.data } };
   expect(body.messages.map((m) => m.content)).toEqual(["nur Text", [{ type: "text", text: "sieh" }, url], [url]]);
 });
+test("Ollama meldet, ob das Modell Bilder kann; andere Server bleiben offen", async () => {
+  const ask = async (reply: () => Response) => {
+    const server = Bun.serve({ port: 0, fetch: (req) => (new URL(req.url).pathname === "/api/show" ? reply() : new Response("", { status: 500 })) });
+    try { return await new OpenAICompatibleAdapter({ baseUrl: `http://localhost:${server.port}/v1` }).vision("m"); } finally { server.stop(); }
+  };
+  expect(await ask(() => Response.json({ capabilities: ["completion", "vision"] }))).toBe(true);
+  expect(await ask(() => Response.json({ capabilities: ["completion"] }))).toBe(false);
+  expect(await ask(() => new Response("", { status: 404 }))).toBeUndefined();
+});
