@@ -17,14 +17,14 @@ export function selectImages(messages: RuntimeMessage[], maxTokens: number): Ima
 /** Setzt die gewählten Bilder ein und ersetzt alle anderen durch eine Textzeile. Die Sitzung bleibt unverändert. */
 export async function prepareImages(messages: RuntimeMessage[], store: ImageStore, maxTokens: number): Promise<RuntimeMessage[]> {
   const chosen = new Set<MessageContentPart>(selectImages(messages, maxTokens));
-  const prepare = async (part: MessageContentPart): Promise<MessageContentPart> => {
+  const prepare = async (part: MessageContentPart, fromTool: boolean): Promise<MessageContentPart> => {
     if (part.type !== "image") return part;
     const instead = (why: string): MessageContentPart => ({ type: "text", text: `[Bild: ${part.name}, ${why}]` });
     if (part.rejected) return instead("vom Modellserver abgelehnt");
-    if (!chosen.has(part)) return instead("nicht mehr im Verlauf");
+    if (!chosen.has(part)) return instead(fromTool ? "kein Platz in dieser Anfrage. Bei Bedarf einzeln noch einmal lesen" : "kein Platz in dieser Anfrage. Nicht danach suchen, sondern dem Nutzer sagen, wenn es fehlt");
     const file = await store.load(part.id);
     return file ? { ...part, data: `data:${file.type};base64,${Buffer.from(file.bytes).toString("base64")}` } : instead("nicht mehr vorhanden");
   };
   return Promise.all(messages.map(async (message): Promise<RuntimeMessage> =>
-    message.parts.some((part) => part.type === "image") ? { ...message, parts: await Promise.all(message.parts.map(prepare)) } : message));
+    message.parts.some((part) => part.type === "image") ? { ...message, parts: await Promise.all(message.parts.map((part) => prepare(part, message.metadata?.source === "tool"))) } : message));
 }

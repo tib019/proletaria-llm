@@ -77,7 +77,7 @@ test("Anfrage: ältere, gelöschte und abgelehnte Bilder werden zu Text, die Sit
   expect(parts[2]).toMatchObject({ type: "image", data: expect.stringMatching(/^data:image\/png;base64,/) });
   expect(JSON.stringify(messages)).not.toContain("base64");
   const old = (await prepareImages([1, 2, 3, 4, 5].map((n) => withImage(n)), store, 100_000))[0].parts;
-  expect(old[1]).toEqual({ type: "text", text: "[Bild: 1.png, nicht mehr im Verlauf]" });
+  expect(old[1]).toEqual({ type: "text", text: "[Bild: 1.png, kein Platz in dieser Anfrage. Nicht danach suchen, sondern dem Nutzer sagen, wenn es fehlt]" });
 });
 test("Budget: Bilder zählen in Token, nicht in Zeichen", () => {
   const options = { contextTokens: 32768, outputReserveTokens: 8192, charsPerToken: 3 };

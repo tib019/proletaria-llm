@@ -74,6 +74,9 @@ export async function runQueryLoop(
       })
     )
   );
+  const wanted = input.images?.length ?? 0;
+  const fitting = Math.min(wanted, selectImages(context.sessionStore.getState().messages, imageLimit).length);
+  if (fitting < wanted) context.events?.onNotice?.(`[Nur ${fitting} von ${wanted} Bildern passen ins Kontextfenster des Modells, die übrigen sieht es nicht.]`);
 
   let lastText = "";
   let stopRetries = 0;

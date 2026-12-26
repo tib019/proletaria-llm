@@ -14,7 +14,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const read = (id: string, file_path: string): ProviderStreamEvent => ({ type: "tool_call", toolName: "read", toolCallId: id, input: { file_path } });
 const done: ProviderStreamEvent[] = [{ type: "text_delta", text: "fertig" }, { type: "completed" }];
 
-async function setup(script: ProviderStreamEvent[][]) {
+async function setup(script: ProviderStreamEvent[][], contextTokens?: number) {
   const cwd = await tempDir();
   await Bun.write(join(cwd, "a.png"), PNG);
   await Bun.write(join(cwd, "b.png"), PNG);
@@ -28,7 +28,7 @@ async function setup(script: ProviderStreamEvent[][]) {
   const engine = new QueryEngine({
     provider: { id: "test", capabilities: { supported: [] }, async *stream(request: ProviderRequest) { requests.push(request); yield* script[Math.min(requests.length, script.length) - 1]; } },
     toolRegistry: createToolRegistry([readTool]), appStore: createStore(app), sessionStore,
-    runtimeContext: { cwd, isGitRepository: false }, services: createToolServices(), systemPrompt: "SYS", images, retryDelayMs: 1,
+    runtimeContext: { cwd, isGitRepository: false }, services: createToolServices(), systemPrompt: "SYS", images, retryDelayMs: 1, contextTokens,
     events: { onNotice: (text) => { notices.push(text); } }
   });
   return { cwd, engine, requests, sessionStore, images, notices };
@@ -96,4 +96,18 @@ test("beim Versuch ohne Bilder rücken keine älteren nach", async () => {
   await engine.runTurn({ prompt: "erst", images: saved.slice(0, 3) });
   await engine.runTurn({ prompt: "dann", images: saved.slice(3) });
   expect(requests.map(hasImage)).toEqual([true, true, false]);
+});
+test("passen nicht alle Bilder ins Fenster, erfahren es Nutzer und Modell", async () => {
+  const { engine, requests, images, notices } = await setup([done], 8192);
+  const saved = await Promise.all(["1", "2", "3", "4"].map((id) => images.save({ bytes: Buffer.from(id), width: 1280, height: 1280, ext: "png" }, `${id}.png`)));
+  await engine.runTurn({ prompt: "vergleiche", images: saved });
+  const text = JSON.stringify(requests[0].messages);
+  expect(text).toContain("[Bild: 1.png, kein Platz in dieser Anfrage. Nicht danach suchen, sondern dem Nutzer sagen, wenn es fehlt]");
+  const shown = requests[0].messages[0].parts.filter((p) => p.type === "image").length;
+  expect(notices).toEqual([`[Nur ${shown} von 4 Bildern passen ins Kontextfenster des Modells, die übrigen sieht es nicht.]`]);
+});
+test("liest das Modell zu viele Bilder auf einmal, soll es die übrigen einzeln lesen", async () => {
+  const { engine, requests } = await setup([["a", "b", "a", "b", "a"].map((name, i) => read(String(i), `${name}.png`)), done]);
+  await engine.runTurn({ prompt: "vergleiche" });
+  expect(JSON.stringify(requests[1].messages)).toContain("[Bild: a.png, kein Platz in dieser Anfrage. Bei Bedarf einzeln noch einmal lesen]");
 });
