@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { MAX_ANALYSIS_CHARS, MIN_ANALYSIS_CHARS, type ClientMessage, type UiAnalysis, type UiNarrative, type UiState } from "../state";
 import { ArticleList, Clusters, Sources, Topics, useDatabase } from "./Archive";
 import { certainty, formatDuration } from "./labels";
+import { NetworkView } from "./Network";
 
 type Send = (message: ClientMessage) => void;
 
-const TABS = [["check", "Text prüfen"], ["topics", "Themen"], ["clusters", "Cluster"], ["sources", "Quellen"]] as const;
+const TABS = [["check", "Text prüfen"], ["topics", "Themen"], ["network", "Netzwerk"], ["clusters", "Cluster"], ["sources", "Quellen"]] as const;
 type Tab = (typeof TABS)[number][0];
 
 function Narrative({ narrative: n }: { narrative: UiNarrative }) {
@@ -108,6 +109,7 @@ export function Analysis({ state, send, online }: { state: UiState; send: Send; 
         {/* bleibt bestehen, damit eingegebener Text den Wechsel übersteht */}
         <div className="panel" hidden={tab !== "check"}><TextCheck analysis={state.analysis} blocked={blocked} send={send} /></div>
         {tab === "topics" && <Topics key={round} database={database} selected={topic} onSelect={setTopic} />}
+        {tab === "network" && <NetworkView key={round} database={database} onTopic={(id) => { setTopic(id); setTab("topics"); }} />}
         {tab === "clusters" && <Clusters key={round} database={database} />}
         {tab === "sources" && <Sources key={round} database={database} />}
       </div>

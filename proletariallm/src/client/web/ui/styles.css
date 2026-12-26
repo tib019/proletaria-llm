@@ -256,6 +256,18 @@ select { font: inherit; color: inherit; border: 1px solid var(--line); backgroun
 .figures li { display: flex; align-items: center; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .figures .name { min-width: 0; overflow-wrap: anywhere; }
 .plan-list.topics { max-height: 340px; }
+.network { position: relative; }
+.network svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.network path { fill: none; stroke: var(--muted); opacity: .3; vector-effect: non-scaling-stroke; transition: opacity .12s; }
+.network path[data-dim] { opacity: .08; }
+.network path[data-active] { stroke: var(--accent); opacity: .85; }
+.node { position: absolute; translate: 0 -50%; height: 26px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-color: transparent; background: none; font-size: 14px; }
+.node.medium { left: 0; flex-direction: row-reverse; }
+.node.topic { right: 0; }
+.node .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node.medium .value { margin: 0 auto 0 0; }
+.node[data-dim] { opacity: .45; }
+.node[aria-pressed=true] { background: var(--raised); border-color: var(--line); }
 .filters { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .settings .filters label { align-items: center; gap: 8px; padding: 0; }
 .search { display: flex; gap: 8px; }
@@ -285,6 +297,11 @@ select { font: inherit; color: inherit; border: 1px solid var(--line); backgroun
   .sidebar { visibility: hidden; position: fixed; z-index: 4; inset: 0 auto 0 0; width: min(300px, 88vw); translate: -100%; transition: translate .15s, visibility .15s; }
   [data-panel=left] .sidebar { visibility: visible; translate: 0; }
   .column { padding: 0 16px; }
+  .network { height: auto !important; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; }
+  .network svg { display: none; }
+  .node { position: static; translate: none; width: 100% !important; height: 34px; }
+  .node.medium { flex-direction: row; }
+  .node.medium .value { margin: 0 0 0 auto; }
   .settings { padding-inline: 16px; }
   .task > summary { flex-wrap: wrap; padding: 8px 0; row-gap: 0; }
   .task > summary .chevron { display: none; }
