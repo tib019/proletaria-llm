@@ -1,11 +1,11 @@
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
+import { resolvePrompt, runPlanCommand } from "@/core/app/commands";
 import { createEngineForRuntime, type AppRuntime } from "@/core/app/runtime";
 import { checkpointRuntime } from "@/persistence/session";
 import { PERMISSION_MODES, asSessionId, type PermissionMode } from "@/shared/types";
 import { createSessionState } from "@/state/session";
 import { clip, searchSkills } from "@/runtime/skills";
-import { resolvePath } from "@/runtime/tools/core/util";
 import { attachTerminalPrompts, terminalEvents } from "./terminal";
 
 const HELP = [
@@ -65,10 +65,7 @@ export async function startRepl(runtime: AppRuntime): Promise<void> {
             } else console.log(`Modi: ${PERMISSION_MODES.join(", ")}`);
             continue;
           case "plan": {
-            const match = /^(.*?)(?:\s+([A-Z]{0,3}\d+(?:-[A-Z]{0,3}\d+)?))?$/i.exec(arg.trim());
-            const file = match?.[1].replace(/^["']|["']$/g, "");
-            if (!file) { console.log("Aufruf: /plan <datei> [T04-T06]"); continue; }
-            try { await runtime.services.runPlan!({ planPath: resolvePath(runtime.runtimeContext.cwd, file), range: match?.[2] }); }
+            try { await runPlanCommand(runtime, arg); }
             catch (error) { console.log(`\n[Fehler] ${error instanceof Error ? error.message : error}`); }
             continue;
           }
@@ -85,12 +82,9 @@ export async function startRepl(runtime: AppRuntime): Promise<void> {
             console.log("Neue Sitzung.");
             continue;
           default: {
-            const command = runtime.commands.find((c) => c.name === cmd);
-            const skill = command ? undefined : await runtime.services.skills?.load(cmd);
-            if (!command && !skill) { console.log(`Unbekannter Befehl /${cmd}. /help`); continue; }
-            const prompt = !command
-              ? `Lade zuerst den Skill ${skill!.summary.name} mit dem Tool skill und arbeite dann danach.\n\n${arg}`.trim()
-              : command.body.includes("$ARGUMENTS") ? command.body.replaceAll("$ARGUMENTS", arg) : `${command.body}\n\n${arg}`.trim();
+            let prompt: string;
+            try { prompt = await resolvePrompt(runtime, raw); }
+            catch (error) { console.log(`${error instanceof Error ? error.message : error} /help`); continue; }
             await engine.runTurn({ prompt });
             process.stdout.write("\n\n");
             await checkpointRuntime(runtime);

@@ -15,6 +15,8 @@ export interface CliArgs {
   /** Plan-Datei, die mit Subagenten abgearbeitet wird */
   plan?: string;
   tasks?: string;
+  /** Oberfläche im Browser statt im Terminal */
+  ui: boolean;
 }
 
 export function parseCliArgs(argv: string[]): CliArgs {
@@ -28,6 +30,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let apiKeyEnvVar: string | undefined;
   let permissionMode: PermissionMode | undefined;
   let fresh = false;
+  let ui = false;
   let plan: string | undefined;
   let tasks: string | undefined;
 
@@ -53,6 +56,11 @@ export function parseCliArgs(argv: string[]): CliArgs {
     if (arg === "--tasks") {
       tasks = argv[index + 1];
       index += 1;
+      continue;
+    }
+
+    if (arg === "--ui") {
+      ui = true;
       continue;
     }
 
@@ -130,7 +138,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
     permissionMode,
     fresh,
     plan,
-    tasks
+    tasks,
+    ui
   };
 }
 
@@ -145,6 +154,7 @@ export function formatHelpText(): string {
     "  proletariallm",
     "",
     "Optionen:",
+    "  --ui                             Oberfläche im Browser öffnen (nur auf diesem Rechner erreichbar)",
     "  --plan <datei> [--tasks T04-T06] Plan mit Subagenten abarbeiten, prüfen und lokal committen",
     "  --new                            neue Sitzung beginnen statt die letzte fortzusetzen",
     "  --permission-mode <default|acceptEdits|plan|dontAsk|bypassPermissions>",

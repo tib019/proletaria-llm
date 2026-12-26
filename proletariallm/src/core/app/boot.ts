@@ -84,7 +84,8 @@ export async function bootApp(args: CliArgs): Promise<void> {
     }
 
     printRuntimeSummary(runtime);
-    await startRepl(runtime);
+    if (args.ui) await (await import("@/client/web")).runUi(runtime);
+    else await startRepl(runtime);
   } finally {
     readline?.close();
     await checkpointRuntime(runtime);
