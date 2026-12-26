@@ -1,0 +1,34 @@
+import type { PermissionMode } from "@/shared/types";
+import type { ToolStatus } from "../state";
+
+const TOOLS: Record<string, string> = {
+  bash: "Befehl", bash_output: "Ausgabe", kill_shell: "Beenden", read: "Lesen", write: "Schreiben", edit: "Ändern", multi_edit: "Ändern",
+  notebook_edit: "Ändern", grep: "Suchen", glob: "Dateien", ls: "Ordner", web_search: "Websuche", web_fetch: "Webseite", github: "GitHub",
+  task: "Subagent", run_plan: "Plan", skill: "Skill", todo_write: "Aufgaben", ask_user: "Rückfrage", export_document: "Dokument"
+};
+
+/** „Subagent: read“ → „Subagent · Lesen“, „mcp__anti-ki__rag_stats“ → „anti-ki · rag_stats“ */
+export function toolLabel(name: string): string {
+  const parts = name.split(": ");
+  const tool = parts.pop()!;
+  const [prefix, server, ...rest] = tool.split("__");
+  return [...parts, prefix === "mcp" && rest.length ? `${server} · ${rest.join("__")}` : TOOLS[tool] ?? tool].join(" · ");
+}
+
+export const STATUS_LABELS: Record<ToolStatus, string> = { running: "läuft", completed: "fertig", failed: "fehlgeschlagen", blocked: "blockiert" };
+
+export const MODES: Array<{ mode: PermissionMode; label: string; hint: string; risky?: boolean }> = [
+  { mode: "default", label: "Nachfragen", hint: "Fragt vor jeder Änderung und jedem Befehl." },
+  { mode: "acceptEdits", label: "Änderungen erlauben", hint: "Ändert Dateien ohne Rückfrage, fragt vor Befehlen." },
+  { mode: "plan", label: "Nur planen", hint: "Liest und plant, ändert nichts." },
+  { mode: "dontAsk", label: "Nie nachfragen", hint: "Führt alles aus, was deine Regeln nicht verbieten.", risky: true },
+  { mode: "bypassPermissions", label: "Alles erlauben", hint: "Übergeht auch deine Regeln. Nur der Guard bleibt aktiv.", risky: true }
+];
+export const modeLabel = (mode: PermissionMode) => MODES.find((m) => m.mode === mode)?.label ?? mode;
+
+/** Pfad relativ zum Projektordner, wenn er darin liegt. */
+export function shortPath(path: string, cwd: string): string {
+  const clean = path.replaceAll("\\", "/");
+  const base = `${cwd.replaceAll("\\", "/").replace(/\/$/, "")}/`;
+  return cwd && clean.toLowerCase().startsWith(base.toLowerCase()) ? clean.slice(base.length) : clean;
+}
