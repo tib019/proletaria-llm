@@ -2,7 +2,8 @@ import type { AgentEventSink } from "@/core/agent/types";
 import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
 import type { ToolServices } from "@/runtime/tools";
 import { PERMISSION_MODES, type PermissionMode } from "@/shared/types";
-import { applyEvent, emptyState, type ClientMessage, type SessionSummary, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus } from "./state";
+import type { AntiKi, AntiKiView } from "./anti-ki";
+import { applyEvent, emptyState, MAX_ANALYSIS_CHARS, MIN_ANALYSIS_CHARS, type ClientMessage, type SessionSummary, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus } from "./state";
 
 export interface HubDeps {
   services: ToolServices;
@@ -19,6 +20,8 @@ export interface HubDeps {
   plans(): Promise<PlanSummary[]>;
   plan(file: string): Promise<PlanOverview>;
   runPlan(file: string, range?: string): Promise<void>;
+  antiKi: Pick<AntiKi, "read" | "analyze">;
+  startDatabase(): Promise<void>;
 }
 
 type NewQuestion = UiQuestion extends infer Q ? (Q extends UiQuestion ? Omit<Q, "id"> : never) : never;
@@ -39,6 +42,7 @@ export class UiHub {
   private queue: Promise<unknown> = Promise.resolve();
   /** Sitzungswechsel und Plan-Prüfung laden Dateien; solange darf kein Auftrag starten */
   private switching = false;
+  private analyzing = false;
 
   constructor(private readonly deps: HubDeps) {
     this.state = this.fresh();
@@ -66,11 +70,12 @@ export class UiHub {
 
   snapshot(): UiState { return this.state; }
   /** Läuft etwas oder startet es gerade? */
-  get busy(): boolean { return this.state.running || this.switching; }
+  get busy(): boolean { return this.state.running || this.switching || this.analyzing; }
   sessions(): Promise<SessionSummary[]> { return this.deps.sessions(); }
   info(): UiInfo { return this.deps.info(); }
   plans(): Promise<PlanSummary[]> { return this.deps.plans(); }
   plan(file: string): Promise<PlanOverview> { return this.deps.plan(file); }
+  antiKi(view: AntiKiView, params: URLSearchParams): Promise<unknown> { return this.deps.antiKi.read(view, params); }
 
   subscribe(listener: (event: UiEvent) => void): () => void {
     this.listeners.add(listener);
@@ -97,6 +102,8 @@ export class UiHub {
       case "new_session": return this.switchSession(() => this.deps.newSession());
       case "open_session": return this.switchSession(() => this.deps.openSession(input.id));
       case "start_plan": return this.startPlan(input.file, input.digest, input.range);
+      case "analyze": return this.analyze(input.text, input.counter);
+      case "start_database": return this.deps.startDatabase();
       case "set_mode":
         if (!PERMISSION_MODES.includes(input.mode)) throw new Error("Unbekannter Modus.");
         this.deps.setMode(input.mode); this.emit({ type: "status", status: this.deps.status() }); return;
@@ -104,10 +111,10 @@ export class UiHub {
     }
   }
 
-  /** Der Plan-Lauf gehört zum Ordner, nicht zur Sitzung: Er bleibt beim Wechsel sichtbar */
-  private fresh(plan: UiState["plan"] = null): UiState {
+  /** Plan-Lauf und Analyse gehören zum Ordner, nicht zur Sitzung: Sie bleiben beim Wechsel sichtbar */
+  private fresh({ plan, analysis }: Pick<UiState, "plan" | "analysis"> = { plan: null, analysis: null }): UiState {
     const items = this.deps.items();
-    return { ...emptyState(this.deps.status()), items, plan: plan && { ...plan, from: items.length } };
+    return { ...emptyState(this.deps.status()), items, plan: plan && { ...plan, from: items.length }, analysis };
   }
 
   private emit(event: UiEvent): void {
@@ -120,7 +127,21 @@ export class UiHub {
   }
 
   private assertIdle(): void {
+    if (this.analyzing) throw new Error("Eine Analyse läuft noch.");
     if (this.busy) throw new Error("Der Agent arbeitet noch.");
+  }
+
+  private async analyze(text: string, counter: boolean): Promise<void> {
+    this.assertIdle();
+    if (text.trim().length < MIN_ANALYSIS_CHARS) throw new Error(`Der Text ist zu kurz, mindestens ${MIN_ANALYSIS_CHARS} Zeichen.`);
+    if (text.length > MAX_ANALYSIS_CHARS) throw new Error(`Der Text ist zu lang, höchstens ${MAX_ANALYSIS_CHARS} Zeichen.`);
+    this.analyzing = true;
+    const controller = this.controller = new AbortController();
+    void this.deps.antiKi.analyze(text, counter, controller.signal, (analysis) => this.emit({ type: "analysis", analysis }))
+      .catch((error: unknown) => {
+        if (this.state.analysis) this.emit({ type: "analysis", analysis: { ...this.state.analysis, running: false, phase: null, outcome: "failed", error: message(error) } });
+      })
+      .finally(() => { this.analyzing = false; });
   }
 
   private async startPlan(file: string, digest: string, range?: string): Promise<void> {
@@ -152,7 +173,7 @@ export class UiHub {
     try {
       await change();
       this.allowed.clear();
-      this.emit({ type: "reset", state: this.fresh(this.state.plan) });
+      this.emit({ type: "reset", state: this.fresh(this.state) });
     } finally { this.switching = false; }
   }
 

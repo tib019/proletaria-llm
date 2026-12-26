@@ -1,5 +1,6 @@
 import page from "./ui/index.html";
 import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
+import { AntiKiError, isAntiKiView, type AntiKiView } from "./anti-ki";
 import type { ClientMessage, SessionSummary, UiEvent, UiInfo, UiState } from "./state";
 
 export interface UiBackend {
@@ -10,6 +11,7 @@ export interface UiBackend {
   info(): UiInfo;
   plans(): Promise<PlanSummary[]>;
   plan(file: string): Promise<PlanOverview>;
+  antiKi(view: AntiKiView, params: URLSearchParams): Promise<unknown>;
 }
 
 interface SocketData { unsubscribe?: () => void }
@@ -43,6 +45,14 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
       if (request.method === "GET" && url.pathname === "/api/plan") {
         try { return Response.json(await backend.plan(url.searchParams.get("file") ?? "")); }
         catch (error) { return new Response(error instanceof Error ? error.message : String(error), { status: 404 }); }
+      }
+      const view = /^\/api\/anti-ki\/([a-z]+)$/.exec(url.pathname)?.[1];
+      if (request.method === "GET" && view && isAntiKiView(view)) {
+        try { return Response.json(await backend.antiKi(view, url.searchParams)); }
+        catch (error) {
+          const reason = error instanceof AntiKiError ? error.reason : "other";
+          return Response.json({ reason, message: error instanceof Error ? error.message : String(error) }, { status: 503 });
+        }
       }
       return new Response("Nicht gefunden", { status: 404 });
     },

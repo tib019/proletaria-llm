@@ -78,6 +78,7 @@ export interface UiState {
   todos: UiTodo[];
   status: UiStatus;
   plan: UiPlanRun | null;
+  analysis: UiAnalysis | null;
 }
 
 export type UiEvent =
@@ -91,6 +92,7 @@ export type UiEvent =
   | { type: "question"; question: UiQuestion | null }
   | { type: "todos"; todos: UiTodo[] }
   | { type: "plan"; event: PlanEvent }
+  | { type: "analysis"; analysis: UiAnalysis }
   /** abgelehnter Auftrag, kommt zurück ins Eingabefeld */
   | { type: "returned"; text: string }
   | { type: "status"; status: UiStatus }
@@ -107,6 +109,9 @@ export type ClientMessage =
   | { type: "open_session"; id: string }
   /** digest: gestartet wird nur, was der Nutzer angesehen hat */
   | { type: "start_plan"; file: string; digest: string; range?: string }
+  | { type: "analyze"; text: string; counter: boolean }
+  /** Neo4j von anti-ki läuft in Docker */
+  | { type: "start_database" }
   | { type: "set_mode"; mode: PermissionMode }
   | { type: "set_reasoning"; value: "on" | "off" };
 
@@ -133,7 +138,7 @@ const MAX_DONE_OUTPUT = 1000;
 const EMPTY_STATUS: UiStatus = { cwd: "", sessionId: "", model: "", mode: "default", reasoning: null, contextPercent: null };
 
 export function emptyState(status: UiStatus = EMPTY_STATUS): UiState {
-  return { items: [], running: false, question: null, todos: [], status, plan: null };
+  return { items: [], running: false, question: null, todos: [], status, plan: null, analysis: null };
 }
 
 /** Das Wichtigste eines Werkzeugaufrufs in einer Zeile. */
@@ -221,6 +226,7 @@ export function applyEvent(state: UiState, event: UiEvent): UiState {
     case "returned": return state;
     case "todos": return { ...state, todos: event.todos };
     case "plan": return applyPlan(state, event.event);
+    case "analysis": return { ...state, analysis: event.analysis };
     case "status": return { ...state, status: event.status };
     case "turn_start": return { ...state, running: true };
     case "turn_end": return {

@@ -4,9 +4,10 @@ import { createEngineForRuntime, type AppRuntime } from "@/core/app/runtime";
 import { inspectPlan, listPlans } from "@/core/plan/overview";
 import { checkpointRuntime } from "@/persistence/session";
 import { clip } from "@/runtime/skills";
-import { resolvePath } from "@/runtime/tools/core/util";
+import { resolvePath, runProcess } from "@/runtime/tools/core/util";
 import { asSessionId } from "@/shared/types";
 import { createSessionState, type SessionState } from "@/state/session";
+import { AntiKi } from "./anti-ki";
 import { itemsFromMessages, listSessions } from "./history";
 import { PLAN_MODE_REFUSAL, UiHub } from "./hub";
 import { startUiServer } from "./server";
@@ -22,6 +23,17 @@ export function startOnFreePort<T>(start: (port: number) => T): T {
   }
 }
 
+const ANTI_KI = "anti-ki";
+const DATABASE_TIMEOUT_MS = 90_000;
+
+/** Neo4j startet in Docker von selbst mit. Der Befehl ist fest, aus dem Fenster kommt nur der Klick. */
+async function startDatabase(): Promise<void> {
+  const result = await runProcess("docker", ["desktop", "start"], { timeoutMs: DATABASE_TIMEOUT_MS });
+  if (result.code === 127) throw new Error("Docker Desktop ist nicht installiert oder nicht im Pfad.");
+  if (result.timedOut) throw new Error("Docker Desktop ist nicht rechtzeitig gestartet.");
+  if (result.code !== 0) throw new Error(`Docker Desktop startet nicht: ${clip(result.stderr || result.stdout, 300)}`);
+}
+
 export function createUiHub(runtime: AppRuntime): UiHub {
   const { services, appStore, sessionStore, runtimeContext } = runtime;
   const use = async (session: SessionState) => {
@@ -33,7 +45,10 @@ export function createUiHub(runtime: AppRuntime): UiHub {
     await checkpointRuntime(runtime);
   };
 
+  const antiKi = runtime.mcpClients.find((c) => c.name === ANTI_KI);
   const hub: UiHub = new UiHub({
+    antiKi: new AntiKi(antiKi && (() => antiKi.clone())),
+    startDatabase,
     services,
     async runTurn(text) {
       try {
