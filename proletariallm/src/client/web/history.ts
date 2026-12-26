@@ -1,0 +1,56 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createPersistencePaths } from "@/persistence/storage";
+import type { RuntimeMessage } from "@/shared/types";
+import type { SessionState } from "@/state/session";
+import { applyEvent, emptyState, type SessionSummary, type UiEvent, type UiItem } from "./state";
+
+const MAX_SESSIONS = 50;
+const MAX_TITLE = 80;
+const PROVIDER_ERROR = "[Provider-Fehler] ";
+
+const textOf = (message: RuntimeMessage) => message.parts.map((part) => (part.type === "text" ? part.text : "")).join("");
+
+/** Nur, was der Nutzer selbst geschrieben hat, ohne angehängte Hinweise der Runtime. */
+function typedText(message: RuntimeMessage): string {
+  if (message.role !== "user" || message.metadata?.source !== "user") return "";
+  return textOf(message).split("<system-reminder>")[0].trim();
+}
+
+export function itemsFromMessages(messages: RuntimeMessage[]): UiItem[] {
+  const results = new Map(messages.flatMap((m) => m.parts).flatMap((part) => (part.type === "tool_result" ? [[part.toolCallId, part] as const] : [])));
+  const events = messages.flatMap((message): UiEvent[] => {
+    const typed = typedText(message);
+    if (typed) return [{ type: "user", text: typed }];
+    if (message.role !== "assistant") return [];
+    const text = textOf(message);
+    if (text.startsWith(PROVIDER_ERROR)) return [{ type: "notice", text: text.slice(PROVIDER_ERROR.length), level: "error" }];
+    return [
+      ...(text.trim() ? [{ type: "text" as const, text }] : []),
+      ...message.parts.flatMap((part): UiEvent[] => {
+        if (part.type !== "tool_call") return [];
+        const result = results.get(part.toolCallId);
+        return [
+          { type: "tool_start", name: part.toolName, input: part.input },
+          { type: "tool_end", status: result && !result.isError ? "completed" : "failed", output: result?.output ?? "" }
+        ];
+      })
+    ];
+  });
+  return events.reduce(applyEvent, emptyState()).items;
+}
+
+/** Sitzungen dieses Ordners, neueste zuerst. Leere und unlesbare Dateien fehlen. */
+export async function listSessions(cwd: string): Promise<SessionSummary[]> {
+  const { sessionsDir } = createPersistencePaths(cwd);
+  const files = (await readdir(sessionsDir).catch(() => [])).filter((name) => name.endsWith(".json"));
+  const sessions = await Promise.all(files.map(async (file): Promise<SessionSummary | undefined> => {
+    try {
+      const session = JSON.parse(await readFile(join(sessionsDir, file), "utf8")) as SessionState;
+      const title = session.messages.map(typedText).find(Boolean)?.replace(/\s+/g, " ");
+      if (!title) return undefined;
+      return { id: session.id, title: title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1)}…` : title, updatedAt: session.context.lastUpdatedAt, messages: session.messages.length };
+    } catch { return undefined; }
+  }));
+  return sessions.filter((s) => s !== undefined).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, MAX_SESSIONS);
+}
