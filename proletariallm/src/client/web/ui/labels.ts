@@ -51,3 +51,17 @@ export function formatDuration(seconds: number): string {
   if (minutes < 60) return `${minutes} min`;
   return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
 }
+
+/** Selbsteinschätzung des Modells in Worten; eine Prozentzahl wirkte genauer, als sie ist */
+export function certainty(value: number | null): string {
+  if (value === null) return "ohne Angabe";
+  return value >= 0.8 ? "sicher" : value >= 0.5 ? "eher sicher" : "unsicher";
+}
+
+/** Adressen aus fremden Daten: nur Webseiten werden zu Links */
+export const safeUrl = (url: string): string | undefined => (/^https?:\/\//i.test(url) ? url : undefined);
+
+export function formatDate(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+}

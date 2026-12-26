@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { applyEvent, emptyState, type ClientMessage, type SessionSummary, type UiInfo } from "../state";
+import { Analysis } from "./Analysis";
 import { Chat } from "./Chat";
 import type { Draft } from "./Composer";
 import { connect } from "./connection";
@@ -15,6 +16,7 @@ export function App() {
   const [online, setOnline] = useState(true);
   const [denied, setDenied] = useState(false);
   const [view, setView] = useState<View>("agent");
+  const [analysisSeen, setAnalysisSeen] = useState(false);
   const [panel, setPanel] = useState<"left" | "right" | null>(null);
   const [searching, setSearching] = useState(false);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
@@ -42,7 +44,8 @@ export function App() {
   }, [online, status.cwd]);
 
   // Mit dem letzten Fenster endet das Programm und damit die laufende Arbeit
-  const guard = running && info?.folders === true;
+  const busy = running || (state.analysis?.running ?? false);
+  const guard = busy && info?.folders === true;
   useEffect(() => {
     if (!guard) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -64,27 +67,28 @@ export function App() {
     return () => removeEventListener("keydown", onKey);
   }, []);
 
-  const show = useCallback((next: View) => { setView(next); setPanel(null); }, []);
+  const show = useCallback((next: View) => { setView(next); setPanel(null); if (next === "analysis") setAnalysisSeen(true); }, []);
   const entries = useMemo((): PaletteEntry[] => {
     const insert = (name: string) => () => { show("agent"); setDraft((old) => ({ text: `/${name} `, n: (old?.n ?? 0) + 1 })); };
     return [
-      ...(running ? [] : [{ id: "new", label: "Neue Sitzung", hint: "", run: () => { send({ type: "new_session" }); show("agent"); } }]),
-      ...(info?.folders && !running ? [{ id: "folder", label: "Anderen Ordner öffnen", hint: "Projekt", run: () => send({ type: "choose_folder" }) }] : []),
+      ...(busy ? [] : [{ id: "new", label: "Neue Sitzung", hint: "", run: () => { send({ type: "new_session" }); show("agent"); } }]),
+      ...(info?.folders && !busy ? [{ id: "folder", label: "Anderen Ordner öffnen", hint: "Projekt", run: () => send({ type: "choose_folder" }) }] : []),
       { id: "agent", label: "Agent", hint: "Bereich", run: () => show("agent") },
       { id: "plans", label: "Pläne", hint: "Bereich", run: () => show("plans") },
+      { id: "analysis", label: "Analyse", hint: "Bereich", run: () => show("analysis") },
       { id: "settings", label: "Einstellungen", hint: "Bereich", run: () => show("settings") },
-      ...(running ? [] : sessions.filter((s) => s.id !== status.sessionId).map((s) => ({ id: `s-${s.id}`, label: s.title, hint: "Sitzung", run: () => { send({ type: "open_session", id: s.id }); show("agent"); } }))),
+      ...(busy ? [] : sessions.filter((s) => s.id !== status.sessionId).map((s) => ({ id: `s-${s.id}`, label: s.title, hint: "Sitzung", run: () => { send({ type: "open_session", id: s.id }); show("agent"); } }))),
       ...(info?.commands ?? []).map((c) => ({ id: `c-${c.name}`, label: `/${c.name}`, hint: c.detail, run: insert(c.name) })),
       ...(info?.skills ?? []).map((s) => ({ id: `k-${s.name}`, label: `/${s.name}`, hint: s.detail, run: insert(s.name) }))
     ];
-  }, [info, sessions, running, status.sessionId, send, show]);
+  }, [info, sessions, busy, status.sessionId, send, show]);
 
   const progress = state.plan?.running ? { done: state.plan.tasks.filter((t) => t.status === "done").length, total: state.plan.tasks.length } : undefined;
 
   return (
     <div className="app" data-panel={panel ?? undefined}>
       {!online && <p className="offline" role="alert">{denied ? "Diese Adresse gilt nicht mehr. Starte ProletariaLLM neu." : "Verbindung unterbrochen, verbinde neu …"}</p>}
-      <Sidebar view={view} current={status.sessionId} sessions={sessions} running={running} plan={progress} folder={info?.folders ? status.cwd : undefined} onView={show} send={send} onSearch={() => { setPanel(null); setSearching(true); }} />
+      <Sidebar view={view} current={status.sessionId} sessions={sessions} running={busy} plan={progress} folder={info?.folders ? status.cwd : undefined} onView={show} send={send} onSearch={() => { setPanel(null); setSearching(true); }} />
       <main>
         <header className="topbar">
           <button className="round open-left" aria-label="Navigation" aria-expanded={panel === "left"} onClick={() => setPanel(panel === "left" ? null : "left")}><Icon name="menu" /></button>
@@ -92,6 +96,7 @@ export function App() {
         </header>
         <div className="view" hidden={view !== "agent"}><Chat state={state} send={send} online={online} draft={draft} onSettings={() => show("settings")} onSearch={() => setSearching(true)} /></div>
         {view === "plans" && <div className="view scroll"><Plans key={status.cwd} state={state} send={send} online={online} onAgent={() => show("agent")} /></div>}
+        {analysisSeen && <div className="view scroll" hidden={view !== "analysis"}><Analysis key={status.cwd} state={state} send={send} online={online} /></div>}
         {view === "settings" && <div className="view scroll">{info ? <Settings info={info} status={status} send={send} /> : <p className="hint settings">Lädt …</p>}</div>}
       </main>
       <Inspector state={state} />

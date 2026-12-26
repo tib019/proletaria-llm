@@ -216,6 +216,51 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .start label { align-items: center; gap: 8px; padding: 0; }
 select { font: inherit; color: inherit; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 5px 8px; }
 
+.settings.analysis { gap: 24px; max-width: 808px; }
+.analysis > header { display: flex; align-items: center; justify-content: space-between; min-height: 38px; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.tabs button { flex: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 12px; color: var(--muted); }
+.tabs button[aria-selected=true] { border-color: var(--accent); color: var(--text); }
+.tabs button:focus-visible { outline-offset: -2px; }
+.panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.panel[hidden] { display: none; }
+.panel h3 { font-size: 15px; font-weight: 600; }
+.panel h4 { margin: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
+.panel .value { flex: none; font-size: 13px; }
+.check { display: grid; gap: 8px; }
+.check textarea { width: 100%; resize: vertical; min-height: 120px; max-height: 60vh; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.check > .hint { display: flex; gap: 12px; }
+.check .actions { justify-content: flex-start; align-items: center; flex-wrap: wrap; }
+.check .actions > button { margin-left: auto; }
+.progress { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.result { gap: 20px; }
+.settings .result, .settings .panel > section { gap: 16px; }
+.narrative { display: grid; gap: 8px; padding-bottom: 20px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.narrative > header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.narrative summary { color: var(--muted); font-size: 14px; }
+.narrative summary::before, .result > details summary::before { content: "›"; display: inline-block; width: 14px; transition: rotate .12s; transform-origin: 30% 55%; }
+.narrative details[open] > summary::before, .result > details[open] summary::before { rotate: 90deg; }
+.narrative details > div { display: grid; gap: 12px; margin-top: 8px; padding-left: 14px; }
+.narrative details ul:not(.articles) { padding-left: 18px; display: grid; gap: 4px; }
+.result pre { margin-top: 8px; padding: 10px 14px; max-height: 320px; border-radius: 8px; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chips { display: grid; gap: 6px; }
+.chips ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.chips li { padding: 3px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; overflow-wrap: anywhere; }
+.problem { display: grid; justify-items: start; gap: 10px; padding: 16px 20px; border: 1px solid var(--line); border-radius: var(--radius); }
+.again { justify-self: start; }
+.articles, .figures { list-style: none; padding: 0; min-width: 0; }
+.articles li { display: grid; gap: 2px; padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.articles small { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+.articles a { color: inherit; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.figures { border-top: 1px solid var(--line); }
+.figures li { display: flex; align-items: center; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.figures .name { min-width: 0; overflow-wrap: anywhere; }
+.plan-list.topics { max-height: 340px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.settings .filters label { align-items: center; gap: 8px; padding: 0; }
+.search { display: flex; gap: 8px; }
+.search input { flex: 1; }
+
 .palette { width: min(600px, calc(100vw - 32px)); margin: 14vh auto auto; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: inherit; box-shadow: 0 20px 60px light-dark(#00000026, #00000080); overflow: hidden; }
 .palette::backdrop { background: light-dark(#1c1c1b26, #00000073); }
 .palette input { width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 16px 20px; outline: 0; }
