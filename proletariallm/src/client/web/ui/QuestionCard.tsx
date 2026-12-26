@@ -1,19 +1,26 @@
-import { useState } from "react";
-import type { ClientMessage, UiQuestion } from "../state";
-import { toolLabel } from "./labels";
+import { useEffect, useState } from "react";
+import type { ClientMessage, FileEdit, UiQuestion } from "../state";
+import { DiffBody } from "./Diff";
+import { shortPath, toolLabel } from "./labels";
 
 /** Standardtext der Rechteprüfung, sagt dem Nutzer nichts Neues */
 const GENERIC = /^ask für \S+ im Modus \S+\.$/;
 
-export function QuestionCard({ question, send }: { question: UiQuestion; send: (message: ClientMessage) => void }) {
+/** So lange nimmt eine neue Karte keine Klicks an: Ein Doppelklick soll nicht schon die nächste Frage beantworten. */
+const SETTLE_MS = 400;
+
+export function QuestionCard({ question, edits = [], cwd = "", send }: { question: UiQuestion; edits?: FileEdit[]; cwd?: string; send: (message: ClientMessage) => void }) {
   const [text, setText] = useState("");
-  const answer = (value: string) => send({ type: "answer", id: question.id, value });
+  const [ready, setReady] = useState(false);
+  useEffect(() => { const timer = setTimeout(() => setReady(true), SETTLE_MS); return () => clearTimeout(timer); }, []);
+  const answer = (value: string) => ready && send({ type: "answer", id: question.id, value });
 
   if (question.kind === "permission") {
     return (
       <section className="question" aria-label="Rückfrage">
         <h2>{question.toolName.endsWith("bash") ? "Diesen Befehl ausführen?" : `${toolLabel(question.toolName)} erlauben?`}</h2>
-        <pre>{question.detail}</pre>
+        <pre>{shortPath(question.detail, cwd)}</pre>
+        {edits.map((edit, i) => <DiffBody key={i} edit={edit} />)}
         {question.reason && !GENERIC.test(question.reason) && <p className="reason">{question.reason}</p>}
         <div className="actions">
           <button className="primary" onClick={() => answer("once")}>Erlauben</button>

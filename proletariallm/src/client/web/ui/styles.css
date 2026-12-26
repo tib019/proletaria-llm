@@ -15,7 +15,7 @@
   font: 15px/1.6 system-ui, "Segoe UI", sans-serif;
 }
 
-* { box-sizing: border-box; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 html, body, #root { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
 h1, h2, h3, p, pre, figure, ul, ol { margin: 0; }
@@ -41,7 +41,7 @@ input { border: 1px solid var(--line); background: var(--bg); border-radius: 8px
 .offline { position: absolute; z-index: 5; top: 12px; left: 50%; translate: -50%; max-width: calc(100% - 24px); padding: 6px 14px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 13px; }
 
 .chat { height: 100%; display: flex; flex-direction: column; min-width: 0; }
-.scroller { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.scroller { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
 .column { width: 100%; max-width: 808px; margin: 0 auto; padding: 0 24px; }
 .scroller .column { padding-top: 32px; padding-bottom: 16px; min-height: 100%; display: flex; flex-direction: column; gap: 16px; }
 
@@ -118,6 +118,7 @@ details[open] > summary .chevron { rotate: 90deg; }
 .question h2 { font-size: 15px; font-weight: 600; white-space: pre-wrap; }
 .question pre { max-height: 220px; padding: 10px 14px; border-radius: 8px; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; }
 .question .reason { font-size: 13px; color: var(--muted); }
+.question .diff { max-height: 260px; border: 1px solid var(--line); border-radius: 8px; padding: 0; white-space: pre; background: var(--surface); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .actions input { flex: 1; }
 
@@ -132,7 +133,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .value { margin-left: auto; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .error { color: var(--accent); }
 
-.sidebar, .inspector { min-height: 0; overflow-y: auto; background: var(--bg); padding: 20px 12px; font-size: 14px; }
+.sidebar, .inspector { min-width: 0; min-height: 0; overflow: hidden auto; background: var(--bg); padding: 20px 12px; font-size: 14px; }
 .sidebar { border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 16px; }
 .inspector { border-left: 1px solid var(--line); padding: 24px 20px; display: flex; flex-direction: column; gap: 28px; }
 .sidebar h2, .inspector h2 { display: flex; font-size: 12px; font-weight: 500; color: var(--muted); }
@@ -141,7 +142,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .nav { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 10px; text-align: left; }
 .nav kbd { margin-left: auto; font-size: 11px; color: var(--muted); }
 .nav[aria-current] { background: var(--raised); }
-.sessions { display: grid; gap: 16px; align-content: start; }
+.sessions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
 .sessions h2 { padding: 0 10px 4px; }
 .nav.session { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .nav.session[aria-current], .nav.session:hover:not(:disabled) { color: var(--text); }

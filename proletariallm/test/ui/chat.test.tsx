@@ -35,3 +35,10 @@ test("Vergleich zeigt nur, was sich geändert hat", () => {
   ]);
   expect(diffLines("", "neu")).toEqual([{ kind: "add", text: "neu" }]);
 });
+test("vor dem Schreiben zeigt die Rückfrage, was geschrieben wird", () => {
+  const page = html(
+    { type: "tool_start", name: "write", input: { file_path: "a.py", content: "print('Moin')" } },
+    { type: "question", question: { id: "1", kind: "permission", toolName: "write", detail: "a.py", reason: "", canAlways: true } }
+  );
+  expect(page.slice(page.indexOf('class="question"'))).toContain("Moin");
+});

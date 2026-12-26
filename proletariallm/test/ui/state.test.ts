@@ -49,3 +49,6 @@ test("Kurzfassung eines Aufrufs", () => {
   expect(summarize({ command: "git status" })).toBe("git status");
   expect(summarize({ file_path: "x".repeat(200) })).toHaveLength(120);
 });
+test("Kurzfassung der Aufgabenliste nennt Fortschritt statt JSON", () => {
+  expect(summarize({ todos: [{ content: "eins", status: "completed" }, { content: "zwei", status: "in_progress" }] })).toBe("1 von 2 erledigt");
+});

@@ -27,8 +27,8 @@ function activity(state: UiState): string | undefined {
   return last?.kind === "assistant" ? "Schreibt" : "Überlegt den nächsten Schritt";
 }
 
-export function Chat({ state, send, online, draft, onSettings }: {
-  state: UiState; send: (message: ClientMessage) => void; online?: boolean; draft?: Draft; onSettings?: () => void;
+export function Chat({ state, send, online, draft, onSettings, onSearch }: {
+  state: UiState; send: (message: ClientMessage) => void; online?: boolean; draft?: Draft; onSettings?: () => void; onSearch?: () => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
@@ -37,6 +37,7 @@ export function Chat({ state, send, online, draft, onSettings }: {
   useLayoutEffect(() => { if (following) toEnd(); }, [state.items, state.question, following]);
 
   const busy = activity(state);
+  const asking = state.question?.kind === "permission" ? state.items.findLast((item) => item.kind === "tool" && item.status === "running") : undefined;
   const empty = state.items.length === 0 && !state.running;
   return (
     <div className="chat">
@@ -55,8 +56,8 @@ export function Chat({ state, send, online, draft, onSettings }: {
       </div>
       <div className="dock column">
         {!following && <button className="round jump" aria-label="Zum Ende" title="Zum Ende" onClick={() => setFollowing(true)}><Icon name="down" /></button>}
-        {state.question && <QuestionCard key={state.question.id} question={state.question} send={send} />}
-        <Composer running={state.running} send={send} online={online} draft={draft} status={state.status.model ? state.status : undefined} onSettings={onSettings} />
+        {state.question && <QuestionCard key={state.question.id} question={state.question} edits={asking?.kind === "tool" ? asking.edits : []} cwd={state.status.cwd} send={send} />}
+        <Composer running={state.running} send={send} online={online} draft={draft} status={state.status.model ? state.status : undefined} onSettings={onSettings} onSearch={onSearch} />
       </div>
     </div>
   );

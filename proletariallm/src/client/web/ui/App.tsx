@@ -69,7 +69,7 @@ export function App() {
           <button className="round open-left" aria-label="Navigation" aria-expanded={panel === "left"} onClick={() => setPanel(panel === "left" ? null : "left")}><Icon name="menu" /></button>
           <button className="round open-right" aria-label="Änderungen und Aufgaben" aria-expanded={panel === "right"} onClick={() => setPanel(panel === "right" ? null : "right")}><Icon name="panel" /></button>
         </header>
-        <div className="view" hidden={view !== "agent"}><Chat state={state} send={send} online={online} draft={draft} onSettings={() => show("settings")} /></div>
+        <div className="view" hidden={view !== "agent"}><Chat state={state} send={send} online={online} draft={draft} onSettings={() => show("settings")} onSearch={() => setSearching(true)} /></div>
         {view === "settings" && <div className="view scroll">{info ? <Settings info={info} status={status} send={send} /> : <p className="hint settings">Lädt …</p>}</div>}
       </main>
       <Inspector state={state} />

@@ -113,6 +113,7 @@ export class UiHub {
     this.emit({ type: "user", text });
     try { await this.deps.runTurn(text); }
     catch (error) { this.emit({ type: "notice", text: message(error), level: "error" }); }
+    if (this.controller.signal.aborted) this.emit({ type: "notice", text: "Angehalten.", level: "info" });
     this.emitTodos();
     this.emit({ type: "status", status: this.deps.status() });
     this.emit({ type: "turn_end" });

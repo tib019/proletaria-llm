@@ -107,3 +107,10 @@ test("ein unbekannter Rechte-Modus wird nicht übernommen", async () => {
   await expect(hub.handle({ type: "set_mode", mode: "alles" as never })).rejects.toThrow("Unbekannter Modus");
   expect(calls).toEqual([]);
 });
+test("nach dem Anhalten steht das im Verlauf", async () => {
+  const { hub, services } = setup(async () => { await new Promise((done) => services.signal!.addEventListener("abort", done)); });
+  await hub.handle({ type: "send", text: "los" });
+  await hub.handle({ type: "stop" });
+  await until(() => !hub.snapshot().running);
+  expect(hub.snapshot().items.at(-1)).toMatchObject({ kind: "notice", level: "info", text: "Angehalten." });
+});

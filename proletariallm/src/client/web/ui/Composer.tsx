@@ -8,8 +8,8 @@ export interface Draft { text: string; n: number }
 
 const MAX_HEIGHT = 260;
 
-export function Composer({ running, send, online = true, draft, status, onSettings }: {
-  running: boolean; send: (message: ClientMessage) => void; online?: boolean; draft?: Draft; status?: UiStatus; onSettings?: () => void;
+export function Composer({ running, send, online = true, draft, status, onSettings, onSearch }: {
+  running: boolean; send: (message: ClientMessage) => void; online?: boolean; draft?: Draft; status?: UiStatus; onSettings?: () => void; onSearch?: () => void;
 }) {
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
@@ -37,7 +37,7 @@ export function Composer({ running, send, online = true, draft, status, onSettin
     <div className="composer">
       <textarea
         ref={field} rows={1} value={text} autoFocus aria-label="Nachricht" placeholder={running ? "Der Agent arbeitet. Du kannst schon weiterschreiben." : "Auftrag oder Frage, / für Befehle und Skills"}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => { if (e.target.value === "/" && text === "" && onSearch) onSearch(); else setText(e.target.value); }}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
       />
       <div className="bar">
