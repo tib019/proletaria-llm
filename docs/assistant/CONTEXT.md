@@ -25,7 +25,7 @@ ein falsch erkanntes Weckwort oder eine manipulierte Datei kann dabei nichts Unu
 - **Keine Cloud-Pflicht.** Remote-Provider bleiben möglich, aber nichts setzt sie voraus.
 - **Kein eigenes Tool-, Hook- oder Skill-Format.** Formate von Claude Code werden übernommen
   (ADR-001), damit vorhandene Skills, Hooks und MCP-Server ohne Umbau laufen.
-- **Keine GUI in Phase 1–3.** CLI/REPL plus Sprachschnittstelle. Ein Tray/Overlay kommt frühestens Phase 5.
+- **Oberfläche nur lokal.** Terminal plus lokale Web-Oberfläche, siehe `docs/superpowers/specs/2026-12-26-oberflaeche-design.md`. Ein Tray/Overlay kommt frühestens Phase 5.
 - **Kein Multi-User.** Ein Rechner, ein Nutzer.
 
 ## 3 · Architektur & Stack
