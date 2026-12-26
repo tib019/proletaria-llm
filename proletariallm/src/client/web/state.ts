@@ -115,7 +115,7 @@ export function emptyState(status: UiStatus = EMPTY_STATUS): UiState {
 export function summarize(input: Record<string, unknown>): string {
   if (Array.isArray(input.todos)) return `${input.todos.filter((todo) => todo?.status === "completed").length} von ${input.todos.length} erledigt`;
   const main = [input.command, input.file_path, input.pattern, input.url, input.query, input.description, input.skill].find((v) => typeof v === "string");
-  const text = typeof main === "string" ? main : JSON.stringify(input);
+  const text = typeof main === "string" ? main : Object.keys(input).length ? JSON.stringify(input) : "";
   return text.length > MAX_SUMMARY ? `${text.slice(0, MAX_SUMMARY - 1)}…` : text;
 }
 

@@ -550,3 +550,11 @@ git commit -m "feat(ui): Pläne in Navigation und Suche"
 3. Offene Datei ins Repo legen: Hindernis steht da. Datei während der Ansicht ändern: Start wird abgelehnt.
 4. Hell und dunkel, 1440, 1000 und 400 px.
 5. Unabhängige Durchsicht, ein Korrekturdurchgang.
+
+## Nachtrag: Programm als exe (T07, während der Umsetzung beauftragt)
+`bun run build:exe` baut `proletariallm/dist/ProletariaLLM.exe` (nicht im Repo). Festlegungen:
+- **Ein Prozess:** Die exe enthält Agent, Server und Oberfläche und startet Ollama, wenn es nicht läuft. Ollama und Modell selbst stecken nicht darin.
+- **Fenster:** Chrome oder Edge ohne Adressleiste mit eigenem Profil unter `~/.proletaria/window`. Fehlen beide, öffnet sich der Standardbrowser.
+- **Ordner:** übergeben (`ProletariaLLM.exe <ordner>`), sonst der zuletzt offene (`~/.proletaria/app.json`), sonst Auswahlfenster. Wechseln geht in der Navigation; Umgebungswerte des alten Projekts werden dabei entfernt.
+- **Ende:** zehn Sekunden nachdem kein Fenster mehr verbunden ist. Laufende Arbeit wird angehalten, vorher warnt das Fenster.
+- `.env` und `bunfig.toml` aus dem Arbeitsordner lädt die exe nicht, sonst könnte ein fremdes Projekt beim Start Code ausführen.

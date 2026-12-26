@@ -42,3 +42,6 @@ test("fertige Aufgaben behalten nur kurze Ausgaben", () => {
   expect(planSteps(state, "T01")[0].output.length).toBeLessThan(1100);
   expect(state.items.at(-1)).toMatchObject({ output: long });
 });
+test("ein Aufruf ohne Eingaben hat keine leere Klammer als Kurzfassung", () => {
+  expect(play([{ type: "tool_start", name: "T01 Umsetzer: run_checks", input: {} }]).items[0]).toMatchObject({ summary: "" });
+});

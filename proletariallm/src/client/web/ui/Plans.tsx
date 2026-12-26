@@ -60,6 +60,8 @@ export function PlanDetail({ plan, state, send, online = true, external = false 
   const running = run?.running ?? false;
   const busy = state.running || (state.plan?.running ?? false);
   useEffect(() => { if (!running) setStopping(false); }, [running]);
+  // Neu gelesen heißt neu angesehen: die alte Ablehnung gilt nicht mehr
+  useEffect(() => setAsked(null), [plan.digest, plan.blocker]);
 
   const runTask = (id: string) => run?.tasks.find((t) => t.id === id);
   const open = plan.tasks.filter((t) => !t.committed && runTask(t.id)?.status !== "done");
@@ -78,7 +80,7 @@ export function PlanDetail({ plan, state, send, online = true, external = false 
     <section className="plan">
       <h2>{plan.title}</h2>
       <div className="tasks">{plan.tasks.map((t) => <Task key={t.id} task={t} run={runTask(t.id)} state={state} />)}</div>
-      {run && !running && run.report && <p className={`report ${run.outcome ?? ""}`} role="status">{run.report}</p>}
+      {run && !running && run.report && <p className={`report ${run.outcome ?? ""}`} role="status">{run.report.replace(/^■ /, "")}</p>}
       {refusal?.kind === "notice" && <p className="report failed" role="alert">{refusal.text}</p>}
       {running && <div className="actions"><button disabled={stopping || !online} onClick={() => { setStopping(true); send({ type: "stop" }); }}>{stopping ? "Hält an …" : "Anhalten"}</button></div>}
       {!running && external && <p className="hint">Dieser Plan liegt außerhalb des Ordners. Im Chat geht es weiter mit <code>/plan {plan.file}</code>.</p>}

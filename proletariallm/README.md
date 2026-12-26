@@ -64,6 +64,16 @@ Seite neu laden ist jederzeit möglich, auch während der Agent arbeitet. Beende
 Der Server ist nur auf diesem Rechner erreichbar (127.0.0.1) und verlangt den Schlüssel aus der Startadresse. Er gilt
 bis zum Beenden. `BROWSER=none` verhindert, dass sich der Browser von selbst öffnet.
 
+### Als Programm (exe)
+
+```powershell
+bun run --cwd proletariallm build:exe    # im Repo-Ordner; ergibt proletariallm\dist\ProletariaLLM.exe
+```
+
+Doppelklick startet Agent, Oberfläche und bei Bedarf Ollama zusammen und öffnet ein eigenes Fenster. Beim ersten Mal
+wählst du den Projektordner, danach öffnet sich der letzte; wechseln geht oben links. Ist das Fenster zu, endet das
+Programm nach etwa zehn Sekunden. Ollama und das Modell müssen installiert sein, sie stecken nicht in der exe.
+
 ## Skills und Plugins aus Claude Code
 
 `~/.proletaria/settings.json` kann vorhandene Plugin-Ordner einbinden, ohne sie zu kopieren:
