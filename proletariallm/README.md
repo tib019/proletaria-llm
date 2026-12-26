@@ -64,6 +64,18 @@ Seite neu laden ist jederzeit möglich, auch während der Agent arbeitet. Beende
 Der Server ist nur auf diesem Rechner erreichbar (127.0.0.1) und verlangt den Schlüssel aus der Startadresse. Er gilt
 bis zum Beenden. `BROWSER=none` verhindert, dass sich der Browser von selbst öffnet.
 
+### Als Programm (exe)
+
+```powershell
+bun run --cwd proletariallm build:exe    # im Repo-Ordner; ergibt proletariallm\dist\ProletariaLLM.exe
+```
+
+Doppelklick startet Agent, Oberfläche und bei Bedarf Ollama zusammen und öffnet ein eigenes Fenster. Beim ersten Mal
+wählst du den Projektordner, danach öffnet sich der letzte; wechseln geht oben links. Ist das Fenster zu, endet das
+Programm nach etwa zehn Sekunden. Ist der Ordner schon offen, bringt ein weiterer Doppelklick nur ein zweites Fenster dazu.
+Bringt ein Ordner eigene Hooks, MCP-Server, Rechte oder einen gespeicherten Stand mit, fragt das Programm vor dem ersten
+Öffnen, ob du ihm vertraust. Im Terminal gibt es diese Rückfrage nicht. Ollama und das Modell müssen installiert sein, sie stecken nicht in der exe.
+
 ## Skills und Plugins aus Claude Code
 
 `~/.proletaria/settings.json` kann vorhandene Plugin-Ordner einbinden, ohne sie zu kopieren:
@@ -108,6 +120,8 @@ In der REPL: `/plan PLAN.md T04`. Aufgaben stehen als `# T04 – Titel` im Plan,
 2. **Prüfung durch das Programm:** Prüfbefehle des Plans, erwartete Testzahl, geforderter Code wörtlich vorhanden, keine fremden Dateien.
 3. **Prüfer:** zweiter Subagent vergleicht Änderung und Aufgabe.
 4. Erst dann ein lokaler Commit. Nach zwei erfolglosen Korrekturen hält der Lauf an.
+
+Mit der Oberfläche (`--ui`) stehen die Pläne des Ordners im Bereich „Pläne“: Aufgaben, Stand und Prüfbefehle ansehen, dann starten. „Starten“ gibt den ganzen Lauf samt Prüfbefehlen frei.
 
 Unterbrechen geht jederzeit mit `Strg+C`. Derselbe Befehl überspringt Fertiges und setzt eine angefangene Aufgabe fort.
 

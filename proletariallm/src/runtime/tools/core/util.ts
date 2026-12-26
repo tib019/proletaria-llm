@@ -39,6 +39,9 @@ export interface ProcessResult {
   timedOut: boolean;
 }
 
+/** Das Programm (exe) hat keine Konsole; ohne windowsHide blitzt für jeden Befehl ein schwarzes Fenster auf. */
+export const inApp = (): boolean => process.env.PROLETARIA_APP === "1";
+
 export function runProcess(
   command: string,
   args: string[],
@@ -48,7 +51,8 @@ export function runProcess(
     const child = spawn(command, args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
-      stdio: ["pipe", "pipe", "pipe"]
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: inApp()
     });
     let stdout = "";
     let stderr = "";

@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { createAppState } from "@/state/app";
 import { createSessionState } from "@/state/session";
 import { createStore } from "@/state/store";
@@ -61,6 +61,8 @@ export interface RuntimeConfigOverrides {
 }
 
 export interface AppRuntime {
+  /** Umgebungswerte, die erst die Einstellungen dieses Ordners gesetzt haben */
+  addedEnv: string[];
   appStore: ReturnType<typeof createStore<ReturnType<typeof createAppState>>>;
   sessionStore: ReturnType<typeof createStore<ReturnType<typeof createSessionState>>>;
   runtimeContext: ReturnType<typeof createRuntimeContext>;
@@ -133,7 +135,8 @@ export async function createAppRuntime(
   overrides?: RuntimeConfigOverrides
 ): Promise<AppRuntime> {
   const settings = await loadSettings(cwd);
-  for (const [key, value] of Object.entries(settings.env ?? {})) process.env[key] ??= value;
+  const addedEnv = Object.keys(settings.env ?? {}).filter((key) => process.env[key] === undefined);
+  for (const key of addedEnv) process.env[key] = settings.env![key];
 
   const { appState, sessionState, repository, resumed } = await loadOrCreateRuntimeState(cwd, overrides?.fresh);
   const resolvedConfig = applyRuntimeConfigOverrides(appState.config, settings, overrides);
@@ -305,6 +308,14 @@ export async function createAppRuntime(
   services.runPlan = ({ planPath, range }) => runPlan({ planPath, cwd: runtimeContext.cwd, range }, {
     runAgent: runPlanAgent,
     log: (text) => eventSink.current?.onNotice?.(text),
+    onEvent(event) {
+      if (!("file" in event)) { eventSink.current?.onPlan?.(event); return; }
+      // „plan.md“ und „PLAN.md“ sind unter Windows dieselbe Datei und sollen auch so erscheinen
+      const real = (path: string) => { try { return realpathSync.native(path); } catch { return path; } };
+      const file = relative(real(runtimeContext.cwd), real(event.file));
+      eventSink.current?.onPlan?.({ ...event, file: file.startsWith("..") || isAbsolute(file) ? event.file : file.replaceAll("\\", "/") });
+    },
+    aborted: () => services.signal?.aborted ?? false,
     async runCommand(command, commandCwd) {
       const result = await bashTool.execute({ command: `${command} 2>&1`, timeout: 600_000 }, { cwd: commandCwd, sessionId: "plan", permissionContext: appStore.getState().permissionContext, services: createToolServices({ signal: services.signal }) });
       return { ok: result.status === "completed", output: result.content };
@@ -312,6 +323,7 @@ export async function createAppRuntime(
   });
 
   return {
+    addedEnv,
     appStore,
     sessionStore,
     runtimeContext,

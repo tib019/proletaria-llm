@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { normalizeToolName } from "@/policy/permissions/rules";
+import { inApp } from "@/runtime/tools/core/util";
 import type { HookCommand, HookEvent, HookMatcher, HookOutcome, HookPayload, HooksConfig, InProcessHook } from "./types";
 
 const DEFAULT_TIMEOUT_S = 60;
@@ -93,7 +94,8 @@ function runCommand(hook: HookCommand, payload: HookPayload, pluginRoot?: string
         PROLETARIA_PROJECT_DIR: payload.cwd,
         ...(pluginRoot ? { CLAUDE_PLUGIN_ROOT: pluginRoot, PLUGIN_ROOT: pluginRoot } : {})
       },
-      stdio: ["pipe", "pipe", "pipe"]
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: inApp()
     });
     let stdout = "";
     let stderr = "";

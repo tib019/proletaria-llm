@@ -1,6 +1,7 @@
 proletariallm/node_modules/
 proletariallm/.proletaria/
 proletariallm/docs/
+proletariallm/dist/
 data/
 models/
 *.gguf

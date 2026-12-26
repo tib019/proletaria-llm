@@ -12,6 +12,8 @@ function start() {
     snapshot: () => ({ items: [] }),
     subscribe: (fn: (event: UiEvent) => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     handle: async (message: ClientMessage) => { received.push(message); },
+    plans: async () => [],
+    plan: async () => { throw new Error("Plan nicht gefunden"); },
     sessions: async () => [],
     info: () => ({ tools: 3 })
   } as unknown as UiBackend;

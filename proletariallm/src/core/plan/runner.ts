@@ -1,6 +1,7 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { runProcess } from "@/runtime/tools/core/util";
+import type { PlanEvent, PlanPhase } from "./events";
 import { missingCode, parsePlan, selectTasks, type PlanTask } from "./parse";
 
 export interface AgentJob {
@@ -17,6 +18,9 @@ export interface PlanDeps {
   runAgent(job: AgentJob): Promise<string>;
   runCommand(command: string, cwd: string): Promise<{ ok: boolean; output: string }>;
   log(text: string): void;
+  onEvent?(event: PlanEvent): void;
+  /** Hat der Nutzer angehalten? */
+  aborted?(): boolean;
   /** Freigabe für den ganzen Lauf; fehlt sie, gilt der Aufruf selbst als Freigabe */
   confirm?(summary: string): Promise<boolean>;
 }
@@ -49,6 +53,8 @@ export function inScope(repo: string, path: string, files: string[]): boolean {
   return files.length === 0 || files.some((f) => { const base = f.replace(/\/+$/, ""); return rel === base || rel.startsWith(`${base}/`); });
 }
 
+const headOf = async (repo: string) => (await git(repo, "rev-parse", "HEAD")).stdout.trim();
+
 async function dirty(repo: string): Promise<string[]> {
   const r = await git(repo, "status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).proletaria");
   return r.stdout.split("\n").map((l) => l.slice(3).trim()).filter(Boolean);
@@ -66,10 +72,14 @@ async function markerPath(repo: string): Promise<string> {
   return resolve(repo, (await git(repo, "rev-parse", "--git-path", "proletaria-plan.json")).stdout.trim());
 }
 
-async function interruptedTask(repo: string, head: string): Promise<string | undefined> {
+/** Derselbe Plan bleibt derselbe, auch wenn der Pfad anders geschrieben ist. */
+const planKey = (path: string) => realpath(path).catch(() => resolve(path));
+
+async function interruptedTask(repo: string, head: string, planPath: string): Promise<string | undefined> {
   try {
-    const m = JSON.parse(await readFile(await markerPath(repo), "utf8")) as { head?: string; task?: string };
-    return m.head === head ? m.task : undefined;
+    const m = JSON.parse(await readFile(await markerPath(repo), "utf8")) as { head?: string; task?: string; plan?: string };
+    // T01 gibt es in jedem Plan: Halbes aus einem anderen darf hier nicht weiterlaufen
+    return m.head === head && m.plan === (await planKey(planPath)) ? m.task : undefined;
   } catch { return undefined; }
 }
 
@@ -140,45 +150,91 @@ function interrupted(task: PlanTask, error: unknown, done: string[]): string {
   return `■ Unterbrochen bei ${task.id}: ${error instanceof Error ? error.message : String(error)}\nFertig: ${done.join(", ") || "keine"}. Denselben Befehl noch einmal starten, dann geht es bei ${task.id} weiter.`;
 }
 
+const commitMessage = (task: PlanTask) => task.commitMessage ?? `feat: ${task.id} ${task.title}`;
+/** So zeigt git den ersten Absatz einer Nachricht in %s. */
+const commitSubject = (task: PlanTask) => commitMessage(task).trim().split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, " ");
+
+/** Erkennt an den letzten 500 Commits, ob eine Aufgabe schon erledigt ist. */
+export async function committedTasks(repo: string): Promise<(task: PlanTask) => boolean> {
+  const subjects = new Set((await git(repo, "log", "--format=%s", "-500")).stdout.split("\n"));
+  return (task) => subjects.has(commitSubject(task));
+}
+
+export interface PlanStart {
+  repo?: string;
+  /** noch nicht committete Aufgaben in Reihenfolge */
+  tasks: PlanTask[];
+  /** die erste Aufgabe wurde unterbrochen und wird fortgesetzt */
+  resuming: boolean;
+  /** Grund, warum der Lauf nicht starten kann */
+  blocker?: string;
+}
+
+/** Was ein Start jetzt täte: committete Aufgaben überspringen, Unterbrochenes fortsetzen oder ablehnen. Ändert nichts. */
+export async function planStart(selected: PlanTask[], cwd: string, planPath: string): Promise<PlanStart> {
+  const repo = await findRepo(cwd, resolve(planPath, ".."));
+  if (!repo) return { tasks: selected, resuming: false, blocker: "Kein eindeutiges Git-Repository gefunden. Im Projektordner starten." };
+  const committed = await committedTasks(repo);
+  const tasks = selected.filter((t) => !committed(t));
+  const open = await dirty(repo);
+  if (tasks.length === 0 || open.length === 0) return { repo, tasks, resuming: false };
+  // Eine unterbrochene Aufgabe wird fortgesetzt, aber nur, wenn alles Offene zu ihr gehört
+  const resuming = (await interruptedTask(repo, await headOf(repo), planPath)) === tasks[0].id &&
+    open.every((f) => inScope(repo, f.split(" -> ").pop()!.replace(/^"|"$/g, ""), tasks[0].files));
+  if (resuming) return { repo, tasks, resuming };
+  return { repo, tasks, resuming, blocker: `Im Repo liegen nicht committete Änderungen, darauf baue ich nicht auf:\n${open.slice(0, 15).map((f) => `- ${f}`).join("\n")}\nErst committen oder mit git stash -u beiseitelegen.` };
+}
+
+/** Alle Prüfbefehle einer Aufgabe: die gemeinsamen und ihre eigenen. */
+export const commandsFor = (shared: string[], task: PlanTask): string[] => [...new Set([...shared, ...task.checks])];
+
+type Outcome = PlanResult & { stopped?: boolean };
+
 export async function runPlan(options: { planPath: string; cwd: string; range?: string }, deps: PlanDeps): Promise<PlanResult> {
+  const end = (outcome: "done" | "failed" | "stopped", report: string) => deps.onEvent?.({ type: "end", file: options.planPath, outcome, report, at: Date.now() });
+  let result: Outcome;
+  try { result = await execute(options, deps); }
+  catch (error) { end("failed", error instanceof Error ? error.message : String(error)); throw error; }
+  const { stopped, ...rest } = result;
+  end(stopped ? "stopped" : rest.ok ? "done" : "failed", rest.report);
+  return rest;
+}
+
+async function execute(options: { planPath: string; cwd: string; range?: string }, deps: PlanDeps): Promise<Outcome> {
   const done: string[] = [];
-  const stop = (report: string): PlanResult => { deps.log(report); return { ok: false, done, report }; };
+  const stop = (report: string): Outcome => { deps.log(report); return { ok: false, done, report }; };
+  const interrupt = (task: PlanTask, error: unknown): Outcome => ({ ...stop(interrupted(task, error, done)), stopped: true });
   const markdown = await readFile(options.planPath, "utf8").catch(() => undefined);
   if (markdown === undefined) return stop(`Plan nicht gefunden: ${options.planPath}`);
   const plan = parsePlan(markdown);
   const selected = selectTasks(plan.tasks, options.range);
   if (selected.length === 0) return stop(`Keine passende Aufgabe im Plan${options.range ? ` für ${options.range}` : ""}. Erwartet werden Überschriften wie „# T01 – Titel“.`);
-  const repo = await findRepo(options.cwd, resolve(options.planPath, ".."));
-  if (!repo) return stop("Kein eindeutiges Git-Repository gefunden. Im Projektordner starten.");
-  const subjects = new Set((await git(repo, "log", "--format=%s", "-500")).stdout.split("\n"));
-  const tasks = selected.filter((t) => !(t.commitMessage && subjects.has(t.commitMessage)));
+  const { repo, tasks, resuming, blocker } = await planStart(selected, options.cwd, options.planPath);
+  if (blocker || !repo) return stop(blocker ?? "Kein Git-Repository gefunden.");
   if (tasks.length === 0) {
     const report = "Alle gewählten Aufgaben sind schon committet.";
     deps.log(report);
     return { ok: true, done, report };
   }
-  const headOf = async () => (await git(repo, "rev-parse", "HEAD")).stdout.trim();
-  const open = await dirty(repo);
-  // Eine unterbrochene Aufgabe wird fortgesetzt, aber nur, wenn alles Offene zu ihr gehört
-  const resuming = open.length > 0 && (await interruptedTask(repo, await headOf())) === tasks[0].id &&
-    open.every((f) => inScope(repo, f.split(" -> ").pop()!.replace(/^"|"$/g, ""), tasks[0].files));
-  if (open.length && !resuming) return stop(`Im Repo liegen nicht committete Änderungen, darauf baue ich nicht auf:\n${open.slice(0, 15).map((f) => `- ${f}`).join("\n")}\nErst committen oder mit git stash -u beiseitelegen.`);
   if (resuming) deps.log(`${tasks[0].id} wurde unterbrochen und wird fortgesetzt.`);
-  const commandsFor = (t: PlanTask) => [...new Set([...plan.checks, ...t.checks])];
-  const commands = [...new Set(tasks.flatMap(commandsFor))];
+  const commands = [...new Set(tasks.flatMap((t) => commandsFor(plan.checks, t)))];
   const summary = `Plan: ${tasks.length} Aufgabe(n) ${tasks[0].id}${tasks.length > 1 ? ` bis ${tasks.at(-1)!.id}` : ""} in ${repo}\nPrüfbefehle: ${commands.join(" · ") || "keine"}\nJede bestandene Aufgabe wird lokal committet, nichts wird gepusht.`;
   deps.log(summary);
   if (deps.confirm && !(await deps.confirm(summary))) return { ok: false, done, report: "Plan nicht freigegeben." };
+  deps.onEvent?.({ type: "start", file: options.planPath, tasks: tasks.map(({ id, title }) => ({ id, title })), at: Date.now() });
 
   for (const task of tasks) {
     const started = Date.now();
-    const checks = commandsFor(task);
+    const checks = commandsFor(plan.checks, task);
+    const problem = () => deps.onEvent?.({ type: "problem", task: task.id, text: problems.join("\n\n"), at: Date.now() });
     let problems: string[] = resuming && task === tasks[0]
       ? ["Der letzte Lauf wurde mitten in dieser Aufgabe unterbrochen. Stelle zuerst fest, welche Schritte schon in den Dateien stehen, und setze die fehlenden um."]
       : [];
     let passed = false;
-    await writeFile(await markerPath(repo), JSON.stringify({ head: await headOf(), task: task.id }));
+    await writeFile(await markerPath(repo), JSON.stringify({ head: await headOf(repo), task: task.id, plan: await planKey(options.planPath) }));
     for (let attempt = 0; attempt <= MAX_FIXES && !passed; attempt += 1) {
+      const phase = (name: PlanPhase) => deps.onEvent?.({ type: "phase", task: task.id, phase: name, attempt, at: Date.now() });
+      phase("umsetzen");
       deps.log(`▶ ${task.id} ${task.title}${attempt ? ` · Korrektur ${attempt}/${MAX_FIXES}` : ""}`);
       // Ohne Änderung an den Dateien käme dasselbe heraus; ein erneuter Lauf (z. B. alle E2E-Tests) kostet nur Zeit
       let last: { print: string; report: string } | undefined;
@@ -192,21 +248,25 @@ export async function runPlan(options: { planPath: string; cwd: string; range?: 
       };
       try {
         await deps.runAgent({ role: "umsetzer", taskId: task.id, prompt: implementPrompt(plan.rules, task, problems), repo, files: task.files, runChecks });
-      } catch (error) { return stop(interrupted(task, error, done)); }
+      } catch (error) { return interrupt(task, error); }
       // Maßgeblich ist die eigene Prüfung, nicht der Bericht des Agenten
+      phase("pruefen");
       problems = await checkTask(task, checks, repo, deps);
-      if (problems.length) { deps.log(`  ✗ ${task.id}: ${problems.length} Punkt(e) offen: ${problems[0].split("\n")[0]}`); continue; }
+      // Ein abgebrochener Prüfbefehl sieht aus wie ein roter Test, ist aber keiner
+      if (deps.aborted?.()) return interrupt(task, new Error("Vom Nutzer angehalten."));
+      if (problems.length) { problem(); deps.log(`  ✗ ${task.id}: ${problems.length} Punkt(e) offen: ${problems[0].split("\n")[0]}`); continue; }
       deps.log(`  ✓ Prüfungen grün, ${task.id} geht an den Prüfer`);
+      phase("begutachten");
       const prompt = reviewPrompt(task, await stagedDiff(repo, task));
       let review = "";
       let verdict: string | undefined;
       for (let tries = 0; tries < 2 && !verdict; tries += 1) {
         try { review = await deps.runAgent({ role: "pruefer", taskId: task.id, prompt, repo, files: [], runChecks }); }
-        catch (error) { return stop(interrupted(task, error, done)); }
+        catch (error) { return interrupt(task, error); }
         verdict = [...review.matchAll(/URTEIL:\**\s*(OK|NACHBESSERN)/gi)].at(-1)?.[1].toUpperCase();
       }
       if (verdict === "OK") passed = true;
-      else { problems = [verdict ? `Einwand des Prüfers:\n${review.slice(-3000)}` : "Der Prüfer hat kein klares Urteil abgegeben."]; deps.log(`  ✗ ${task.id}: Prüfer beanstandet`); }
+      else { problems = [verdict ? `Einwand des Prüfers:\n${review.slice(-3000)}` : "Der Prüfer hat kein klares Urteil abgegeben."]; problem(); deps.log(`  ✗ ${task.id}: Prüfer beanstandet`); }
     }
     if (!passed) {
       // Hier entscheidet ein Mensch: ohne Merker baut der nächste Start nicht stillschweigend darauf auf
@@ -216,9 +276,10 @@ export async function runPlan(options: { planPath: string; cwd: string; range?: 
     const left = (await dirty(repo)).filter((f) => !inScope(repo, f.split(" -> ").pop()!.replace(/^"|"$/g, ""), task.files));
     if (left.length) return stop(`■ Gestoppt bei ${task.id}: fremde Dateien geändert: ${left.join(", ")}`);
     await stagedDiff(repo, task);
-    const commit = await git(repo, "commit", "-m", task.commitMessage ?? `feat: ${task.id} ${task.title}`);
+    const commit = await git(repo, "commit", "-m", commitMessage(task));
     if (commit.code !== 0) return stop(`■ ${task.id} bestanden, aber der Commit schlug fehl: ${commit.stderr.trim() || commit.stdout.trim()}`);
     done.push(task.id);
+    deps.onEvent?.({ type: "done", task: task.id, commit: (await git(repo, "rev-parse", "--short", "HEAD")).stdout.trim(), at: Date.now() });
     await rm(await markerPath(repo), { force: true });
     deps.log(`✔ ${task.id} committet (${Math.round((Date.now() - started) / 1000)} s)`);
   }

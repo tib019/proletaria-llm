@@ -16,6 +16,9 @@ function setup(runTurn: (hub: UiHub, text: string) => Promise<void>) {
     openSession: async (id) => { calls.push(`öffnen ${id}`); },
     setMode: (mode) => { calls.push(mode); },
     setReasoning: (value) => { calls.push(value); },
+    plans: async () => [],
+    plan: async () => { throw new Error("Plan nicht gefunden"); },
+    runPlan: async () => undefined,
     sessions: async () => [],
     info: () => ({ skills: [], commands: [], agents: [], tools: [], plugins: [], mcp: [], hooks: 0, guard: true })
   };
