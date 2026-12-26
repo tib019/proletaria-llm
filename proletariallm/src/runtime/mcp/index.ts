@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import type { ToolDefinition } from "@/runtime/tools/contracts";
+import { inApp } from "@/runtime/tools/core/util";
 
 /** .mcp.json / settings.mcpServers – Format wie Claude Code. Unterstützt stdio (Standard) und http (Streamable HTTP). */
 export interface McpServerConfig {
@@ -33,7 +34,8 @@ class StdioTransport extends McpTransport {
     this.child = spawn(config.command!, config.args ?? [], {
       cwd,
       env: { ...process.env, ...(config.env ?? {}) },
-      stdio: ["pipe", "pipe", "pipe"]
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: inApp()
     });
     this.child.stdout!.on("data", (chunk) => this.onData(chunk.toString()));
     this.child.stdin!.on("error", () => {});

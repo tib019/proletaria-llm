@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import type { ToolDefinition } from "@/runtime/tools/contracts";
-import { fail, ok, requireString, truncate } from "./util";
+import { fail, inApp, ok, requireString, truncate } from "./util";
 
 const DEFAULT_TIMEOUT = 120_000;
 const MAX_TIMEOUT = 600_000;
@@ -39,7 +39,7 @@ export function killTree(child: ChildProcess, signal: NodeJS.Signals = "SIGTERM"
   }
   if (isWindows && child.pid) {
     // child.kill träfe nur PowerShell, gestartete Server liefen weiter.
-    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" }).on("error", () => child.kill(signal));
+    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: inApp() }).on("error", () => child.kill(signal));
     return;
   }
   child.kill(signal);
@@ -78,7 +78,7 @@ export const bashTool: ToolDefinition = {
 
     if (input.run_in_background === true) {
       const id = `shell_${crypto.randomUUID().slice(0, 8)}`;
-      const child = spawn(file, args, { cwd, env: shellEnv(), stdio: ["ignore", "pipe", "pipe"], detached: !isWindows });
+      const child = spawn(file, args, { cwd, env: shellEnv(), stdio: ["ignore", "pipe", "pipe"], detached: !isWindows, windowsHide: inApp() });
       const shell = { id, command, child, output: "", readOffset: 0, exitCode: null as number | null, startedAt: new Date().toISOString() };
       child.stdout?.on("data", (c) => (shell.output += c.toString()));
       child.stderr?.on("data", (c) => (shell.output += c.toString()));
@@ -91,7 +91,7 @@ export const bashTool: ToolDefinition = {
     if (signal?.aborted) return fail("Vom Nutzer angehalten.");
     const timeout = Math.min(typeof input.timeout === "number" ? input.timeout : DEFAULT_TIMEOUT, MAX_TIMEOUT);
     const result = await new Promise<{ out: string; code: number | null; timedOut: boolean }>((done) => {
-      const child = spawn(file, args, { cwd, env: shellEnv(), stdio: ["ignore", "pipe", "pipe"], detached: !isWindows });
+      const child = spawn(file, args, { cwd, env: shellEnv(), stdio: ["ignore", "pipe", "pipe"], detached: !isWindows, windowsHide: inApp() });
       let out = "";
       let timedOut = false;
       let grace: ReturnType<typeof setTimeout> | undefined;

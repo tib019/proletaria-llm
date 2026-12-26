@@ -24,19 +24,32 @@ export function App() {
   const send = useCallback((message: ClientMessage) => out.current(message), []);
 
   useEffect(() => {
+    out.current = connect((event) => {
+      if (event.type === "returned") setDraft((old) => ({ text: event.text, n: (old?.n ?? 0) + 1 }));
+      else dispatch(event);
+    }, setOnline);
+  }, []);
+
+  const { running, status } = state;
+  useEffect(() => {
     const load = async () => {
       const response = await fetch("/api/info").catch(() => undefined);
       // Nach einem Neustart gilt ein neuer Schlüssel; dann hilft kein Warten
       if (response) setDenied(response.status === 401);
       if (response?.ok) setInfo((await response.json()) as UiInfo);
     };
-    out.current = connect((event) => {
-      if (event.type === "returned") setDraft((old) => ({ text: event.text, n: (old?.n ?? 0) + 1 }));
-      else dispatch(event);
-    }, (now) => { setOnline(now); void load(); });
-  }, []);
+    void load();
+  }, [online, status.cwd]);
 
-  const { running, status } = state;
+  // Mit dem letzten Fenster endet das Programm und damit die laufende Arbeit
+  const guard = running && info?.folders === true;
+  useEffect(() => {
+    if (!guard) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [guard]);
+
   useEffect(() => {
     if (!status.sessionId) return;
     void fetch("/api/sessions").then(async (r) => { if (r.ok) setSessions((await r.json()) as SessionSummary[]); }, () => undefined);
@@ -56,6 +69,7 @@ export function App() {
     const insert = (name: string) => () => { show("agent"); setDraft((old) => ({ text: `/${name} `, n: (old?.n ?? 0) + 1 })); };
     return [
       ...(running ? [] : [{ id: "new", label: "Neue Sitzung", hint: "", run: () => { send({ type: "new_session" }); show("agent"); } }]),
+      ...(info?.folders && !running ? [{ id: "folder", label: "Anderen Ordner öffnen", hint: "Projekt", run: () => send({ type: "choose_folder" }) }] : []),
       { id: "agent", label: "Agent", hint: "Bereich", run: () => show("agent") },
       { id: "plans", label: "Pläne", hint: "Bereich", run: () => show("plans") },
       { id: "settings", label: "Einstellungen", hint: "Bereich", run: () => show("settings") },
@@ -69,15 +83,15 @@ export function App() {
 
   return (
     <div className="app" data-panel={panel ?? undefined}>
-      {!online && <p className="offline" role="alert">{denied ? "Diese Adresse gilt nicht mehr. Öffne die Oberfläche neu mit proletaria --ui." : "Verbindung unterbrochen, verbinde neu …"}</p>}
-      <Sidebar view={view} current={status.sessionId} sessions={sessions} running={running} plan={progress} onView={show} send={send} onSearch={() => { setPanel(null); setSearching(true); }} />
+      {!online && <p className="offline" role="alert">{denied ? "Diese Adresse gilt nicht mehr. Starte ProletariaLLM neu." : "Verbindung unterbrochen, verbinde neu …"}</p>}
+      <Sidebar view={view} current={status.sessionId} sessions={sessions} running={running} plan={progress} folder={info?.folders ? status.cwd : undefined} onView={show} send={send} onSearch={() => { setPanel(null); setSearching(true); }} />
       <main>
         <header className="topbar">
           <button className="round open-left" aria-label="Navigation" aria-expanded={panel === "left"} onClick={() => setPanel(panel === "left" ? null : "left")}><Icon name="menu" /></button>
           <button className="round open-right" aria-label="Änderungen und Aufgaben" aria-expanded={panel === "right"} onClick={() => setPanel(panel === "right" ? null : "right")}><Icon name="panel" /></button>
         </header>
         <div className="view" hidden={view !== "agent"}><Chat state={state} send={send} online={online} draft={draft} onSettings={() => show("settings")} onSearch={() => setSearching(true)} /></div>
-        {view === "plans" && <div className="view scroll"><Plans state={state} send={send} online={online} onAgent={() => show("agent")} /></div>}
+        {view === "plans" && <div className="view scroll"><Plans key={status.cwd} state={state} send={send} online={online} onAgent={() => show("agent")} /></div>}
         {view === "settings" && <div className="view scroll">{info ? <Settings info={info} status={status} send={send} /> : <p className="hint settings">Lädt …</p>}</div>}
       </main>
       <Inspector state={state} />

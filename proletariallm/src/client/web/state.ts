@@ -76,6 +76,8 @@ export type ClientMessage =
   | { type: "send"; text: string }
   | { type: "stop" }
   | { type: "answer"; id: string; value: string }
+  /** nur im Programm: anderes Projekt öffnen */
+  | { type: "choose_folder" }
   | { type: "new_session" }
   | { type: "open_session"; id: string }
   /** digest: gestartet wird nur, was der Nutzer angesehen hat */
@@ -94,6 +96,8 @@ export interface UiInfo {
   mcp: UiEntry[];
   hooks: number;
   guard: boolean;
+  /** Der Projektordner lässt sich im Fenster wechseln */
+  folders?: boolean;
 }
 
 const MAX_SUMMARY = 120;

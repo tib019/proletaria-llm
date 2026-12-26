@@ -9,7 +9,8 @@
     "start": "bun run src/main.ts",
     "check": "tsc --noEmit",
     "cli": "tsx src/main.ts",
-    "test": "bun test"
+    "test": "bun test",
+    "build:exe": "bun scripts/build-exe.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.2.13",

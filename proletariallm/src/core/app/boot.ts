@@ -2,9 +2,9 @@ import { createInterface, type Interface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { formatHelpText, type CliArgs, startRepl } from "@/client/cli";
 import { attachTerminalPrompts, terminalEvents } from "@/client/cli/terminal";
-import { checkpointRuntime } from "@/persistence/session";
 import { resolvePath } from "@/runtime/tools/core/util";
-import { createAppRuntime, createEngineForRuntime, shutdownRuntime, type AppRuntime } from "./runtime";
+import { closeRuntime, openRuntime } from "./lifecycle";
+import { createEngineForRuntime, type AppRuntime } from "./runtime";
 
 function lastPrompt(runtime: AppRuntime): string {
   const user = [...runtime.sessionStore.getState().messages].reverse().find((m) => m.role === "user" && m.metadata?.source === "user");
@@ -36,7 +36,7 @@ export async function bootApp(args: CliArgs): Promise<void> {
     return;
   }
 
-  const runtime = await createAppRuntime(process.cwd(), {
+  const runtime = await openRuntime(process.cwd(), {
     providerId: args.providerId,
     model: args.model,
     baseUrl: args.baseUrl,
@@ -44,13 +44,6 @@ export async function bootApp(args: CliArgs): Promise<void> {
     permissionMode: args.permissionMode,
     fresh: args.fresh
   });
-
-  const start = await runtime.hooks.run("SessionStart", {
-    session_id: runtime.sessionStore.getState().id,
-    cwd: runtime.runtimeContext.cwd,
-    source: runtime.resumed ? "resume" : "startup"
-  }, runtime.resumed ? "resume" : "startup");
-  if (start.additionalContext.length) runtime.systemPrompt += `\n\n# Sitzungskontext\n${start.additionalContext.join("\n")}`;
 
   let readline: Interface | undefined;
   try {
@@ -88,7 +81,6 @@ export async function bootApp(args: CliArgs): Promise<void> {
     else await startRepl(runtime);
   } finally {
     readline?.close();
-    await checkpointRuntime(runtime);
-    await shutdownRuntime(runtime);
+    await closeRuntime(runtime);
   }
 }

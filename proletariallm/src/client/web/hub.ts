@@ -91,6 +91,7 @@ export class UiHub {
       case "answer":
         if (this.pending?.id === input.id) this.pending.resolve(input.value);
         return;
+      case "choose_folder": throw new Error("Einen anderen Ordner öffnest du, indem du dort proletaria --ui startest.");
       case "new_session": return this.switchSession(() => this.deps.newSession());
       case "open_session": return this.switchSession(() => this.deps.openSession(input.id));
       case "start_plan": return this.startPlan(input.file, input.digest, input.range);

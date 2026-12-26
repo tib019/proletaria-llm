@@ -15,3 +15,9 @@ test("während eines Laufs steht der Fortschritt in der Navigation", () => {
   expect(page({ done: 2, total: 6 })).toContain("2/6");
   expect(page()).not.toContain("2/6");
 });
+test("im Programm steht der Projektordner mit Wechsel in der Navigation, im Browser nicht", () => {
+  const bar = (folder?: string) => renderToStaticMarkup(
+    <Sidebar view="agent" current="" sessions={[]} running={false} folder={folder} onView={() => undefined} send={() => undefined} />);
+  expect(bar("C:\\Projekte\\stellen")).toMatch(/title="C:\\Projekte\\stellen[^"]*"[^>]*>.*stellen/);
+  expect(bar()).not.toContain("Ordner");
+});

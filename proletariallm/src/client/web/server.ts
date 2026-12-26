@@ -15,7 +15,8 @@ export interface UiBackend {
 interface SocketData { unsubscribe?: () => void }
 
 /** Wer hier hereinkommt, kann Befehle auf dem Rechner ausführen lassen: nur dieser Rechner, nur mit Schlüssel, nie von fremden Seiten aus. */
-export function startUiServer(backend: UiBackend, options: { port?: number; key?: string } = {}) {
+export function startUiServer(backend: UiBackend, options: { port?: number; key?: string; onWindows?: (count: number) => void } = {}) {
+  let windows = 0;
   const key = options.key ?? crypto.randomUUID();
   const server = Bun.serve<SocketData, string>({
     port: options.port ?? 4747,
@@ -48,6 +49,7 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
     websocket: {
       idleTimeout: 0,
       open(socket) {
+        options.onWindows?.(windows += 1);
         socket.send(JSON.stringify({ type: "reset", state: backend.snapshot() }));
         socket.data.unsubscribe = backend.subscribe((event) => socket.send(JSON.stringify(event)));
       },
@@ -59,7 +61,7 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
           if (message?.type === "send") socket.send(JSON.stringify({ type: "returned", text: message.text }));
         }
       },
-      close(socket) { socket.data.unsubscribe?.(); }
+      close(socket) { socket.data.unsubscribe?.(); options.onWindows?.(windows -= 1); }
     }
   });
   return { url: `http://127.0.0.1:${server.port}/auth?key=${key}`, port: server.port!, key, stop: () => server.stop(true) };

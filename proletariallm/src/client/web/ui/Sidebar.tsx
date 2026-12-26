@@ -14,16 +14,23 @@ function groups(sessions: SessionSummary[], now = new Date()): Array<[string, Se
   return all.filter(([, list]) => list.length > 0);
 }
 
-export function Sidebar({ view, current, sessions, running, plan, onView, send, onSearch }: {
+export function Sidebar({ view, current, sessions, running, plan, folder, onView, send, onSearch }: {
   view: View; current: string; sessions: SessionSummary[]; running: boolean;
   /** Fortschritt des laufenden Plans */
   plan?: { done: number; total: number };
+  /** nur im Programm: der offene Projektordner */
+  folder?: string;
   onView: (view: View) => void; send: (message: ClientMessage) => void; onSearch?: () => void;
 }) {
   const locked = running ? "Erst möglich, wenn der Agent fertig ist" : undefined;
   return (
     <nav className="sidebar" aria-label="Navigation">
       <p className="brand">ProletariaLLM</p>
+      {folder !== undefined && (
+        <button className="nav folder" disabled={running} title={`${folder} – ${locked ?? "anderen Ordner öffnen"}`} onClick={() => send({ type: "choose_folder" })}>
+          <Icon name="folder" /><span>{folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder}</span>
+        </button>
+      )}
       <div className="group">
         <button className="nav" disabled={running} title={locked} onClick={() => { send({ type: "new_session" }); onView("agent"); }}><Icon name="plus" />Neue Sitzung</button>
         <button className="nav" onClick={onSearch}><Icon name="search" />Suchen<kbd>Strg K</kbd></button>

@@ -61,6 +61,8 @@ export interface RuntimeConfigOverrides {
 }
 
 export interface AppRuntime {
+  /** Umgebungswerte, die erst die Einstellungen dieses Ordners gesetzt haben */
+  addedEnv: string[];
   appStore: ReturnType<typeof createStore<ReturnType<typeof createAppState>>>;
   sessionStore: ReturnType<typeof createStore<ReturnType<typeof createSessionState>>>;
   runtimeContext: ReturnType<typeof createRuntimeContext>;
@@ -133,7 +135,8 @@ export async function createAppRuntime(
   overrides?: RuntimeConfigOverrides
 ): Promise<AppRuntime> {
   const settings = await loadSettings(cwd);
-  for (const [key, value] of Object.entries(settings.env ?? {})) process.env[key] ??= value;
+  const addedEnv = Object.keys(settings.env ?? {}).filter((key) => process.env[key] === undefined);
+  for (const key of addedEnv) process.env[key] = settings.env![key];
 
   const { appState, sessionState, repository, resumed } = await loadOrCreateRuntimeState(cwd, overrides?.fresh);
   const resolvedConfig = applyRuntimeConfigOverrides(appState.config, settings, overrides);
@@ -318,6 +321,7 @@ export async function createAppRuntime(
   });
 
   return {
+    addedEnv,
     appStore,
     sessionStore,
     runtimeContext,
