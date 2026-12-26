@@ -45,6 +45,11 @@ export function outputReserveTokens(contextOverride?: number): number {
     Math.max(DEFAULT_OUTPUT_RESERVE_TOKENS, contextTokens(contextOverride) > DEFAULT_CONTEXT_TOKENS ? Math.floor(contextTokens(contextOverride) / 4) : 0);
 }
 
+/** Bilder dürfen höchstens die Hälfte dessen belegen, was neben der Antwort bleibt. */
+export function maxImageTokens(contextOverride?: number): number {
+  return Math.floor((contextTokens(contextOverride) - outputReserveTokens(contextOverride)) / 2);
+}
+
 /** Zeichen, die jede Anfrage unabhängig vom Verlauf mitschickt. */
 export function fixedRequestChars(request: Pick<ProviderRequest, "systemPrompt" | "tools">): number {
   return (request.systemPrompt?.length ?? 0) + (request.tools ? JSON.stringify(request.tools).length : 0);
@@ -54,11 +59,11 @@ export function fixedRequestChars(request: Pick<ProviderRequest, "systemPrompt" 
  * Zeichenbudget für den Verlauf. PROLETARIA_CONTEXT_CHARS setzt es hart (alter Schalter);
  * sonst: (Fenster − fester Anteil − Antwortreserve) × CHARS_PER_TOKEN.
  */
-export function historyBudgetChars(fixedChars: number, options: { contextTokens?: number; outputReserveTokens?: number; charsPerToken?: number } = {}): number {
+export function historyBudgetChars(fixedChars: number, options: { contextTokens?: number; outputReserveTokens?: number; charsPerToken?: number; imageTokens?: number } = {}): number {
   const hard = numberFromEnv("PROLETARIA_CONTEXT_CHARS");
   if (hard !== undefined) return hard;
   const reserve = options.outputReserveTokens ?? outputReserveTokens(options.contextTokens);
   const ratio = options.charsPerToken ?? CHARS_PER_TOKEN;
-  const available = contextTokens(options.contextTokens) - Math.ceil(fixedChars / ratio) - reserve;
+  const available = contextTokens(options.contextTokens) - Math.ceil(fixedChars / ratio) - reserve - (options.imageTokens ?? 0);
   return Math.max(MIN_HISTORY_CHARS, Math.floor(available * ratio));
 }

@@ -1,5 +1,6 @@
 import page from "./ui/index.html";
 import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
+import type { StoredImage } from "@/core/images";
 import { AntiKiError, isAntiKiView, type AntiKiView } from "./anti-ki";
 import type { ClientMessage, SessionSummary, UiEvent, UiInfo, UiState } from "./state";
 
@@ -8,7 +9,8 @@ export interface UiBackend {
   subscribe(listener: (event: UiEvent) => void): () => void;
   handle(message: ClientMessage): Promise<void>;
   sessions(): Promise<SessionSummary[]>;
-  info(): UiInfo;
+  info(): UiInfo | Promise<UiInfo>;
+  image(id: string): Promise<StoredImage | undefined>;
   plans(): Promise<PlanSummary[]>;
   plan(file: string): Promise<PlanOverview>;
   antiKi(view: AntiKiView, params: URLSearchParams): Promise<unknown>;
@@ -40,7 +42,13 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
       if (origin ? origin !== `http://${host}` : url.pathname === "/ws") return new Response("Fremde Herkunft", { status: 403 });
       if (url.pathname === "/ws") return self.upgrade(request, { data: {} }) ? undefined : new Response("WebSocket erwartet", { status: 400 });
       if (request.method === "GET" && url.pathname === "/api/sessions") return Response.json(await backend.sessions());
-      if (request.method === "GET" && url.pathname === "/api/info") return Response.json(backend.info());
+      if (request.method === "GET" && url.pathname === "/api/info") return Response.json(await backend.info());
+      if (request.method === "GET" && url.pathname === "/api/image") {
+        const image = await backend.image(url.searchParams.get("id") ?? "");
+        // Der Name ist die Prüfsumme des Inhalts, das Bild ändert sich also nie
+        if (image) return new Response(image.bytes as Uint8Array<ArrayBuffer>, { headers: { "content-type": image.type, "x-content-type-options": "nosniff", "cache-control": "private, max-age=31536000, immutable" } });
+        return new Response("Bild nicht gefunden", { status: 404 });
+      }
       if (request.method === "GET" && url.pathname === "/api/plans") return Response.json(await backend.plans());
       if (request.method === "GET" && url.pathname === "/api/plan") {
         try { return Response.json(await backend.plan(url.searchParams.get("file") ?? "")); }
@@ -68,7 +76,7 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
         try { message = JSON.parse(String(raw)) as ClientMessage; await backend.handle(message); }
         catch (error) {
           socket.send(JSON.stringify({ type: "notice", level: "error", text: error instanceof Error ? error.message : String(error) }));
-          if (message?.type === "send") socket.send(JSON.stringify({ type: "returned", text: message.text }));
+          if (message?.type === "send") socket.send(JSON.stringify({ type: "returned", text: message.text, images: message.images }));
         }
       },
       close(socket) { socket.data.unsubscribe?.(); options.onWindows?.(windows -= 1); }

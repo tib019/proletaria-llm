@@ -59,6 +59,14 @@ export function replaceSessionMessages(
   });
 }
 
+/** Vom Modellserver abgelehnte Bilder gehen nicht noch einmal mit, sonst scheitert auch jede weitere Anfrage. */
+export function rejectImages(session: SessionState, ids: string[]): SessionState {
+  return replaceSessionMessages(session, session.messages.map((message) => ({
+    ...message,
+    parts: message.parts.map((part) => (part.type === "image" && ids.includes(part.id) ? { ...part, rejected: true } : part))
+  })));
+}
+
 function isLegacyBootstrapMessage(message: RuntimeMessage): boolean {
   for (const part of message.parts) {
     if (part.type === "text") {
@@ -99,6 +107,9 @@ function clip(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }
 
+/** Bilder aus Werkzeugen und Erinnerungen der Runtime kommen als Nutzernachricht, gehören aber zum laufenden Auftrag. */
+const isUserTurn = (message: RuntimeMessage) => message.role === "user" && !["tool", "system"].includes(message.metadata?.source ?? "");
+
 /**
  * Deterministische Zusammenfassung der weggeschnittenen Nachrichten: Nutzerfragen, Antworten,
  * aufgerufene Werkzeuge und deren Ergebnis – nicht nur die letzten Prompts.
@@ -108,12 +119,14 @@ function createHistoryDigest(messages: RuntimeMessage[]): string {
   for (const message of messages) {
     for (const part of message.parts) {
       if (part.type === "text" && part.text.trim()) {
-        if (message.role === "user") lines.push(`Nutzer: ${clip(part.text, 200)}`);
+        if (isUserTurn(message)) lines.push(`Nutzer: ${clip(part.text, 200)}`);
         else if (message.role === "assistant") lines.push(`Antwort: ${clip(part.text, 200)}`);
       } else if (part.type === "tool_call") {
         lines.push(`Werkzeug ${part.toolName}(${clip(JSON.stringify(part.input), 80)})`);
       } else if (part.type === "tool_result") {
         lines.push(`→ ${part.isError ? "Fehler" : "ok"}: ${clip(part.output, 120)}`);
+      } else if (part.type === "image") {
+        lines.push(`Bild: ${part.name}`);
       }
     }
   }
@@ -169,6 +182,7 @@ function messageChars(message: RuntimeMessage): number {
   return message.parts.reduce((n, part) => {
     if (part.type === "text") return n + part.text.length;
     if (part.type === "tool_result") return n + part.output.length;
+    if (part.type === "image") return n;
     return n + JSON.stringify(part.input).length + part.toolName.length;
   }, 0);
 }
@@ -210,10 +224,10 @@ export function compactSessionState(session: SessionState, budgetChars = DEFAULT
   for (let i = cleanedMessages.length - 1; i >= 0; i -= 1) {
     kept += messageChars(cleanedMessages[i]);
     if (kept > historyBudget) break;
-    if (cleanedMessages[i].role === "user") cut = i;
+    if (isUserTurn(cleanedMessages[i])) cut = i;
   }
   if (cut === cleanedMessages.length) {
-    const lastUser = cleanedMessages.map((m) => m.role).lastIndexOf("user");
+    const lastUser = cleanedMessages.findLastIndex(isUserTurn);
     cut = lastUser >= 0 ? lastUser : 0;
   }
 

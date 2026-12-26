@@ -76,4 +76,6 @@ export interface ProviderAdapter {
   capabilities: ProviderCapabilities;
   stream(request: ProviderRequest): AsyncIterable<ProviderStreamEvent>;
   probe?(): Promise<ProviderProbeResult>;
+  /** Kann das Modell Bilder sehen? undefined, wenn der Server es nicht verrät */
+  vision?(model: string): Promise<boolean | undefined>;
 }

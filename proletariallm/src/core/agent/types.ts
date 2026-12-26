@@ -1,3 +1,4 @@
+import type { ImageStore } from "@/core/images";
 import type { PlanEvent } from "@/core/plan/events";
 import type { ProviderAdapter } from "@/provider/core/contracts";
 import type { RuntimeContext } from "@/core/context";
@@ -5,10 +6,13 @@ import type { ToolRegistry, ToolExecutionResult, ToolServices } from "@/runtime/
 import type { HookEngine } from "@/runtime/hooks";
 import type { Store } from "@/state/store";
 import type { AppState } from "@/state/app/types";
+import type { ImageRef } from "@/shared/types";
 import type { SessionState } from "@/state/session/types";
 
 export interface AgentTurnInput {
   prompt: string;
+  /** schon abgelegte Bilder zu dieser Nachricht */
+  images?: ImageRef[];
   systemPrompt?: string;
 }
 
@@ -39,6 +43,8 @@ export interface AgentExecutionContext {
   runtimeContext: RuntimeContext;
   services?: ToolServices;
   hooks?: HookEngine;
+  /** Ablage für Bilder, sonst .proletaria/images im Arbeitsordner */
+  images?: ImageStore;
   systemPrompt?: string;
   /** Standard 100; Claude Code hat kein festes Limit, eine Obergrenze schützt vor Endlosschleifen */
   maxTurns?: number;

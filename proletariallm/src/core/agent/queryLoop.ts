@@ -1,13 +1,18 @@
 import {
   createAssistantTurnMessage,
   createToolResultMessage,
+  createUserMessage,
   createUserTextMessage
 } from "@/shared/messages";
-import { appendSessionMessage, compactSessionState, historyChars, needsCompaction } from "@/state/session";
+import { join } from "node:path";
+import { createImageStore, imageTokens, type NormalizedImage } from "@/core/images";
+import { prepareImages, selectImages } from "@/core/images/select";
+import type { ImagePart } from "@/shared/types";
+import { appendSessionMessage, compactSessionState, historyChars, needsCompaction, rejectImages } from "@/state/session";
 import type { AgentExecutionContext, AgentTurnInput, AgentTurnResult } from "./types";
 import { createToolInvocationContext, createToolServices } from "@/runtime/tools";
 import { buildProviderRequest } from "./contextWindow";
-import { CHARS_PER_TOKEN, fixedRequestChars, historyBudgetChars, measuredCharsPerToken } from "./contextBudget";
+import { CHARS_PER_TOKEN, fixedRequestChars, historyBudgetChars, maxImageTokens, measuredCharsPerToken } from "./contextBudget";
 
 const DEFAULT_MAX_TURNS = 100;
 const MAX_STOP_HOOK_RETRIES = 3;
@@ -16,6 +21,8 @@ const MAX_CONNECTION_RETRIES = 2;
 const STOPPED = "[Vom Nutzer angehalten]";
 /** Verbindung weg oder Server kurz nicht da; ein neuer Versuch lohnt sich. */
 const CONNECTION_ERROR = /timed? ?out|ECONNREFUSED|ECONNRESET|socket|unable to connect|connection (closed|refused|reset)|status 50[234]/i;
+
+const sumTokens = (images: Array<{ width: number; height: number }>) => images.reduce((n, image) => n + imageTokens(image), 0);
 
 function reminder(lines: string[]): string {
   return lines.length ? `\n\n<system-reminder>\n${lines.join("\n")}\n</system-reminder>` : "";
@@ -43,8 +50,16 @@ export async function runQueryLoop(
 
   // Budget aus dem echten Kontextfenster: System-Prompt und Tool-Schemas gehen von jedem Aufruf ab.
   const fixedChars = fixedRequestChars(buildProviderRequest(context, input));
-  const currentBudget = () => historyBudgetChars(fixedChars, { contextTokens: context.contextTokens, charsPerToken: services.charsPerToken });
-  let budget = currentBudget();
+  const imageStore = context.images ?? createImageStore(join(cwd, ".proletaria", "images"));
+  const imageLimit = maxImageTokens(context.contextTokens);
+  // Bilder zählen in Token und kommen mitten im Lauf dazu: das Budget immer dort rechnen, wo es gilt
+  const currentBudget = (coming = 0) => historyBudgetChars(fixedChars, {
+    contextTokens: context.contextTokens,
+    charsPerToken: services.charsPerToken,
+    imageTokens: Math.min(imageLimit, coming + sumTokens(selectImages(context.sessionStore.getState().messages, imageLimit)))
+  });
+  const attached = sumTokens(input.images ?? []);
+  let budget = currentBudget(attached);
   if (needsCompaction(context.sessionStore.getState(), budget) && hooks) {
     await hooks.run("PreCompact", { session_id: sessionId, cwd, source: "auto" }, "auto");
   }
@@ -53,36 +68,46 @@ export async function runQueryLoop(
   context.sessionStore.updateState((session) =>
     appendSessionMessage(
       session,
-      createUserTextMessage(sessionId, input.prompt + reminder(submit?.additionalContext ?? []), {
+      createUserMessage(sessionId, input.prompt + reminder(submit?.additionalContext ?? []), input.images ?? [], {
         source: "user",
         visibility: "normal"
       })
     )
   );
+  const wanted = input.images?.length ?? 0;
+  const fitting = Math.min(wanted, selectImages(context.sessionStore.getState().messages, imageLimit).length);
+  if (fitting < wanted) context.events?.onNotice?.(`[Nur ${fitting} von ${wanted} Bildern passen ins Kontextfenster des Modells, die übrigen sieht es nicht.]`);
 
   let lastText = "";
   let stopRetries = 0;
   let lengthRetries = 0;
   let connectionRetries = 0;
   let passes = 0;
+  /** Fehler einer Anfrage mit Bildern, die gerade ohne sie wiederholt wird */
+  let withoutImages: { ids: string[]; error: string } | undefined;
   const stopped = () => services.signal?.aborted === true;
 
   for (; passes < maxTurns; passes += 1) {
     if (stopped()) return { assistantText: lastText, passes, stoppedBy: "aborted" };
     // Auch mitten im Lauf kompaktieren: Viele Tool-Ergebnisse sprengen sonst das Fenster,
     // bevor der Nutzer die nächste Eingabe macht.
+    budget = currentBudget();
     if (passes > 0 && needsCompaction(context.sessionStore.getState(), budget)) {
       if (hooks) await hooks.run("PreCompact", { session_id: sessionId, cwd, source: "auto" }, "auto");
       context.sessionStore.updateState((session) => compactSessionState(session, budget));
     }
     const request = buildProviderRequest(context, input);
     request.signal = services.signal;
+    const { messages } = withoutImages ? rejectImages({ ...context.sessionStore.getState(), messages: request.messages }, withoutImages.ids) : request;
+    request.messages = await prepareImages(messages, imageStore, imageLimit);
+    const sentImages = request.messages.flatMap((m) => m.parts).filter((part): part is ImagePart => part.type === "image");
     // Nach einem Abbruch am Token-Limit ohne Denken weiter, sonst verbraucht es das Budget gleich wieder.
     if (lengthRetries > 0) request.reasoning = "off";
     let text = "";
     let finishReason: string | undefined;
     let promptTokens: number | undefined;
     let connectionLost: string | undefined;
+    let retry = false;
     const toolCalls: Array<{ toolName: string; toolCallId: string; input: Record<string, unknown> }> = [];
 
     for await (const event of context.provider.stream(request)) {
@@ -100,11 +125,19 @@ export async function runQueryLoop(
       } else if (event.type === "error" && CONNECTION_ERROR.test(event.message) && connectionRetries < MAX_CONNECTION_RETRIES) {
         connectionLost = event.message;
         break;
+      } else if (event.type === "error" && sentImages.length && !withoutImages && !CONNECTION_ERROR.test(event.message)) {
+        // Lag es an den Bildern? Das zeigt nur ein Versuch ohne sie; der Fehlertext verrät es nicht zuverlässig
+        // Alle, nicht nur die gesendeten: Sonst rücken ältere nach
+        const all = context.sessionStore.getState().messages.flatMap((m) => m.parts).flatMap((part) => (part.type === "image" && !part.rejected ? [part.id] : []));
+        withoutImages = { ids: all, error: event.message };
+        retry = true;
+        break;
       } else if (event.type === "error") {
+        const reason = withoutImages?.error ?? event.message;
         context.sessionStore.updateState((s) =>
-          appendSessionMessage(s, createAssistantTurnMessage(sessionId, `[Provider-Fehler] ${event.message}`, [], { source: "assistant", visibility: "hidden_from_model" }))
+          appendSessionMessage(s, createAssistantTurnMessage(sessionId, `[Provider-Fehler] ${reason}`, [], { source: "assistant", visibility: "hidden_from_model" }))
         );
-        throw new Error(event.message);
+        throw new Error(reason);
       }
     }
 
@@ -125,14 +158,20 @@ export async function runQueryLoop(
       continue;
     }
     connectionRetries = 0;
+    if (retry) continue;
+    if (withoutImages) {
+      const { ids, error } = withoutImages;
+      withoutImages = undefined;
+      context.sessionStore.updateState((s) => rejectImages(s, ids));
+      context.events?.onNotice?.(`[Der Modellserver nimmt ${ids.length === 1 ? "das Bild" : "die Bilder"} nicht an, weiter ohne: ${error}]`);
+    }
 
     if (promptTokens) services.promptTokens = promptTokens;
     const digestChars = context.sessionStore.getState().context.historyDigest?.length ?? 0;
-    const measured = measuredCharsPerToken(fixedChars + digestChars + historyChars(context.sessionStore.getState()), promptTokens);
+    const measured = measuredCharsPerToken(fixedChars + digestChars + historyChars(context.sessionStore.getState()), promptTokens && promptTokens - sumTokens(sentImages));
     if (measured) services.charsPerToken = measured;
     // Ohne Messwert (Abbruch durch den Server) vorsichtiger rechnen, damit der nächste Versuch wirklich Platz hat
     else if (finishReason === "length") services.charsPerToken = Math.max(1, (services.charsPerToken ?? CHARS_PER_TOKEN) * 0.75);
-    budget = currentBudget();
 
     if (text.trim() || toolCalls.length > 0) {
       context.sessionStore.updateState((s) =>
@@ -174,6 +213,7 @@ export async function runQueryLoop(
       return { assistantText: lastText, passes: passes + 1, stoppedBy: stop?.stop ? "hook" : "end" };
     }
 
+    const shown: Array<{ image: NormalizedImage; name: string }> = [];
     for (const call of toolCalls) {
       // Jeder gespeicherte Aufruf braucht ein Ergebnis, sonst lehnen Server die nächste Anfrage ab
       if (stopped()) {
@@ -192,6 +232,7 @@ export async function runQueryLoop(
       );
       const result = await context.toolRegistry.execute(call.toolName, call.input, toolContext);
       context.events?.onToolEnd?.(call.toolName, result);
+      if (result.status === "completed") shown.push(...(result.images ?? []));
       context.sessionStore.updateState((s) =>
         appendSessionMessage(
           s,
@@ -200,6 +241,13 @@ export async function runQueryLoop(
             visibility: "normal"
           })
         )
+      );
+    }
+    // Erst nach allen Ergebnissen: Server verlangen, dass sie direkt auf den Aufruf folgen
+    if (shown.length) {
+      const refs = await Promise.all(shown.map(({ image, name }) => imageStore.save(image, name)));
+      context.sessionStore.updateState((s) =>
+        appendSessionMessage(s, createUserMessage(sessionId, `[Bilder aus read: ${refs.map((r) => r.name).join(", ")}]`, refs, { source: "tool", visibility: "normal" }))
       );
     }
     if (stopped()) return { assistantText: lastText, passes: passes + 1, stoppedBy: "aborted" };

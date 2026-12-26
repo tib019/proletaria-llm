@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { resolvePrompt, runPlanCommand } from "@/core/app/commands";
 import { createEngineForRuntime, type AppRuntime } from "@/core/app/runtime";
+import { normalizeImage } from "@/core/images";
 import { inspectPlan, listPlans } from "@/core/plan/overview";
 import { checkpointRuntime } from "@/persistence/session";
 import { clip } from "@/runtime/skills";
@@ -50,14 +51,20 @@ export function createUiHub(runtime: AppRuntime): UiHub {
     antiKi: new AntiKi(antiKi && (() => antiKi.clone())),
     startDatabase,
     services,
-    async runTurn(text) {
+    async saveImages(uploads) {
+      // Erst alle prüfen, dann speichern: Ein defektes Bild soll keine Reste hinterlassen
+      const checked = await Promise.all(uploads.map(async ({ name, data }) => ({ name, image: await normalizeImage(Buffer.from(data, "base64")) })));
+      return Promise.all(checked.map(({ name, image }) => runtime.images.save(image, name)));
+    },
+    image: (id) => runtime.images.load(id),
+    async runTurn(text, images) {
       try {
         const engine = createEngineForRuntime(runtime, hub.events);
         const plan = /^\/plan(?:\s+(.*))?$/s.exec(text);
         if (plan) {
           if (appStore.getState().permissionContext.mode === "plan") throw new Error(PLAN_MODE_REFUSAL);
           await runPlanCommand(runtime, plan[1] ?? "");
-        } else await engine.runTurn({ prompt: await resolvePrompt(runtime, text) });
+        } else await engine.runTurn({ prompt: await resolvePrompt(runtime, text), images });
       } finally { await checkpointRuntime(runtime); }
     },
     plans: () => listPlans(runtimeContext.cwd),
@@ -87,7 +94,9 @@ export function createUiHub(runtime: AppRuntime): UiHub {
     setMode: (mode) => appStore.updateState((s) => ({ ...s, config: { ...s.config, permissionMode: mode }, permissionContext: { ...s.permissionContext, mode } })),
     setReasoning: (reasoning) => appStore.updateState((s) => ({ ...s, config: { ...s.config, reasoning } })),
     sessions: () => listSessions(runtimeContext.cwd),
-    info() {
+    async info() {
+      const { providerId, model } = appStore.getState().config;
+      const vision = await runtime.providerRegistry.get(providerId).vision?.(model);
       const entry = (e: { name: string; description: string }) => ({ name: e.name, detail: clip(e.description, 160) });
       return {
         skills: runtime.skills.map(entry),
@@ -97,7 +106,8 @@ export function createUiHub(runtime: AppRuntime): UiHub {
         plugins: runtime.plugins.map((p) => ({ name: p.name, detail: [p.version, p.description && clip(p.description, 140)].filter(Boolean).join(" · ") })),
         mcp: runtime.mcpClients.map((c) => (c.error ? { name: c.name, detail: c.error, error: true } : { name: c.name, detail: c.tools.map((t) => t.name).join(", ") })),
         hooks: runtime.hooks.count(),
-        guard: runtime.settings.guard?.enabled !== false
+        guard: runtime.settings.guard?.enabled !== false,
+        ...(vision === undefined ? {} : { vision })
       };
     }
   });

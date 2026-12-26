@@ -17,6 +17,7 @@ function start() {
     plans: async () => [],
     plan: async () => { throw new Error("Plan nicht gefunden"); },
     sessions: async () => [],
+    image: async (id: string) => (id === "da.png" ? { bytes: new Uint8Array([1]), type: "image/png" } : undefined),
     info: () => ({ tools: 3 })
   } as unknown as UiBackend;
   const ui = startUiServer(backend, { port: 0, key: "geheim" });
@@ -81,6 +82,28 @@ test("ein abgelehnter Auftrag kommt zurück, damit der Text nicht verloren geht"
   socket.send(JSON.stringify({ type: "send", text: "langer Text" }));
   for (let i = 0; i < 100 && events.length < 3; i += 1) await Bun.sleep(10);
   expect(events.slice(1)).toEqual([{ type: "notice", level: "error", text: "Der Agent arbeitet noch." }, { type: "returned", text: "langer Text" }] as never);
+  socket.close();
+});
+test("Bilder nur angemeldet, unbekannte gibt es nicht", async () => {
+  const { base, cookie } = start();
+  expect((await fetch(`${base}/api/image?id=da.png`)).status).toBe(401);
+  const response = await fetch(`${base}/api/image?id=da.png`, { headers: { cookie } });
+  expect(response.headers.get("content-type")).toBe("image/png");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  expect((await fetch(`${base}/api/image?id=..%2Fgeheim`, { headers: { cookie } })).status).toBe(404);
+});
+test("ein abgelehnter Auftrag bringt auch seine Bilder zurück", async () => {
+  const backend = { snapshot: () => ({ items: [] }), subscribe: () => () => undefined, handle: async () => { throw new Error("Der Agent arbeitet noch."); } } as unknown as UiBackend;
+  const ui = startUiServer(backend, { port: 0, key: "geheim" });
+  stop = ui.stop;
+  const events: unknown[] = [];
+  const socket = connect(ui.port, { cookie: `plm_${ui.port}=geheim`, origin: `http://127.0.0.1:${ui.port}` });
+  socket.onmessage = (e) => { events.push(JSON.parse(String(e.data))); };
+  await new Promise((ready) => { socket.onopen = ready; });
+  const images = [{ name: "a.png", type: "image/png", data: "AA" }];
+  socket.send(JSON.stringify({ type: "send", text: "", images }));
+  for (let i = 0; i < 100 && events.length < 3; i += 1) await Bun.sleep(10);
+  expect(events[2]).toEqual({ type: "returned", text: "", images });
   socket.close();
 });
 

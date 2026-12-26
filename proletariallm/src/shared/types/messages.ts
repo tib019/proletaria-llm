@@ -2,11 +2,28 @@ import type { AgentId, SessionId } from "./ids";
 
 export type MessageRole = "system" | "user" | "assistant" | "tool";
 
+export interface ImageRef {
+  /** Dateiname in der Ablage: <sha256>.png oder .jpg */
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+}
+
+export interface ImagePart extends ImageRef {
+  type: "image";
+  /** Vom Modellserver abgelehnt: bleibt sichtbar, geht aber nicht noch einmal mit */
+  rejected?: boolean;
+  /** Daten-URL, nur in der fertigen Anfrage, nie in der Sitzung */
+  data?: string;
+}
+
 export type MessageContentPart =
   | {
       type: "text";
       text: string;
     }
+  | ImagePart
   | {
       type: "tool_call";
       toolName: string;

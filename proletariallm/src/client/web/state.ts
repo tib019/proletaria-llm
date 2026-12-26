@@ -1,12 +1,16 @@
 import type { PlanEvent, PlanOutcome, PlanPhase } from "@/core/plan/events";
-import type { PermissionMode } from "@/shared/types";
+import type { ImageRef, PermissionMode } from "@/shared/types";
 
 export type ToolStatus = "running" | "completed" | "failed" | "blocked";
 export interface FileEdit { path: string; before: string; after: string }
 export interface UiTodo { content: string; status: "pending" | "in_progress" | "completed" }
 
+/** Ein Bild auf dem Weg zum Agenten; data ist base64 ohne Vorspann */
+export interface UiUpload { name: string; type: "image/png" | "image/jpeg"; data: string }
+
 export type UiItem =
-  | { id: string; kind: "user" | "assistant" | "thinking"; text: string }
+  | { id: string; kind: "user"; text: string; images?: ImageRef[] }
+  | { id: string; kind: "assistant" | "thinking"; text: string }
   | { id: string; kind: "notice"; text: string; level: "info" | "error" }
   | { id: string; kind: "tool"; name: string; summary: string; status: ToolStatus; output: string; edits: FileEdit[] };
 
@@ -83,7 +87,7 @@ export interface UiState {
 
 export type UiEvent =
   | { type: "reset"; state: UiState }
-  | { type: "user"; text: string }
+  | { type: "user"; text: string; images?: ImageRef[] }
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }
   | { type: "notice"; text: string; level: "info" | "error" }
@@ -94,13 +98,13 @@ export type UiEvent =
   | { type: "plan"; event: PlanEvent }
   | { type: "analysis"; analysis: UiAnalysis }
   /** abgelehnter Auftrag, kommt zurück ins Eingabefeld */
-  | { type: "returned"; text: string }
+  | { type: "returned"; text: string; images?: UiUpload[] }
   | { type: "status"; status: UiStatus }
   | { type: "turn_start" }
   | { type: "turn_end" };
 
 export type ClientMessage =
-  | { type: "send"; text: string }
+  | { type: "send"; text: string; images?: UiUpload[] }
   | { type: "stop" }
   | { type: "answer"; id: string; value: string }
   /** nur im Programm: anderes Projekt öffnen */
@@ -128,6 +132,8 @@ export interface UiInfo {
   guard: boolean;
   /** Der Projektordner lässt sich im Fenster wechseln */
   folders?: boolean;
+  /** Kann das Modell Bilder sehen? Fehlt, wenn der Server es nicht verrät */
+  vision?: boolean;
 }
 
 const MAX_SUMMARY = 120;
@@ -209,7 +215,7 @@ export function applyEvent(state: UiState, event: UiEvent): UiState {
 
   switch (event.type) {
     case "reset": return event.state;
-    case "user": return add({ id, kind: "user", text: event.text });
+    case "user": return add({ id, kind: "user", text: event.text, ...(event.images?.length ? { images: event.images } : {}) });
     case "text": return grow("assistant", event.text);
     case "reasoning": return grow("thinking", event.text);
     case "notice": return add({ id, kind: "notice", text: event.text, level: event.level });

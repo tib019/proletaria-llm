@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { createAppState } from "@/state/app";
 import { createSessionState } from "@/state/session";
 import { createStore } from "@/state/store";
+import { createImageStore, type ImageStore } from "@/core/images";
 import { createRuntimeContext } from "@/core/context";
 import { OpenAICompatibleAdapter, StubProviderAdapter } from "@/provider/adapters";
 import { createProviderRegistry } from "@/provider/registry";
@@ -81,6 +82,8 @@ export interface AppRuntime {
   mcpClients: McpClient[];
   maxTurns: number;
   contextTokens?: number;
+  /** eine Ablage für alle Agenten: Ein Plan-Agent soll im Ziel-Repo keine Dateien hinterlassen */
+  images: ImageStore;
   /** Ausgabe des Haupt-Agenten; Subagenten melden ihre Schritte ebenfalls dorthin */
   eventSink: { current?: AgentEventSink };
 }
@@ -232,6 +235,7 @@ export async function createAppRuntime(
   });
 
   const eventSink: { current?: AgentEventSink } = {};
+  const images = createImageStore(join(runtimeContext.cwd, ".proletaria", "images"));
 
   // Subagenten: frischer Kontext, eigenes Tool-Set ohne task (keine Rekursion), gleiche Hooks und Rechte
   services.runSubagent = async ({ prompt, subagentType }) => {
@@ -263,6 +267,7 @@ export async function createAppRuntime(
       sessionStore: subSession,
       runtimeContext,
       services: subServices,
+      images,
       hooks,
       systemPrompt: [systemPrompt, definition?.body ?? "Du bist ein Subagent. Erledige die Aufgabe vollständig und schließe mit einem knappen Bericht der Ergebnisse ab."].join("\n\n"),
       maxTurns,
@@ -290,6 +295,7 @@ export async function createAppRuntime(
       runtimeContext: { ...runtimeContext, cwd: job.repo, projectRoot: job.repo },
       services: createToolServices({ askPermission: services.askPermission, signal: services.signal }),
       systemPrompt: PLAN_SYSTEM_PROMPTS[job.role],
+      images,
       maxTurns: 60,
       contextTokens: settings.contextTokens,
       isSubagent: true,
@@ -342,6 +348,7 @@ export async function createAppRuntime(
     mcpClients,
     maxTurns,
     contextTokens: settings.contextTokens,
+    images,
     eventSink
   };
 }
@@ -355,6 +362,7 @@ export function createEngineForRuntime(runtime: AppRuntime, events?: AgentEventS
     sessionStore: runtime.sessionStore,
     runtimeContext: runtime.runtimeContext,
     services: runtime.services,
+    images: runtime.images,
     hooks: runtime.hooks,
     systemPrompt: runtime.systemPrompt,
     maxTurns: runtime.maxTurns,

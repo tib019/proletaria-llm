@@ -1,11 +1,13 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, extname } from "node:path";
+import { basename, dirname, extname } from "node:path";
+import { MAX_IMAGE_BYTES, normalizeImage } from "@/core/images";
 import type { ToolDefinition, ToolInvocationContext } from "@/runtime/tools/contracts";
 import { fail, ok, requireString, resolvePath } from "./util";
 
 const DEFAULT_LINE_LIMIT = 2000;
 const MAX_LINE_CHARS = 2000;
-const BINARY_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".pdf", ".zip", ".gz", ".tar", ".so", ".bin", ".exe", ".gguf", ".safetensors"]);
+const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
+const BINARY_EXT = new Set([".bmp", ".ico", ".pdf", ".zip", ".gz", ".tar", ".so", ".bin", ".exe", ".gguf", ".safetensors"]);
 
 function pathTarget(input: Record<string, unknown>, context: ToolInvocationContext): string | undefined {
   const p = input.file_path ?? input.notebook_path ?? input.path;
@@ -43,7 +45,7 @@ export const readTool: ToolDefinition = {
   name: "read",
   description:
     "Liest eine Datei (absoluter oder relativer Pfad, ~ erlaubt). Ausgabe mit Zeilennummern (cat -n). " +
-    "Standard bis 2000 Zeilen; mit offset/limit Abschnitte lesen. Jupyter-Notebooks werden zellenweise ausgegeben.",
+    "Standard bis 2000 Zeilen; mit offset/limit Abschnitte lesen. Jupyter-Notebooks werden zellenweise ausgegeben. Bilder werden dir gezeigt.",
   dangerLevel: "low",
   readOnly: true,
   inputSchema: {
@@ -63,6 +65,15 @@ export const readTool: ToolDefinition = {
     let info;
     try { info = await stat(path); } catch { return fail(`Datei nicht gefunden: ${path}`); }
     if (info.isDirectory()) return fail(`${path} ist ein Verzeichnis. ls verwenden.`);
+    if (IMAGE_EXT.has(extname(path).toLowerCase())) {
+      if (info.size > MAX_IMAGE_BYTES) return fail("Das Bild ist größer als 5 MB. Bitte zuerst verkleinern.");
+      const name = basename(path);
+      try {
+        const image = await normalizeImage(await readFile(path));
+        context.services.readFiles.set(path, info.mtimeMs);
+        return ok(`Bild ${name} (${image.width}×${image.height}), folgt in der nächsten Nachricht.`, { images: [{ image, name }] });
+      } catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
+    }
     if (BINARY_EXT.has(extname(path).toLowerCase())) {
       context.services.readFiles.set(path, info.mtimeMs);
       return ok(`Binärdatei (${extname(path)}), ${info.size} Bytes. Inhalt nicht als Text lesbar.`);

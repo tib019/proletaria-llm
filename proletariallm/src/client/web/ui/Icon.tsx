@@ -7,6 +7,7 @@ const PATHS = {
   folder: "M4 6h5.5l2 2.5H20V18H4z",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
   plus: "M12 5v14M5 12h14",
+  image: "M4 5h16v14H4zM4 16l4.5-4.5 4 4 3-3L20 17M14.5 9a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
   search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16 16l4 4",
   menu: "M4 7h16M4 12h16M4 17h16",
   panel: "M4 5h16v14H4zM14.5 5v14",
