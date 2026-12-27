@@ -28,6 +28,8 @@ export function parseStyle(data: unknown): DesignStyle | undefined {
   return { colors: { grund, flaeche, text, akzent }, fonts: { titel: fonts.titel, text: fonts.text }, radius: radius!, ...(logo ? { logo } : {}) };
 }
 
+const OWN = /--(?:grund|flaeche|text|akzent|schrift-titel|schrift-text|ecken)\s*:[^;}]*;?/g;
+
 export function styleBlock({ colors, fonts, radius }: DesignStyle): string {
   return `<style data-stil>:root{--grund:${colors.grund};--flaeche:${colors.flaeche};--text:${colors.text};--akzent:${colors.akzent};--schrift-titel:${FONTS[fonts.titel].stack};--schrift-text:${FONTS[fonts.text].stack};--ecken:${radius}px}</style>`;
 }
@@ -35,7 +37,17 @@ export function styleBlock({ colors, fonts, radius }: DesignStyle): string {
 /** Setzt den Block ganz vorn in den Kopf und nimmt jeden anderen weg */
 export function withStyle(html: string, style: DesignStyle): string {
   const block = styleBlock(style);
-  const bare = new HTMLRewriter().on("style[data-stil]", { element(element) { element.remove(); } }).transform(html);
+  let css = "";
+  // Manchmal steht das ganze CSS des Modells in diesem Block: Weg müssen nur die Werte, die hier festgelegt sind
+  const bare = new HTMLRewriter().on("style[data-stil]", {
+    element(element) { css = ""; element.removeAttribute("data-stil"); },
+    text(chunk) {
+      css += chunk.text;
+      if (!chunk.lastInTextNode) { chunk.remove(); return; }
+      chunk.replace(css.replace(OWN, "").replace(/:root\s*\{\s*\}/g, "").trim(), { html: true });
+      css = "";
+    }
+  }).transform(html).replace(/<style>\s*<\/style>/g, "");
   let done = false;
   const put = (selector: string, where: "prepend" | "before") => {
     if (done) return;
@@ -52,9 +64,9 @@ export function stylePrompt(style: DesignStyle, kind: DesignKind, logo?: string)
   const { grund, flaeche, text, akzent } = style.colors;
   if (kind === "logo") return `\n\nFarben des Nutzers, nur diese verwenden: ${akzent} als Hauptfarbe, ${text} für Schrift, ${grund} für helle Teile.`;
   return `\n\nStil des Nutzers
-- Das Programm setzt diese Variablen selbst in <style data-stil>. Benutze für Farben, Schriften und Ecken nur sie, Abstufungen mit color-mix; lege sie nicht selbst fest.
+- Das Programm setzt diese Variablen selbst in <style data-stil>. Benutze für Farben, Schriften und Ecken nur sie, Abstufungen mit color-mix; lege sie nicht selbst fest und schreibe keinen eigenen Block mit data-stil.
 - --grund ${grund} für die Seite, --flaeche ${flaeche} für Karten und Bereiche, --text ${text}, --akzent ${akzent} für die wichtigste Handlung.
-- --schrift-titel für Überschriften, --schrift-text für alles andere, --ecken (${style.radius}px) für Knöpfe und Karten.${logo ? `\n- ${logo} ist das Logo des Nutzers: im Kopfbereich als <img> mit Höhe um 40 px, nicht nachzeichnen.` : ""}`;
+- --schrift-titel für Überschriften, --schrift-text für alles andere, --ecken (${style.radius}px) für Knöpfe und Karten.${logo ? `\n- ${logo} ist das Logo des Nutzers: im Kopfbereich als <img> mit Höhe um 40 px, nicht nachzeichnen. Steht der Name schon im Logo, nicht noch einmal daneben schreiben.` : ""}`;
 }
 
 const LOOK = String.raw`((logo) => {
@@ -69,7 +81,7 @@ const LOOK = String.raw`((logo) => {
   const size = (element) => { const box = element.getBoundingClientRect(); return box.width * box.height; };
   const shown = [...document.querySelectorAll("body *")].filter((element) => element.checkVisibility());
   if (logo) {
-    for (const element of shown) if (element.ownerSVGElement && element.localName !== "g") { const fill = getComputedStyle(element).fill; if (!/^(none|url)/.test(fill)) add(count, hex(fill), size(element)); }
+    for (const element of shown) if (element.ownerSVGElement && element.localName !== "g" && size(element) > 0) { const { fill, stroke } = getComputedStyle(element); const color = fill === "none" ? stroke : fill; if (!/^(none|url)/.test(color)) add(count, hex(color), size(element)); }
     const all = most(count);
     return { grund: "#ffffff", flaeche: "#f4f4f2", text: all.filter((color) => light(color) < 90).sort((a, b) => vivid(a) - vivid(b))[0] ?? "#1c1c1c", akzent: all.filter((color) => vivid(color) > 40)[0] ?? all[0] ?? null };
   }

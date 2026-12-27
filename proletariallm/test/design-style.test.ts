@@ -71,3 +71,16 @@ test.skipIf(!findBrowser())("aus einem fertigen Entwurf: Farben, Schriften und E
   const logo = await styleFrom(page(`<svg data-logo viewBox="0 0 400 200"><circle cx="100" cy="100" r="90" fill="#7a1a14"/><text x="200" y="100" fill="#201a14">K</text><rect x="90" y="90" width="9" height="9" fill="#ffffff"/></svg>`), "logo");
   expect(logo.colors).toMatchObject({ akzent: "#7a1a14", text: "#201a14", grund: "#ffffff" });
 }, 20_000);
+test("schreibt das Modell sein ganzes CSS in den Stilblock, bleiben die Regeln, nur die Werte des Stils nicht", () => {
+  const own = `<style data-stil>\n:root {\n  --grund: red;\n  --schrift-titel: "Comic Sans", serif;\n  --abstand: 8px;\n}\nh1{color:var(--akzent)}\n</style>`;
+  const html = withStyle(page("x", own), style);
+  expect(html.match(/data-stil/g)).toHaveLength(1);
+  for (const kept of ["h1{color:var(--akzent)}", "--abstand: 8px"]) expect(html).toContain(kept);
+  for (const gone of ["--grund: red", "Comic Sans"]) expect(html).not.toContain(gone);
+  expect(withStyle(html, style)).toBe(html);
+});
+test.skipIf(!findBrowser())("Stil aus einem Logo: eine Linie ohne Fläche zählt nicht als Schwarz, eine reine Umrisszeichnung mit ihrer Linie", async () => {
+  const { colors } = await styleFrom(page(`<svg data-logo viewBox="0 0 400 200"><path d="M20 190 H300" stroke="#b5541c" stroke-width="6"/><text x="20" y="120" font-size="90" fill="#1f2a3a">Kreis</text><rect x="20" y="150" width="300" height="20" fill="#1e4d3b"/></svg>`), "logo");
+  expect(colors).toMatchObject({ text: "#1f2a3a", akzent: "#1e4d3b" });
+  expect((await styleFrom(page(`<svg data-logo viewBox="0 0 200 200"><circle cx="100" cy="100" r="80" fill="none" stroke="#b5541c" stroke-width="12"/></svg>`), "logo")).colors.akzent).toBe("#b5541c");
+}, 20_000);
