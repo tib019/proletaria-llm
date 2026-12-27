@@ -28,12 +28,16 @@ export type CanvasMessage =
   | { type: "canvas"; event: "step"; direction: "undo" | "redo" }
   /** nach restore steht alles an seinem Platz */
   | { type: "canvas"; event: "settled" }
+  /** Antwort auf release: Niemand tippt oder zieht hier gerade */
+  | { type: "canvas"; event: "released" }
   | { type: "canvas"; event: "scroll"; top: number };
 export type CanvasCommand =
   /** nach dem Neuladen: Ansicht, Stelle und Auswahl wiederherstellen. scale: Verkleinerung des Rahmens; free: Elemente liegen frei */
   | { type: "restore"; id: string | null; top: number; view: string | null; scale: number; free: boolean }
   | { type: "select"; id: string | null }
-  /** nur ansehen, etwa solange das Farbfeld offen ist */
+  /** Ein neuer Stand steht bereit; geantwortet wird, sobald hier nichts mehr verloren geht */
+  | { type: "release" }
+  /** nur ansehen, etwa solange das Farbfeld offen ist; ein leeres set nimmt es zurück */
   | { type: "try"; id: string; set: Record<string, string> }
   | { type: "scale"; scale: number }
   | { type: "view"; view: string };
@@ -51,6 +55,10 @@ export const CANVAS_SCRIPT = String.raw`(() => {
   const visible = (element) => element.getClientRects().length > 0;
   const quiet = (event) => { event.preventDefault(); event.stopImmediatePropagation(); };
   let chosen = null, free = false, scale = 1, drag = null, editing = null, dragged = false;
+  let pressed = false, restUntil = 0, leaving = 0, tried = null;
+  const rest = (ms) => { restUntil = Math.max(restUntil, performance.now() + ms); };
+  // Nur Leerraum aus dem Quelltext fällt zusammen, geschützte Leerzeichen bleiben
+  const flat = (text) => text.replace(/[ \t\r\n\f]+/g, " ").trim();
 
   // ---- Auswahl und ihre Werte
   const texts = (element) => ["input", "textarea", "select"].includes(element.localName) ? [] : [...element.childNodes].filter((node) => node.nodeType === 3 && node.data.trim());
@@ -88,7 +96,7 @@ export const CANVAS_SCRIPT = String.raw`(() => {
       paddingBlock: px(style.paddingTop), paddingInline: px(style.paddingLeft), marginStart: px(style.marginTop), marginEnd: px(style.marginBottom),
       width: px(style.width) || Math.round(box.width), height: px(style.height) || Math.round(box.height),
       left: px(style.left), top: px(style.top),
-      parts: texts(element).slice(0, 40).map((node) => node.data.replace(/\s+/g, " ").trim().slice(0, 5000)),
+      parts: texts(element).slice(0, 40).map((node) => flat(node.data).slice(0, 5000)),
       before: idOf(near[at - 1]), after: at < 0 ? null : idOf(near[at + 1]), sizable: sizable(element), picture: picture(element), fixed: fixed(element)
     };
   };
@@ -96,6 +104,7 @@ export const CANVAS_SCRIPT = String.raw`(() => {
   const choose = (element, tell = true) => {
     chosen?.removeAttribute("data-canvas-wahl");
     chosen = element;
+    tried = null;
     chosen?.setAttribute("data-canvas-wahl", "");
     place();
     if (tell) report();
@@ -125,18 +134,20 @@ export const CANVAS_SCRIPT = String.raw`(() => {
     if (!editing) return;
     const { field, node, owner, part, old } = editing;
     editing = null;
-    const text = field.textContent.replace(/\s+/g, " ").trim();
-    const changed = keep && text !== "" && text !== old.replace(/\s+/g, " ").trim();
+    rest(250);
+    const text = flat(field.textContent);
+    const changed = keep && text !== "" && text !== flat(old);
     node.data = changed ? old.match(/^\s*/)[0] + text + old.match(/\s*$/)[0] : old;
     field.replaceWith(node);
     place();
-    if (changed) post({ event: "op", op: { op: "text", id: idOf(owner), part, text: text.slice(0, 5000) } });
+    if (changed) post({ event: "op", op: { op: "text", id: idOf(owner), part, was: flat(old), text: text.slice(0, 5000) } });
   };
   const edit = (node) => {
     const owner = node?.parentElement;
     if (!owner || !idOf(owner) || inSvg(owner) || owner.localName === "svg") return;
     const part = texts(owner).indexOf(node);
-    if (part < 0) return;
+    // Sehr Langes käme nur gekürzt zurück
+    if (part < 0 || node.data.length > 5000) return;
     if (owner !== chosen) choose(owner);
     const field = document.createElement("canvas-text");
     field.contentEditable = "plaintext-only";
@@ -165,6 +176,11 @@ export const CANVAS_SCRIPT = String.raw`(() => {
     drag = null;
     for (const mark of [line, guideX, guideY]) draw(mark, null);
     place();
+  };
+  // Gleich umstellen: Der neue Stand braucht einen Moment, und der nächste Schritt zählt schon ab hier
+  const send = (op) => {
+    if (op.op === "move") { byId(op.next)[op.side](byId(op.id)); report(); place(); }
+    post({ event: "op", op });
   };
   const overlap = (a, b, c, d) => Math.min(b, d) - Math.max(a, c);
   // Aus der Karte hinausgezogen ist die Karte gemeint, nicht ihre Überschrift
@@ -251,6 +267,7 @@ export const CANVAS_SCRIPT = String.raw`(() => {
   };
   addEventListener("pointerdown", (event) => {
     dragged = false;
+    pressed = true;
     if (event.composedPath()[0] === host || event.target === host) return;
     if (editing) { if (editing.field.contains(event.target)) return; stopEditing(true); }
     endDrag();
@@ -264,6 +281,7 @@ export const CANVAS_SCRIPT = String.raw`(() => {
     begin(event, chosen, { x: Boolean(grip.dataset.x), y: Boolean(grip.dataset.y) });
   });
   addEventListener("pointermove", (event) => {
+    if (event.buttons === 0) pressed = false;
     if (!drag) return;
     // Losgelassen wurde außerhalb des Rahmens, ohne dass es hier ankam
     if (event.buttons === 0) { endDrag(); return; }
@@ -278,13 +296,17 @@ export const CANVAS_SCRIPT = String.raw`(() => {
     follow(event.altKey);
   }, true);
   addEventListener("pointerup", () => {
+    pressed = false;
+    // Zeit für den zweiten Klick eines Doppelklicks
+    rest(300);
     const op = drag?.moving && drag.result;
     // Der neue Stand kommt gleich vom Programm; bis dahin bleibt es liegen, wo es losgelassen wurde
     if (op) drag.moving = false;
     if (drag) endDrag();
-    if (op) post({ event: "op", op });
+    if (op) send(op);
   }, true);
-  addEventListener("pointercancel", endDrag, true);
+  addEventListener("blur", () => { pressed = false; });
+  addEventListener("pointercancel", () => { pressed = false; endDrag(); }, true);
 
   // ---- Maus und Tasten
   for (const type of ["mousedown", "mouseup", "dblclick", "submit", "dragstart", "auxclick", "contextmenu"]) addEventListener(type, (event) => {
@@ -303,6 +325,7 @@ export const CANVAS_SCRIPT = String.raw`(() => {
     if (event.detail > 0 && !dragged && event.target !== host) choose(event.target.closest?.("[data-d]") ?? null);
   }, true);
   const nudge = (event) => {
+    rest(250);
     const back = event.key === "ArrowUp" || event.key === "ArrowLeft";
     if (!chosen || fixed(chosen) || inSvg(chosen)) return;
     if (free) {
@@ -318,7 +341,7 @@ export const CANVAS_SCRIPT = String.raw`(() => {
     }
     const near = siblings(chosen);
     const next = near[near.indexOf(chosen) + (back ? -1 : 1)];
-    if (next) post({ event: "op", op: { op: "move", id: idOf(chosen), next: idOf(next), side: back ? "before" : "after" } });
+    if (next) send({ op: "move", id: idOf(chosen), next: idOf(next), side: back ? "before" : "after" });
   };
   addEventListener("keydown", (event) => {
     if (event.isComposing) return;
@@ -373,8 +396,17 @@ export const CANVAS_SCRIPT = String.raw`(() => {
     else if (type === "select") { const found = byId(id); if (found !== chosen) choose(found, false); }
     else if (type === "try") {
       const element = byId(id);
+      if (element && tried?.element !== element) tried = { element, style: element.getAttribute("style") };
+      if (element && Object.keys(set ?? {}).length === 0) { if (tried.style === null) element.removeAttribute("style"); else element.setAttribute("style", tried.style); }
       for (const [name, value] of Object.entries(element ? set ?? {} : {})) if (tryable.has(name)) element.style.setProperty(name, value);
       place();
+    } else if (type === "release") {
+      clearTimeout(leaving);
+      const check = () => {
+        if (editing || drag?.moving || pressed || performance.now() < restUntil) leaving = setTimeout(check, 30);
+        else post({ event: "released" });
+      };
+      check();
     } else if (type === "restore") {
       free = event.data.free === true && Boolean(area());
       if (view) show(view);

@@ -20,7 +20,7 @@ function TextField({ label, value, onCommit }: { label: string; value: string; o
   return (
     <label className="prop wide">{label}
       <textarea
-        rows={Math.min(4, Math.ceil(value.length / 28) || 1)} maxLength={5000} value={text}
+        rows={Math.min(4, Math.ceil(value.length / 28) || 1)} maxLength={5000} readOnly={value.length >= 5000} value={text}
         onFocus={() => { busy.current = true; }}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -31,7 +31,7 @@ function TextField({ label, value, onCommit }: { label: string; value: string; o
         }}
         onBlur={() => {
           busy.current = false;
-          const next = text.replace(/\s+/g, " ").trim();
+          const next = text.replace(/[ \t\r\n\f]+/g, " ").trim();
           if (skip.current || !next || next === value) setText(value);
           else onCommit(next);
           skip.current = false;
@@ -41,21 +41,23 @@ function TextField({ label, value, onCommit }: { label: string; value: string; o
   );
 }
 
-function NumberField({ label, value, min = 0, max = 4000, onTry, onCommit }: { label: string; value: number; min?: number; max?: number; onTry: (value: number) => void; onCommit: (value: number) => void }) {
+function NumberField({ label, value, min = 0, max = 4000, onTry, onCommit }: { label: string; value: number; min?: number; max?: number; /** null: zurücknehmen */ onTry: (value: number | null) => void; onCommit: (value: number) => void }) {
   const { text, setText, busy } = useDraft(String(value));
+  const tried = useRef(false);
+  const back = () => { setText(String(value)); if (tried.current) onTry(null); tried.current = false; };
   const read = (raw: string) => { const n = Number(raw); return raw.trim() !== "" && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : undefined; };
   const apply = () => {
     const next = read(text);
-    if (next === undefined || next === value) { setText(String(value)); onTry(value); }
-    else { setText(String(next)); onCommit(next); }
+    if (next === undefined || next === value) back();
+    else { tried.current = false; setText(String(next)); onCommit(next); }
   };
   return (
     <label className="prop">{label}
       <input
         type="number" min={min} max={max} value={text}
         onFocus={() => { busy.current = true; }}
-        onChange={(e) => { setText(e.target.value); const next = read(e.target.value); if (next !== undefined && String(next) === e.target.value) onTry(next); }}
-        onKeyDown={(e) => { if (e.key === "Enter") apply(); if (e.key === "Escape") { setText(String(value)); onTry(value); } }}
+        onChange={(e) => { setText(e.target.value); const next = read(e.target.value); if (next !== undefined && String(next) === e.target.value) { tried.current = true; onTry(next); } }}
+        onKeyDown={(e) => { if (e.key === "Enter") apply(); if (e.key === "Escape") back(); }}
         onBlur={() => { busy.current = false; apply(); }}
       />
     </label>
@@ -84,7 +86,7 @@ export function DesignProps({ id, label, inspect, free, disabled, onOp, onTry }:
 }) {
   const set = (change: StyleSet) => onOp({ op: "style", id, set: change });
   const number = (text: string, name: StyleName, value: number, min?: number, max?: number) => (
-    <NumberField label={text} value={value} min={min} max={max} onTry={(v) => onTry({ [name]: `${v}px` })} onCommit={(v) => set({ [name]: v })} />
+    <NumberField label={text} value={value} min={min} max={max} onTry={(v) => onTry(v === null ? {} : { [name]: `${v}px` })} onCommit={(v) => set({ [name]: v })} />
   );
   const colors = <div className="prop-group">
     {!inspect.fixed && <ColorField label="Schrift" value={inspect.color} onTry={(v) => onTry({ color: v })} onCommit={(v) => set({ color: v })} />}
@@ -96,7 +98,7 @@ export function DesignProps({ id, label, inspect, free, disabled, onOp, onTry }:
   return (
     <fieldset className="props" disabled={disabled}>
       <legend>{label}</legend>
-      {inspect.parts.map((text, part) => <TextField key={part} label={inspect.parts.length > 1 ? `Text ${part + 1}` : "Text"} value={text} onCommit={(next) => onOp({ op: "text", id, part, text: next })} />)}
+      {inspect.parts.map((text, part) => <TextField key={part} label={inspect.parts.length > 1 ? `Text ${part + 1}` : "Text"} value={text} onCommit={(next) => onOp({ op: "text", id, part, was: text, text: next })} />)}
       {colors}
       {!inspect.fixed && <>
         <div className="prop-group">

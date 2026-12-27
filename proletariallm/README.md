@@ -150,7 +150,7 @@ Unter „Bearbeiten“ geht vieles auch ohne Modell, sofort und auch während de
 - `Strg+D` dupliziert, `Entf` löscht, `Alt+Pfeil` verschiebt, `Strg+Z` und `Strg+Y` nehmen zurück und wiederholen.
 
 Eine Canvas lässt sich auch leer beginnen und mit Text, Rechteck und Kreis selbst füllen. Ihr PNG hat genau die gewählte Größe.
-Handänderungen werden zur Fassung, sobald das Modell den nächsten Auftrag bekommt oder du den Entwurf schließt. Zurücknehmen geht nur, solange er offen ist.
+Handänderungen werden zur Fassung, sobald das Modell den nächsten Auftrag bekommt oder du den Entwurf schließt. Zurücknehmen geht bis dahin; ältere Stände holst du über die Fassungen.
 
 Jeder Auftrag ergibt eine Fassung. Eine alte zurückzuholen legt eine neue an und löscht nichts. Gespeichert wird als HTML oder als PNG
 in voller Höhe; für das PNG braucht es Chrome, Edge oder Chromium.

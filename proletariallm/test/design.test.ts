@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import { assignIds, blankCanvas, createDesignStore, elementSource, slug, stripIds } from "@/core/design";
+import { applyOp, assignIds, blankCanvas, createDesignStore, elementSource, slug, stripIds } from "@/core/design";
 import { tempDir } from "./helpers";
 
 const page = (body: string) => `<!doctype html><html lang="de"><head><title>T</title></head><body>${body}</body></html>`;
@@ -131,4 +131,14 @@ test("Canvas: Größe gehört dazu und wird geprüft, alte Entwürfe bleiben les
   // Unbekannte Art oder fehlende Größe: erscheint nicht in der Liste
   await Bun.write(join(cwd, "design", "plakat", "design.json"), JSON.stringify({ title: "Plakat", kind: "canvas" }));
   expect((await store.list()).map((d) => d.name)).toEqual(["mein-kreis"]);
+});
+
+test("eine Datei aus einem Editor: BOM stört nicht, neue Elemente sind gleich wählbar", async () => {
+  const { cwd, store } = await setup();
+  const { name } = await store.create(input);
+  await Bun.write(join(cwd, "design", name, "entwurf.html"), `\ufeff<!doctype html><html><body><p data-d="1">Hallo <b>Welt</b> da</p></body></html>`);
+  const html = await store.read(name);
+  expect(html.startsWith("<!doctype")).toBe(true);
+  expect(html).toContain(`<b data-d="2">Welt</b>`);
+  expect(applyOp(html, { op: "text", id: "1", part: 1, was: "da", text: "dort" })).toContain(`Hallo <b data-d="2">Welt</b> dort</p>`);
 });

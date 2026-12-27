@@ -88,8 +88,8 @@ export function createDesignStore(cwd: string): DesignStore {
   async function readInside(dir: string, ...file: string[]): Promise<string> {
     const real = await realpath(join(dir, ...file));
     if (!real.startsWith(dir + sep)) throw new Error("Die Datei liegt außerhalb des Entwurfs.");
-    // Editoren unter Windows schreiben CRLF; das Modell sucht immer mit LF
-    return (await readFile(real, "utf8")).replace(/\r\n/g, "\n");
+    // Editoren unter Windows schreiben CRLF und manche ein BOM; das Modell sucht immer mit LF
+    return (await readFile(real, "utf8")).replace(/^\ufeff/, "").replace(/\r\n/g, "\n");
   }
 
   async function replaceFile(path: string, text: string): Promise<void> {
@@ -103,8 +103,13 @@ export function createDesignStore(cwd: string): DesignStore {
     return files.flatMap((file) => (/^\d{3,}\.html$/.test(file) ? [Number.parseInt(file, 10)] : [])).sort((a, b) => a - b);
   }
 
+  const usedId = ({ lastId: last }: { lastId?: unknown }) => (typeof last === "number" && Number.isSafeInteger(last) ? last : 0);
   async function current(dir: string): Promise<string> {
-    try { return await readInside(dir, "entwurf.html"); }
+    try {
+      const html = await readInside(dir, "entwurf.html");
+      // Im Editor Eingefügtes hat noch keine Kennung und wäre sonst weder wählbar noch mitgezählt
+      return assignIds(html, usedId(JSON.parse(await readInside(dir, "design.json"))));
+    }
     catch (error) { if (code(error) === "ENOENT") return ""; throw error; }
   }
 
@@ -155,7 +160,7 @@ export function createDesignStore(cwd: string): DesignStore {
       // Eine Kennung kommt nie wieder, sonst zeigte eine alte Auswahl auf ein anderes Element
       const file = join(dir, "design.json");
       const meta = JSON.parse(await readInside(dir, "design.json")) as DesignMeta & { lastId?: unknown };
-      const used = Math.max(typeof meta.lastId === "number" && Number.isSafeInteger(meta.lastId) ? meta.lastId : 0, lastId(before));
+      const used = Math.max(usedId(meta), lastId(before));
       const next = assignIds(html.replace(/\r\n/g, "\n"), used);
       await replaceFile(file, `${JSON.stringify({ ...meta, lastId: Math.max(used, lastId(next)) }, null, 2)}\n`);
       await replaceFile(join(dir, "entwurf.html"), next);

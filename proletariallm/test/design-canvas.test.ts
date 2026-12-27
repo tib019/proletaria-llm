@@ -35,7 +35,8 @@ test.skipIf(!browser)("Ziehen ordnet Geschwister um, in Spalte und Zeile", async
   await show(list);
   await page.drag([100, 150], [100, 10]);
   expect(await ops()).toEqual([{ op: "move", id: "4", next: "2", side: "before" }]);
-  await page.drag([100, 30], [100, 110]);
+  // Der Rahmen hat schon umgestellt: 4, 2, 3
+  await page.drag([100, 90], [100, 170]);
   expect((await ops())[1]).toEqual({ op: "move", id: "2", next: "3", side: "after" });
   // Zurück an den alten Platz und kleines Zittern sind kein Handgriff
   await page.drag([100, 90], [100, 70]);
@@ -67,11 +68,11 @@ test.skipIf(!browser)("Doppelklick ändert das Textstück unter dem Zeiger, mit 
   await doubleClick(190, 20);
   await page.type("zu <b>uns</b> & Eva");
   await page.key("Enter");
-  expect(await ops()).toEqual([{ op: "text", id: "1", part: 1, text: "zu <b>uns</b> & Eva" }]);
+  expect(await ops()).toEqual([{ op: "text", id: "1", part: 1, was: "vorbei", text: "zu <b>uns</b> & Eva" }]);
   await doubleClick(155, 65);
   await page.type("Los geht es");
   await page.click(500, 400);
-  expect((await ops())[1]).toEqual({ op: "text", id: "3", part: 0, text: "Los geht es" });
+  expect((await ops())[1]).toEqual({ op: "text", id: "3", part: 0, was: "Senden", text: "Los geht es" });
 }, 20_000);
 
 test.skipIf(!browser)("Esc verwirft Text, Strg+Z beim Tippen ist kein Handgriff, unverändert sendet nichts", async () => {
@@ -99,7 +100,7 @@ test.skipIf(!browser)("Tasten: verschieben, duplizieren, löschen", async () => 
   await page.key("ArrowDown", "alt");
   await page.key("d", "ctrl");
   await page.key("Delete");
-  expect(await ops()).toEqual([{ op: "move", id: "3", next: "2", side: "before" }, { op: "move", id: "3", next: "4", side: "after" }, { op: "duplicate", id: "3" }, { op: "delete", id: "3" }]);
+  expect(await ops()).toEqual([{ op: "move", id: "3", next: "2", side: "before" }, { op: "move", id: "3", next: "2", side: "after" }, { op: "duplicate", id: "3" }, { op: "delete", id: "3" }]);
 }, 20_000);
 
 test.skipIf(!browser)("Griffe bleiben sichtbar, auch wenn der Entwurf alles versteckt; Inline hat keine", async () => {
@@ -149,7 +150,7 @@ test.skipIf(!browser)("an der Überschrift gezogen kommt die Karte mit, sobald e
   await page.drag([100, 220], [100, 20]);
   expect(await ops()).toEqual([{ op: "move", id: "30", next: "10", side: "before" }]);
   // Innerhalb der Karte bleibt es bei der Überschrift
-  await page.drag([100, 20], [100, 75]);
+  await page.drag([100, 120], [100, 175]);
   expect((await ops())[1]).toEqual({ op: "move", id: "11", next: "12", side: "after" });
 }, 20_000);
 test.skipIf(!browser)("ein Rahmen ohne Größe meldet sich erst, wenn er gemessen werden kann", async () => {
@@ -164,3 +165,32 @@ test.skipIf(!browser)("ein Rahmen ohne Größe meldet sich erst, wenn er gemesse
 test("beim Ansehen gibt es nichts zum Anfassen", () => {
   expect(buildPreview("<html></html>", "ansehen", "abc")).not.toContain("attachShadow");
 });
+
+test.skipIf(!browser)("Probieren lässt sich spurlos zurücknehmen; mehrfach schieben zählt ab dem neuen Platz", async () => {
+  await show(`<main data-d="1"><p data-d="2" style="padding:4px 9px 30px">a</p><p data-d="3">b</p><p data-d="4">c</p></main>`, { id: "2" });
+  const height = async () => (await messages()).findLast((m) => m.event === "select")!;
+  const before = await height();
+  const tell = (command: object) => page.evaluate(`f.contentWindow.postMessage(${JSON.stringify(command)},"*")`);
+  await tell({ type: "try", id: "2", set: { "padding-block": "50px" } });
+  await tell({ type: "try", id: "2", set: {} });
+  await page.evaluate(`f.style.width="700px"`);
+  await Bun.sleep(100);
+  expect((await height())).toMatchObject({ inspect: { height: (before as { inspect: { height: number } }).inspect.height, paddingBlock: 4 } });
+  await page.click(5, 40);
+  for (let i = 0; i < 2; i += 1) await page.key("ArrowDown", "alt");
+  expect((await ops()).map((op) => op.op === "move" && op.next)).toEqual(["3", "4"]);
+}, 20_000);
+test.skipIf(!browser)("abgegeben wird der Rahmen erst, wenn niemand mehr tippt oder drückt", async () => {
+  await show(`<p data-d="1" style="margin:0;height:60px">Hallo</p>`);
+  const released = async () => (await messages()).filter((m) => m.event === "released").length;
+  const ask = () => page.evaluate(`f.contentWindow.postMessage({type:"release"},"*")`);
+  await ask();
+  expect(await released()).toBe(1);
+  await doubleClick(20, 10);
+  await ask();
+  await Bun.sleep(600);
+  expect(await released()).toBe(1);
+  await page.key("Escape");
+  await Bun.sleep(500);
+  expect(await released()).toBe(2);
+}, 20_000);

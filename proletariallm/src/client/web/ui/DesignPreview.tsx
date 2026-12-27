@@ -42,7 +42,7 @@ export function canvasMessage(data: unknown): FrameMessage | undefined {
     case "ready":
       if (!Array.isArray(views) || views.length > MAX_VIEWS || !views.every((v): v is string => typeof v === "string")) return undefined;
       return { type, event, views: views.map((v) => v.slice(0, MAX_LABEL)) };
-    case "settled": return { type, event };
+    case "settled": case "released": return { type, event };
     case "scroll": return typeof top === "number" && Number.isFinite(top) ? { type, event, top: Math.max(0, Math.round(top)) } : undefined;
     case "op": return typeof op === "object" && op !== null ? { type, event, op } : undefined;
     case "step": return direction === "undo" || direction === "redo" ? { type, event, direction } : undefined;
@@ -95,10 +95,25 @@ export function DesignPreview({ design, page, width, fixed, free = false, select
     refocus.current = document.activeElement === elements.current.get(old[0].key);
     return [old[1]];
   });
+  /** Rahmen, deren Skript sich gemeldet hat; nur die können antworten */
+  const alive = useRef(new Set<number>());
+  /** Der neue Rahmen, der gerade ein zweites Mal wiederhergestellt wird und dann nach vorn kommt */
+  const coming = useRef(-1);
+  // Der alte Rahmen gibt erst ab, wenn dort niemand mehr tippt oder zieht
+  const ask = (key: number) => {
+    const [old, next] = last.current.frames;
+    if (next?.key !== key || coming.current === key) return;
+    if (old.mode === "bearbeiten" && alive.current.has(old.key)) elements.current.get(old.key)?.contentWindow?.postMessage({ type: "release" } satisfies CanvasCommand, "*");
+    else swap(key);
+  };
+  const restore = (target: Window | null | undefined) => {
+    const now = last.current;
+    target?.postMessage({ type: "restore", id: now.selected?.id ?? null, top: now.top, view: now.view, scale: now.scale, free: now.free } satisfies CanvasCommand, "*");
+  };
   const [shown, loading] = frames;
   useEffect(() => {
     if (!loading) return;
-    const timer = setTimeout(() => swap(loading.key), SWAP_MS);
+    const timer = setTimeout(() => ask(loading.key), SWAP_MS);
     return () => clearTimeout(timer);
   }, [loading]);
   useLayoutEffect(() => {
@@ -129,9 +144,19 @@ export function DesignPreview({ design, page, width, fixed, free = false, select
       if (!message) return;
       const visible = from === now.frames[0];
       if (message.event === "ready") {
+        alive.current.add(from.key);
         now.onViews?.(message.views);
-        (event.source as Window).postMessage({ type: "restore", id: now.selected?.id ?? null, top: now.top, view: now.view, scale: now.scale, free: now.free } satisfies CanvasCommand, "*");
-      } else if (message.event === "settled") swap(from.key);
+        restore(event.source as Window);
+      } else if (message.event === "settled") { if (coming.current === from.key) swap(from.key); else ask(from.key); }
+      else if (message.event === "released") {
+        const next = now.frames[1];
+        if (!visible || !next) return;
+        if (next.mode === "ansehen" || !alive.current.has(next.key)) { swap(next.key); return; }
+        // Auswahl und Stelle können sich seit dem Laden geändert haben
+        coming.current = next.key;
+        restore(elements.current.get(next.key)?.contentWindow);
+      }
+      else if (message.event === "select" && !visible && coming.current !== from.key) return;
       else if (message.event === "select") now.onSelect(message.id === null || !message.inspect ? null : { id: message.id, label: message.label, inspect: message.inspect });
       else if (!visible) return;
       else if (message.event === "scroll") now.top = message.top;
@@ -157,7 +182,7 @@ export function DesignPreview({ design, page, width, fixed, free = false, select
         <iframe
           key={frame.key} ref={(el) => { if (el) elements.current.set(frame.key, el); else elements.current.delete(frame.key); }}
           title={frame === shown ? `Vorschau: ${design.title}` : "Vorschau lädt"} aria-hidden={frame !== shown || undefined} sandbox="allow-scripts" srcDoc={frame.html} inert={design.running || frame !== shown}
-          onLoad={() => { if (frame.mode === "ansehen") swap(frame.key); }}
+          onLoad={() => { if (frame.mode === "ansehen") ask(frame.key); }}
           style={{ width, height, scale: scale < 1 ? String(scale) : undefined, left: Math.max(0, (space.width - width * scale) / 2), top: fixed === undefined ? 0 : Math.max(0, (space.height - height * scale) / 2), zIndex: frame === shown ? 1 : 0 }}
         />
       ))}

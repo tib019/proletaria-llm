@@ -85,3 +85,20 @@ test("auf der Fläche liegt nichts genau übereinander: Kopien und Neues rücken
   const once = applyOp(area, { op: "add", shape: "rechteck", left: 100, top: 100 });
   expect(applyOp(once, { op: "add", shape: "kreis", left: 100, top: 100 })).toContain("left:120px;top:120px");
 });
+
+test("Textstücke zählen wie im Browser, und passt der alte Text nicht, wird nichts geändert", () => {
+  const spaced = page(`<p data-d="1"><b data-d="2">Mo</b>&ensp;<i data-d="3">18 Uhr</i> Eintritt frei</p>`);
+  expect(applyOp(spaced, { op: "text", id: "1", part: 0, was: "Eintritt frei", text: "Eintritt 5 €" })).toBe(spaced.replace("Eintritt frei", "Eintritt 5 €"));
+  expect(() => applyOp(h1, { op: "text", id: "2", part: 1, was: "etwas anderes", text: "x" })).toThrow("inzwischen geändert");
+  const names = page(`<p data-d="1">Caf&eacute; &amp;\n  Bar&#8230; 10&nbsp;000</p>`);
+  expect(applyOp(names, { op: "text", id: "1", part: 0, was: "Café & Bar… 10\u00a0000", text: "Neu" })).toBe(page(`<p data-d="1">Neu</p>`));
+  expect(applyOp(h1, { op: "text", id: "3", part: 0, text: "10\u00a0000" })).toContain("10\u00a0000");
+});
+test("Stil: jede Schreibweise von Sonderzeichen übersteht die Änderung", () => {
+  const color = { op: "style", id: "1", set: { color: "#111111" } } as const;
+  expect(applyOp(page(`<b data-d="1" style="font-family:&#x27;Inter&#x27;,serif;padding:4px">x</b>`), color)).toContain(`style="font-family:'Inter',serif;padding:4px;color:#111111"`);
+  const image = applyOp(page(`<b data-d="1" style="background-image:url('data:image/svg+xml,&lt;svg/&gt;')">x</b>`), color);
+  expect(image).toContain("url('data:image/svg+xml,<svg/>')");
+  const odd = page(`<b data-d="1" style="content:'&hearts;'">x</b>`);
+  expect(() => applyOp(odd, color)).toThrow("Lass das den Agenten");
+});

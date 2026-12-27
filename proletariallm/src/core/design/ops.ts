@@ -7,7 +7,7 @@ export type StyleSet = Partial<Record<StyleName, string | number | null>>;
 export type Shape = "text" | "rechteck" | "kreis";
 export type CanvasOp =
   /** part: das wievielte direkte Textstück des Elements */
-  | { op: "text"; id: string; part: number; text: string }
+  | { op: "text"; id: string; part: number; text: string; /** was dort stand; passt es nicht mehr, wird nichts geändert */ was?: string }
   | { op: "style"; id: string; set: StyleSet }
   | { op: "move"; id: string; next: string; side: "before" | "after" }
   | { op: "duplicate"; id: string }
@@ -36,7 +36,7 @@ const SHAPES: Record<Shape, string> = {
 /** Der Rahmen zeigt fremden Code: Was nicht genau passt, gilt nicht. */
 export function parseOp(data: unknown): CanvasOp | undefined {
   if (typeof data !== "object" || data === null) return undefined;
-  const { op, id, part, text, set, next, side, shape, left, top } = data as Record<string, unknown>;
+  const { op, id, part, text, was, set, next, side, shape, left, top } = data as Record<string, unknown>;
   if (op === "add") {
     if (typeof shape !== "string" || !Object.hasOwn(SHAPES, shape) || !VALUES.left(left) || !VALUES.top(top)) return undefined;
     return { op, shape: shape as Shape, left: left as number, top: top as number };
@@ -45,7 +45,7 @@ export function parseOp(data: unknown): CanvasOp | undefined {
   switch (op) {
     case "delete": case "duplicate": return { op, id };
     case "move": return typeof next === "string" && ID.test(next) && (side === "before" || side === "after") ? { op, id, next, side } : undefined;
-    case "text": return typeof text === "string" && text.length <= MAX_TEXT && Number.isInteger(part) && (part as number) >= 0 ? { op, id, part: part as number, text } : undefined;
+    case "text": return typeof text === "string" && text.length <= MAX_TEXT && Number.isInteger(part) && (part as number) >= 0 && (was === undefined || (typeof was === "string" && was.length <= MAX_TEXT)) ? { op, id, part: part as number, text, ...(was === undefined ? {} : { was }) } : undefined;
     case "style": {
       if (typeof set !== "object" || set === null) return undefined;
       const entries = Object.entries(set);
@@ -92,11 +92,35 @@ function outline(html: string): Map<string, Range> {
 
 const splice = (html: string, from: number, to: number, text: string) => html.slice(0, from) + text + html.slice(to);
 const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-/** Was der Browser als Leerraum sieht, auch geschützte Leerzeichen */
-const EDGE = /^(?:\s|&nbsp;|&#160;)*|(?:\s|&nbsp;|&#160;)*$/g;
+/** Die gängigen Namen; für alle anderen gibt es im Stil keine Antwort und beim Textvergleich einen Platzhalter */
+const NAMES: Record<string, string> = {
+  quot: '"', apos: "'", amp: "&", lt: "<", gt: ">", nbsp: "\u00a0", ensp: "\u2002", emsp: "\u2003", thinsp: "\u2009", Tab: "\t", NewLine: "\n",
+  auml: "ä", ouml: "ö", uuml: "ü", Auml: "Ä", Ouml: "Ö", Uuml: "Ü", szlig: "ß", eacute: "é", euro: "€", ndash: "–", mdash: "—", hellip: "…", middot: "·", bdquo: "„", ldquo: "“", rdquo: "”", laquo: "«", raquo: "»"
+};
+const ENTITY = /&(?:#x([\da-f]{1,6})|#(\d{1,7})|([a-z][a-z\d]*));/gi;
+/** unknown: was aus Namen wird, die hier niemand kennt */
+const decode = (text: string, unknown = (entity: string) => entity) => text.replace(ENTITY, (entity, hex?: string, number?: string, name?: string) => {
+  if (name) return Object.hasOwn(NAMES, name) ? NAMES[name] : unknown(entity);
+  const point = hex ? Number.parseInt(hex, 16) : Number(number);
+  return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : unknown(entity);
+});
+/** Leerraum am Rand, wie ihn der Browser sieht, also auch als &nbsp; oder &#8194; geschrieben */
+function edges(piece: string): [number, number] {
+  const parts = piece.match(/&[#\w]+;|[\s\S]/g) ?? [];
+  const blank = (part: string) => /^\s$/.test(decode(part));
+  const first = parts.findIndex((part) => !blank(part));
+  if (first < 0) return [piece.length, piece.length];
+  return [parts.slice(0, first).join("").length, parts.slice(0, parts.findLastIndex((part) => !blank(part)) + 1).join("").length];
+}
+const HOLE = "\u0000";
+/** Ist das noch der Text, den der Browser gezeigt hat? */
+function matches(source: string, shown: string): boolean {
+  const pattern = decode(source, () => HOLE).replace(/\s+/g, " ").trim().split(HOLE).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s\\S]{1,2}");
+  return new RegExp(`^${pattern}$`).test(shown.replace(/\s+/g, " ").trim());
+}
 const SEPARATOR = /<!--[\s\S]*?-->|<(script|style|template|noscript)\b[\s\S]*?<\/\1\s*>|<[a-z/!?][^>]*>/gi;
 
-function setText(html: string, target: Required<Range>, children: Range[], part: number, text: string): string {
+function setText(html: string, target: Required<Range>, children: Range[], part: number, text: string, was?: string): string {
   let count = 0;
   // Zwischen den Kindelementen stehen die eigenen Textstücke
   let at = target.from;
@@ -105,11 +129,12 @@ function setText(html: string, target: Required<Range>, children: Range[], part:
     let inside = 0;
     for (const separator of [...gap.matchAll(SEPARATOR), undefined]) {
       const piece = gap.slice(inside, separator?.index ?? gap.length);
-      const [lead, trail] = [piece.match(/^(?:\s|&nbsp;|&#160;)*/)![0], piece.match(/(?:\s|&nbsp;|&#160;)*$/)![0]];
-      if (piece.replace(EDGE, "")) {
+      const [from, to] = edges(piece);
+      if (from < to) {
         if (count === part) {
           const start = at + inside;
-          return splice(html, start + lead.length, start + piece.length - trail.length, escape(text.replace(/\s*[\r\n]+\s*/g, " ").trim()));
+          if (was !== undefined && !matches(piece, was)) throw new Error("Der Text wurde inzwischen geändert.");
+          return splice(html, start + from, start + to, escape(text.replace(/\s*[\r\n]+\s*/g, " ").trim()));
         }
         count += 1;
       }
@@ -141,7 +166,7 @@ function declarations(style: string): Array<[string, string]> {
   });
 }
 
-const decode = (value: string) => value.replace(/&(?:quot|#34);/g, '"').replace(/&(?:apos|#39);/g, "'").replace(/&amp;/g, "&");
+const readStyle = (value: string) => decode(value, () => { throw new Error("Der Stil hier enthält ungewöhnliche Sonderzeichen. Lass das den Agenten ändern."); });
 
 function setStyle(html: string, id: string, set: StyleSet): string {
   let done = false;
@@ -149,7 +174,7 @@ function setStyle(html: string, id: string, set: StyleSet): string {
     element(element) {
       if (done) return;
       done = true;
-      let list = declarations(decode(element.getAttribute("style") ?? ""));
+      let list = declarations(readStyle(element.getAttribute("style") ?? ""));
       const drop = (test: (name: string, value: string) => boolean) => { list = list.filter(([name, value]) => !test(name.toLowerCase(), value)); };
       for (const [name, value] of Object.entries(set)) {
         // Ein Verlauf in background-image läge sonst über der neuen Farbe
@@ -170,7 +195,7 @@ function setStyle(html: string, id: string, set: StyleSet): string {
 function shifted(source: string, id: string): string {
   let style = "";
   new HTMLRewriter().on(`[data-d="${id}"]`, { element(element) { style ||= element.getAttribute("style") ?? ""; } }).transform(source);
-  const now = new Map(declarations(decode(style)).map(([name, value]) => [name.toLowerCase(), /^-?[\d.]+px$/.test(value) ? Math.round(Number.parseFloat(value)) : undefined]));
+  const now = new Map(declarations(readStyle(style)).map(([name, value]) => [name.toLowerCase(), /^-?[\d.]+px$/.test(value) ? Math.round(Number.parseFloat(value)) : undefined]));
   const [left, top] = [now.get("left"), now.get("top")];
   return left === undefined || top === undefined ? source : setStyle(source, id, { left: left + SHIFT, top: top + SHIFT });
 }
@@ -199,7 +224,7 @@ export function applyOp(html: string, op: CanvasOp): string {
     return setStyle(html, op.id, op.set);
   }
   const target = whole(op.id);
-  if (op.op === "text") return setText(html, target, [...all.values()].filter((range) => range.parent === op.id).sort((a, b) => a.start - b.start), op.part, op.text);
+  if (op.op === "text") return setText(html, target, [...all.values()].filter((range) => range.parent === op.id).sort((a, b) => a.start - b.start), op.part, op.text, op.was);
   if (target.area) throw new Error("Die Fläche selbst bleibt, wie sie ist.");
   if (op.op === "move") {
     const next = whole(op.next);
