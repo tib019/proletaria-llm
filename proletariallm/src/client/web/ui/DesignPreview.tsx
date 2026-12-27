@@ -6,7 +6,8 @@ export type Mode = "bearbeiten" | "ansehen";
 export interface Selection { id: string; label: string; inspect: Inspect }
 /** Was aus dem Rahmen kommt; den Inhalt von op prüft erst der Hub */
 export type FrameMessage = Exclude<CanvasMessage, { event: "op" }> | { type: "canvas"; event: "op"; op: unknown };
-export interface Page { html: string; mode: Mode }
+/** size: Maße eines Logos in seinen eigenen Einheiten */
+export interface Page { html: string; mode: Mode; size?: { width: number; height: number } }
 
 const MAX_LABEL = 60;
 const MAX_VIEWS = 30;

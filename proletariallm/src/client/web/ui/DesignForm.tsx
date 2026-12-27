@@ -19,7 +19,7 @@ export function designRequest(input: DesignInput, images: UiUpload[], blank = fa
   return { type: "design_create", kind, ...(kind === "canvas" ? { size } : {}), ...(blank ? { blank } : {}), title, purpose, audience: input.audience.trim(), tone: input.tone.trim(), ...(images.length ? { images } : {}) };
 }
 
-const KINDS = [["webseite", "Webseite", "Eine Seite zum Lesen und Handeln"], ["app", "App", "Mehrere Ansichten, klickbar"], ["canvas", "Canvas", "Eine feste Fläche, frei belegbar"]] as const;
+const KINDS = [["webseite", "Webseite", "Eine Seite zum Lesen und Handeln"], ["app", "App", "Mehrere Ansichten, klickbar"], ["canvas", "Canvas", "Eine feste Fläche, frei belegbar"], ["logo", "Logo", "Ein Zeichen oder Schriftzug"]] as const;
 const SIZES = [["Quadrat", 1080, 1080], ["Hochformat", 1080, 1350], ["Folie", 1920, 1080], ["Blatt A4", 794, 1123]] as const;
 
 export function DesignForm({ send, locked, vision }: { send: (message: ClientMessage) => void; locked?: string; vision?: boolean }) {

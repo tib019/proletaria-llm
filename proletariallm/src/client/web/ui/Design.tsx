@@ -6,6 +6,8 @@ import type { Draft } from "./Composer";
 import { DesignForm } from "./DesignForm";
 import { DesignPreview, type Mode, type Page, type Selection } from "./DesignPreview";
 import { DesignProps } from "./DesignProps";
+import { exportFormats } from "@/core/design/formats";
+import { ExportMenu, type ExportChoice } from "./ExportMenu";
 import { Icon } from "./Icon";
 import { formatDate } from "./labels";
 
@@ -14,6 +16,7 @@ type Send = (message: ClientMessage) => void;
 export interface Refusal { message: string; text?: string; images?: UiUpload[]; n: number }
 
 const SHAPES = [["text", "Text", 80, 46], ["rechteck", "Rechteck", 240, 240], ["kreis", "Kreis", 240, 240]] as const;
+const LOGO_EDGE = 800;
 const WIDTHS = [["Handy", 390], ["Tablet", 768], ["Desktop", 1280]] as const;
 const MIN_WIDTH = 320;
 const MAX_WIDTH = 1920;
@@ -45,7 +48,7 @@ function Start({ state, send, locked, vision, problem }: { state: UiState; send:
         <div className="plan-list">
           {designs?.map((d) => (
             <button key={d.name} onClick={() => send({ type: "design_open", name: d.name })}>
-              <span className="name">{d.title}<small>{{ app: "App", webseite: "Webseite", canvas: "Canvas" }[d.kind]} · {formatDate(d.updatedAt)}</small></span>
+              <span className="name">{d.title}<small>{{ app: "App", webseite: "Webseite", canvas: "Canvas", logo: "Logo" }[d.kind]} · {formatDate(d.updatedAt)}</small></span>
               <span className="value">{d.versions === 1 ? "1 Fassung" : `${d.versions} Fassungen`}</span>
             </button>
           ))}
@@ -63,18 +66,27 @@ function usePreview(design: UiDesign, mode: Mode, version: number | null, again:
     const stop = new AbortController();
     const query = new URLSearchParams({ name, mode, ...(version === null ? {} : { version: String(version) }) });
     fetch(`/api/design/preview?${query}`, { signal: stop.signal })
-      .then(async (r) => { if (!r.ok) throw new Error(await r.text()); setResult({ page: { html: ((await r.json()) as { html: string }).html, mode }, problem: "" }); })
+      .then(async (r) => { if (!r.ok) throw new Error(await r.text()); setResult({ page: { ...((await r.json()) as Omit<Page, "mode">), mode }, problem: "" }); })
       .catch((error: Error) => { if (!stop.signal.aborted) setResult({ page: { html: "", mode }, problem: error.message }); });
     return () => stop.abort();
   }, [name, revision, mode, version, again]);
   return result;
 }
 
-async function download(design: UiDesign, format: "html" | "png", width: number): Promise<void> {
+/** Was sich speichern lässt, mit Hinweis, wo es sonst eine Überraschung gäbe */
+export function exportChoices(kind: UiDesign["kind"], width: number, hasText: boolean): ExportChoice[] {
+  return exportFormats(kind).flatMap((format): ExportChoice[] => {
+    if (format === "png" && kind === "logo") return [512, 1024].map((side) => ({ format, width: side, label: `PNG ${side}`, hint: "Bild mit durchsichtigem Grund" }));
+    const hint = { html: "eine Datei, überall zu öffnen", png: kind === "canvas" ? "Bild in voller Größe" : `Bild, ${width} Pixel breit`, pdf: { webseite: "A4 zum Drucken", app: "eine Seite je Ansicht", canvas: "eine Seite in voller Größe", logo: "" }[kind], svg: hasText ? "Enthält Schrift. Für andere Rechner lieber PNG." : "verlustfrei in jeder Größe", ico: "Symbol für Programme und Webseiten" }[format];
+    return [{ format, width, label: format.toUpperCase(), hint }];
+  });
+}
+
+async function download(design: UiDesign, { format, width = 1280 }: ExportChoice): Promise<void> {
   const response = await fetch(`/api/design/export?${new URLSearchParams({ name: design.name, format, width: String(width) })}`);
   if (!response.ok) throw new Error(await response.text());
   const url = URL.createObjectURL(await response.blob());
-  const link = Object.assign(document.createElement("a"), { href: url, download: format === "png" ? `${design.name}-${width}.png` : `${design.name}.html` });
+  const link = Object.assign(document.createElement("a"), { href: url, download: /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? `${design.name}.${format}` });
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
@@ -85,7 +97,8 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
   const [width, setWidth] = useState<number>(design.size?.width ?? (design.kind === "app" ? 390 : 1280));
   const [version, setVersion] = useState<number | null>(null);
   const [selected, setSelected] = useState<Selection | null>(null);
-  const [exporting, setExporting] = useState<"html" | "png">();
+  const [exporting, setExporting] = useState(false);
+  const [dark, setDark] = useState(false);
   const [problem, setProblem] = useState(refusal && refusal.text === undefined ? refusal.message : "");
   const [refused, setRefused] = useState(refusal?.text === undefined ? "" : refusal.message);
   const [draft, setDraft] = useState<Draft>();
@@ -101,6 +114,9 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
   const byHand = (op: unknown) => { setProblem(""); send({ type: "design_edit_by_hand", name: design.name, op }); };
   const step = (direction: "undo" | "redo") => { if (design.history[direction] && !design.running) send({ type: "design_step_by_hand", name: design.name, direction }); };
   const { size } = design;
+  const logo = design.kind === "logo";
+  // Ein Logo hat eigene Einheiten; gezeigt wird es immer gleich groß
+  const board = logo ? { width: Math.round((LOGO_EDGE * (page.size?.width ?? 1)) / Math.max(page.size?.width ?? 1, page.size?.height ?? 1)), height: Math.round((LOGO_EDGE * (page.size?.height ?? 1)) / Math.max(page.size?.width ?? 1, page.size?.height ?? 1)) } : size;
   const free = size !== undefined;
 
   useEffect(() => { setVersion(null); }, [design.revision]);
@@ -115,12 +131,12 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
   }, [refusal]);
 
   const select = useCallback((next: Selection | null) => setSelected(next), []);
-  const save = async (format: "html" | "png") => {
-    setExporting(format);
+  const save = async (choice: ExportChoice) => {
+    setExporting(true);
     setProblem("");
-    try { await download(design, format, width); }
+    try { await download(design, choice); }
     catch (error) { setProblem((error as Error).message); }
-    finally { setExporting(undefined); }
+    finally { setExporting(false); }
   };
   const talk: UiState = { ...state, items: design.items, running: design.running, question: design.running ? state.question : null, jobs: [], todos: [] };
   const chip = selected && !old && (
@@ -164,7 +180,13 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
             <button aria-pressed={shown === "bearbeiten"} disabled={old} onClick={() => setMode("bearbeiten")} title="Elemente anklicken und ändern lassen">Bearbeiten</button>
             <button aria-pressed={shown === "ansehen"} onClick={() => setMode("ansehen")} title="Knöpfe und Navigation reagieren">Ansehen</button>
           </div>
-          {size ? <>
+          {logo ? <>
+            <div className="segments" role="group" aria-label="Grund">
+              <button aria-pressed={!dark} onClick={() => setDark(false)}>Hell</button>
+              <button aria-pressed={dark} onClick={() => setDark(true)}>Dunkel</button>
+            </div>
+            {page.html && page.size && <span className="tiny" data-dark={dark || undefined} title="So wirkt es in 32 Pixeln"><LogoTiny page={page} /></span>}
+          </> : size ? <>
             <span className="hint size">{size.width} × {size.height}</span>
             {shown === "bearbeiten" && <div className="segments" role="group" aria-label="Einfügen">
               {SHAPES.map(([shape, name, w, h]) => <button key={shape} disabled={design.running || !page.html} title={`${name} einfügen`} onClick={() => byHand({ op: "add", shape, left: Math.max(0, Math.round((size.width - w) / 2)), top: Math.max(0, Math.round((size.height - h) / 2)) })}>{name}</button>)}
@@ -188,15 +210,12 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
           )}
           {old
             ? <button className="primary" disabled={state.running} onClick={() => send({ type: "design_restore", name: design.name, version: version! })}>Zurückholen</button>
-            : <>
-              <button disabled={!page.html || exporting !== undefined} onClick={() => void save("html")} title="Als HTML-Datei speichern">HTML</button>
-              <button disabled={!page.html || exporting !== undefined} onClick={() => void save("png")} title={`Als Bild mit ${width} Pixel Breite speichern`}>{exporting === "png" ? "Bild entsteht …" : "PNG"}</button>
-            </>}
+            : <ExportMenu choices={exportChoices(design.kind, width, /<text[\s>]/i.test(page.html))} busy={exporting ? "Entsteht …" : undefined} disabled={!page.html} onChoose={(choice) => void save(choice)} />}
         </div>
         {(problem || failed) && <p className="notice error design-problem" role="alert">{problem || failed}</p>}
-        <div className="design-canvas">
+        <div className="design-canvas" data-dark={(logo && dark) || undefined}>
           {page.html || design.versions.length > 0
-            ? <DesignPreview design={design} page={page} width={width} fixed={size?.height} free={free} selected={selected} onSelect={select} view={part} onViews={setViews} onOp={byHand} onStep={step} control={control} />
+            ? <DesignPreview design={design} page={page} width={board?.width ?? width} fixed={board?.height} free={free} selected={selected} onSelect={select} view={part} onViews={setViews} onOp={byHand} onStep={step} control={control} />
             : <p className="hint blank">{design.running ? "Der erste Entwurf dauert zwei bis vier Minuten." : "Noch leer. Beschreibe im Gespräch, was entstehen soll."}</p>}
           {design.running && <p className="cover" role="status"><span><span className="pulse" />Wird geändert …</span></p>}
         </div>
@@ -210,6 +229,13 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
       </section>
     </div>
   );
+}
+
+/** Klein geht viel verloren; das soll man beim Entwerfen immer mit sehen */
+function LogoTiny({ page }: { page: Page }) {
+  const { width, height } = page.size!;
+  const scale = 32 / Math.max(width, height);
+  return <iframe title="Logo in 32 Pixeln" aria-hidden inert tabIndex={-1} sandbox="allow-scripts" srcDoc={page.html} style={{ width, height, scale: String(scale), marginRight: width * (scale - 1), marginBottom: height * (scale - 1) }} />;
 }
 
 /** Erst mit Enter oder beim Verlassen übernehmen, sonst springt die Vorschau bei jeder Ziffer */

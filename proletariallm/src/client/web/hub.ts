@@ -335,7 +335,7 @@ export class UiHub {
     // Leer beginnen braucht kein Modell
     if (empty) this.assertDesignFree(); else this.assertDesignTurn();
     const [name, goal] = [title.trim(), purpose.trim()];
-    if (kind !== "webseite" && kind !== "app" && kind !== "canvas") throw new Error("Unbekannte Art.");
+    if (kind !== "webseite" && kind !== "app" && kind !== "canvas" && kind !== "logo") throw new Error("Unbekannte Art.");
     if (!name || (!goal && !empty)) throw new Error("Titel und Zweck werden gebraucht.");
     if (name.length > MAX_DESIGN_TITLE || goal.length > MAX_DESIGN_PURPOSE) throw new Error(`Höchstens ${MAX_DESIGN_TITLE} Zeichen für den Titel und ${MAX_DESIGN_PURPOSE} für den Zweck.`);
     // Erst die Bilder: Scheitert eines, soll kein leerer Entwurf zurückbleiben
@@ -347,7 +347,7 @@ export class UiHub {
     finally { this.switching = false; }
     if (empty) return;
     const text = [
-      `Entwirf ${{ app: "die App", webseite: "die Webseite", canvas: "die Canvas" }[kind]} „${name}“.`, `Zweck: ${goal}`,
+      `Entwirf ${{ app: "die App", webseite: "die Webseite", canvas: "die Canvas", logo: "das Logo" }[kind]} „${name}“.`, `Zweck: ${goal}`,
       audience.trim() && `Für wen: ${audience.trim()}`, tone.trim() && `Ton: ${tone.trim()}`, images.length > 0 && "Vorlage: siehe Bild."
     ].filter(Boolean).join("\n");
     void this.runDesign(created, { text, images });

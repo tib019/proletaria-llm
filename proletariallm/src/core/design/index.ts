@@ -7,3 +7,6 @@ export * from "./canvas";
 export * from "./preview";
 export * from "./browser";
 export * from "./capture";
+export * from "./formats";
+export * from "./logo";
+export * from "./export";

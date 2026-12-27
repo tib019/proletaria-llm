@@ -1,5 +1,6 @@
 import page from "./ui/index.html";
 import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
+import type { ExportFormat } from "@/core/design";
 import type { StoredImage } from "@/core/images";
 import { AntiKiError, isAntiKiView, type AntiKiView } from "./anti-ki";
 import type { DesignDesk } from "./design";
@@ -28,11 +29,11 @@ async function serveDesign(design: UiBackend["design"], path: string, params: UR
     if (path === "/api/designs") return Response.json(await design.list());
     if (path === "/api/design/preview") {
       const version = params.get("version");
-      return Response.json({ html: await design.preview(name, params.get("mode") === "ansehen" ? "ansehen" : "bearbeiten", version ? Number(version) : undefined) }, { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+      return Response.json(await design.preview(name, params.get("mode") === "ansehen" ? "ansehen" : "bearbeiten", version ? Number(version) : undefined), { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
     }
     if (path === "/api/design/export") {
       const width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(Number(params.get("width"))) || 1280));
-      const { bytes, type, file } = await design.export(name, params.get("format") === "png" ? "png" : "html", width);
+      const { bytes, type, file } = await design.export(name, (params.get("format") ?? "html") as ExportFormat, width);
       return new Response(bytes as string | Uint8Array<ArrayBuffer>, { headers: { "content-type": type, "content-disposition": `attachment; filename="${file}"`, "x-content-type-options": "nosniff", "cache-control": "no-store" } });
     }
   } catch (error) { return new Response(error instanceof Error ? error.message : String(error), { status: 404 }); }

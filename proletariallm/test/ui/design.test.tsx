@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { applyEvent, emptyState, summarize, type UiDesign, type UiState } from "@/client/web/state";
 import { Composer } from "@/client/web/ui/Composer";
-import { Design } from "@/client/web/ui/Design";
+import { Design, exportChoices } from "@/client/web/ui/Design";
 import { DesignForm, designRequest } from "@/client/web/ui/DesignForm";
 import { canvasMessage, DesignPreview, fitFrame } from "@/client/web/ui/DesignPreview";
 import { DesignProps } from "@/client/web/ui/DesignProps";
@@ -135,4 +135,14 @@ test("auf der Canvas verspricht „Nach vorn“ keine Taste, die etwas anderes t
   const props = (free: boolean) => renderToStaticMarkup(<DesignProps id="8" label="x" inspect={inspect} free={free} disabled={false} onOp={none} onTry={none} />);
   expect(props(false)).toContain("Alt + Pfeil");
   expect(props(true)).not.toContain("Alt + Pfeil");
+});
+
+test("Speichern bietet je Art die passenden Formate, und warnt bei Schrift im SVG", () => {
+  const labels = (kind: UiDesign["kind"]) => exportChoices(kind, 390, false).map((c) => c.label);
+  expect(labels("webseite")).toEqual(["HTML", "PNG", "PDF"]);
+  expect(labels("logo")).toEqual(["SVG", "PNG 512", "PNG 1024", "ICO"]);
+  expect(exportChoices("logo", 390, true)[0].hint).toContain("Schrift");
+  const logo = view(state({ design: { ...design, kind: "logo" } }));
+  for (const text of ["Hell", "Dunkel"]) expect(logo).toContain(text);
+  for (const text of ["Handy", "Rechteck"]) expect(logo).not.toContain(text);
 });

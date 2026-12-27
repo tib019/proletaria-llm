@@ -100,7 +100,7 @@ export interface UiJob {
 /** Was im Verlauf eines Agenten passieren kann */
 export type JobStep = Extract<UiEvent, { type: "text" | "reasoning" | "notice" | "tool_start" | "tool_end" }>;
 
-export type UiDesignKind = "webseite" | "app" | "canvas";
+export type UiDesignKind = "webseite" | "app" | "canvas" | "logo";
 /** Der offene Entwurf im Bereich Design */
 export interface UiDesign {
   name: string;

@@ -2,8 +2,8 @@ import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "nod
 import { join, sep } from "node:path";
 import { assignIds, lastId } from "./ids";
 
-/** canvas: eine feste Fläche, auf der alles frei liegt */
-export type DesignKind = "webseite" | "app" | "canvas";
+/** canvas: eine feste Fläche, auf der alles frei liegt. logo: ein einzelnes SVG */
+export type DesignKind = "webseite" | "app" | "canvas" | "logo";
 export interface CanvasSize { width: number; height: number }
 export interface DesignMeta { name: string; title: string; kind: DesignKind; purpose: string; createdAt: string; size?: CanvasSize }
 export interface DesignSummary extends DesignMeta { updatedAt: string; versions: number }
@@ -115,7 +115,7 @@ export function createDesignStore(cwd: string): DesignStore {
 
   async function readMeta(dir: string, name: string): Promise<DesignMeta> {
     const { title, kind, purpose, createdAt, size } = JSON.parse(await readInside(dir, "design.json")) as Partial<DesignMeta>;
-    if (typeof title !== "string" || (kind !== "webseite" && kind !== "app" && !(kind === "canvas" && isSize(size)))) throw new Error("design.json ist unlesbar.");
+    if (typeof title !== "string" || (kind !== "webseite" && kind !== "app" && kind !== "logo" && !(kind === "canvas" && isSize(size)))) throw new Error("design.json ist unlesbar.");
     return { name, title, kind, purpose: typeof purpose === "string" ? purpose : "", createdAt: typeof createdAt === "string" ? createdAt : "", ...(kind === "canvas" && size ? { size: { width: size.width, height: size.height } } : {}) };
   }
 

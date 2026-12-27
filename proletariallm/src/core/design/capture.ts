@@ -8,7 +8,7 @@ const SETTLE_MS = 400;
 const ADDRESS = "http://entwurf.invalid/";
 
 /** Zeigt den Entwurf in einem unsichtbaren Browser. Die Seite kommt aus dem Speicher, jede andere Anfrage wird abgebrochen. */
-async function withDesign<T>(html: string, width: number, use: (page: BrowserPage) => Promise<T>): Promise<T> {
+export async function withDesign<T>(html: string, width: number, use: (page: BrowserPage) => Promise<T>): Promise<T> {
   const page = await openPage(width, VIEW_HEIGHT, { offline: true });
   try {
     let served = false;

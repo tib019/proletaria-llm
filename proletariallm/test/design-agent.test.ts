@@ -127,7 +127,7 @@ test("Canvas: Regeln nennen die Größe, und ohne die feste Fläche wird nichts 
   const prompt = designSystemPrompt("canvas", "27.12.2026", size);
   for (const text of ["1080", "data-flaeche", "position:absolute", "Canvas"]) expect(prompt).toContain(text);
   expect(prompt).not.toContain("Ab 390 px");
-  const tools = new Map(designTools(store, name, size).map((t) => [t.name, t]));
+  const tools = new Map(designTools(store, name, { kind: "canvas", size }).map((t) => [t.name, t]));
   const write = (html: string) => tools.get("design_write")!.execute({ html }, ctx(cwd));
   expect(await write(page("<main>x</main>"))).toMatchObject({ status: "failed", content: expect.stringContaining("data-flaeche") });
   expect((await write(page(`<main data-flaeche style="width:500px;height:1080px">x</main>`))).status).toBe("failed");
@@ -142,7 +142,7 @@ test.skipIf(!findBrowser())("Canvas: Überlappende und abgeschnittene Texte werd
   const store = createDesignStore(cwd);
   const size = { width: 1080, height: 1080 };
   const { name } = await store.create({ title: "Kachel", kind: "canvas", purpose: "x", size });
-  const tools = new Map(designTools(store, name, size).map((t) => [t.name, t]));
+  const tools = new Map(designTools(store, name, { kind: "canvas", size }).map((t) => [t.name, t]));
   const text = (left: number, top: number, width: number, value: string) => `<p style="position:absolute;margin:0;left:${left}px;top:${top}px;width:${width}px;font:28px/36px serif">${value}</p>`;
   const write = async (inner: string) => (await tools.get("design_write")!.execute({ replace_all_content: true, html: page(`<main data-flaeche style="position:relative;width:1080px;height:1080px;overflow:hidden">${inner}</main>`) }, ctx(cwd))).content;
   // „Live-Musik“ bricht um, dadurch rutscht „im Hof“ in die Zeile darunter

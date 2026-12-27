@@ -34,6 +34,16 @@ App
 - Alle Ansichten in dieser einen Datei als <section data-ansicht="name">, genau eine sichtbar, die übrigen mit hidden.
 - Umschalten mit einem kleinen Skript und echten Knöpfen; der aktive Punkt der Navigation trägt aria-current="page".`;
 
+const LOGO = `
+
+Logo
+- Genau ein <svg data-logo viewBox="0 0 Breite Höhe"> im body, sonst nichts; keine Skripte, kein <style>. Bildzeichen quadratisch mit 512 × 512, mit Schriftzug daneben etwa 1200 × 400.
+- Höchstens drei Farben, als Attribut fill oder stroke am Element. Keine Verläufe, Schatten, Filter und Fotos.
+- Eine einzige einfache Idee aus wenigen großen Formen, erkennbar auch bei 32 px. Keine dünnen Linien, keine Verzierung, kein Slogan.
+- Formen sauber ausgerichtet, rundum etwa 6 % Rand. Zusammengehörige Teile in einer <g>.
+- Schrift als <text> mit Systemschrift, font-weight und text-anchor. Kein Hintergrund, außer er gehört zum Zeichen.`;
+const WEB_ONLY = /^- (?:Höchstens zwei Schriftfamilien|Abstände in Vielfachen|Konkrete, glaubwürdige|Fehlen Ort|Eine klare Rangordnung).*\n?/gm;
+
 const canvasRules = ({ width, height }: CanvasSize) => `
 
 Canvas
@@ -44,8 +54,9 @@ Canvas
 - Schriftgrößen passend zur Fläche: Hauptaussage etwa ${Math.round(Math.min(width, height) / 9)} px, kleinster Text mindestens ${Math.max(14, Math.round(Math.min(width, height) / 45))} px. Die feste Reihe oben gilt hier nicht.`;
 
 export function designSystemPrompt(kind: DesignKind, today: string, size?: CanvasSize): string {
-  const rules = size ? RULES.replace(RESPONSIVE, "") : RULES;
-  return `${rules}${kind === "app" ? APP : size ? canvasRules(size) : ""}\n\nHeute ist der ${today}. Art des Entwurfs: ${{ app: "App-Oberfläche", webseite: "Webseite", canvas: "Canvas" }[kind]}.`;
+  const fluid = size || kind === "logo" ? RULES.replace(RESPONSIVE, "") : RULES;
+  const rules = kind === "logo" ? fluid.replace(WEB_ONLY, "").trimEnd() : fluid;
+  return `${rules}${kind === "app" ? APP : kind === "logo" ? LOGO : size ? canvasRules(size) : ""}\n\nHeute ist der ${today}. Art des Entwurfs: ${{ app: "App-Oberfläche", webseite: "Webseite", canvas: "Canvas", logo: "Logo" }[kind]}.`;
 }
 
 export function designPrompt(text: string, selected?: { id: string; source: string }): string {
@@ -79,7 +90,7 @@ export async function runDesignTurn({ store, name, text, selected, attached, too
   if (selected !== undefined && source === undefined) throw new Error("Das gewählte Element gibt es nicht mehr.");
   const engine = new QueryEngine({
     ...context,
-    toolRegistry: createToolRegistry(designTools(store, name, size), { hooks: toolHooks }),
+    toolRegistry: createToolRegistry(designTools(store, name, { kind, size }), { hooks: toolHooks }),
     systemPrompt: designSystemPrompt(kind, today ?? new Date().toLocaleDateString("de-DE"), size),
     maxTurns: 20,
     // Ohne die Erinnerungen des Hauptagenten, die auf Dateiwerkzeuge zielen

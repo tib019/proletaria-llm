@@ -38,7 +38,7 @@ async function setup(script: Reply[]) {
 type Hub = ReturnType<typeof createUiHub>;
 const idle = async (hub: Hub) => { for (let i = 0; i < 400 && hub.busy; i += 1) await Bun.sleep(5); expect(hub.busy).toBe(false); };
 const create = { type: "design_create" as const, title: "Lesekreis", kind: "webseite" as const, purpose: "Neue Leute einladen", audience: "Nachbarn", tone: "" };
-const html = async (hub: Hub) => (JSON.parse(JSON.stringify(await hub.design.preview("lesekreis", "bearbeiten"))) as string);
+const html = async (hub: Hub) => (await hub.design.preview("lesekreis", "bearbeiten")).html;
 
 test("anlegen: der erste Auftrag läuft gleich, die Sitzung des Agenten bleibt unberührt", async () => {
   const { cwd, hub, requests } = await setup([[write(page("<h1>Eins</h1>"))], say]);
@@ -100,7 +100,7 @@ test("Handarbeit bekommt vor dem Auftrag ihre eigene Fassung; zurückholen lösc
   await Bun.write(join(cwd, "design", "lesekreis", "entwurf.html"), page(`<p data-d="1">von Hand</p>`));
   await hub.handle({ type: "design_send", name: "lesekreis", text: "weiter" }); await idle(hub);
   expect(hub.snapshot().design!.versions).toEqual([1, 2, 3]);
-  expect(await hub.design.preview("lesekreis", "ansehen", 2)).toContain("von Hand");
+  expect((await hub.design.preview("lesekreis", "ansehen", 2)).html).toContain("von Hand");
   const before = hub.snapshot().design!.revision;
   await hub.handle({ type: "design_restore", name: "lesekreis", version: 1 });
   expect(hub.snapshot().design!.versions).toEqual([1, 2, 3, 4]);
@@ -146,6 +146,7 @@ test("Server: nur angemeldet, nie als Seite, Abgelehntes kommt zum Entwurf zurü
   expect(preview.headers.get("content-type")).toContain("application/json");
   expect(((await preview.json()) as { html: string }).html).toContain("Content-Security-Policy");
   for (const query of ["name=fehlt", "name=..%2F..%2Fx", "name=lesekreis&version=9"]) expect((await get(`/api/design/preview?${query}`)).status).toBe(404);
+  for (const format of ["svg", "exe"]) expect((await get(`/api/design/export?name=lesekreis&format=${format}`)).status).toBe(404);
   const file = await get("/api/design/export?name=lesekreis&format=html");
   expect(file.headers.get("content-disposition")).toBe(`attachment; filename="lesekreis.html"`);
   expect(await file.text()).toBe(page("<p>eins</p>"));

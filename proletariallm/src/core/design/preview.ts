@@ -21,17 +21,20 @@ export function withoutTricks(html: string): string {
 /** WebRTC kennt keine CSP-Regel, die der Browser beachtet */
 const NO_RTC = `<script>for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });</script>`;
 
+/** Das Logo füllt den Rahmen; den Grund dahinter wählt die Oberfläche */
+const LOGO_VIEW = "<style>html,body{margin:0!important;background:none!important}svg[data-logo]{display:block!important;width:100vw!important;height:100vh!important}</style>";
+
 /**
  * Der Entwurf für den Rahmen der Oberfläche. Regel und Canvas stehen vor allem, was der Entwurf mitbringt;
  * dessen doctype und <head> ordnet der Browser danach richtig ein.
  */
-export function buildPreview(html: string, mode: PreviewMode, nonce: string): string {
+export function buildPreview(html: string, mode: PreviewMode, nonce: string, logo = false): string {
   if (!/^[A-Za-z0-9+/=_-]+$/.test(nonce)) throw new Error("Ungültige Nonce.");
   const editing = mode === "bearbeiten";
   const policy = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${designPolicy(editing ? `'nonce-${nonce}'` : "'unsafe-inline'")}">`;
   const canvas = editing ? `<style>${CANVAS_STYLE}</style><script nonce="${nonce}">${CANVAS_SCRIPT}</script>` : NO_RTC;
   // Wie auf dem Handy: Eine Rollleiste nähme der eingestellten Breite Platz weg
-  return `<!doctype html>${policy}<style>html{scrollbar-width:none}</style>${canvas}${withoutTricks(html)}`;
+  return `<!doctype html>${policy}<style>html{scrollbar-width:none}</style>${logo ? LOGO_VIEW : ""}${canvas}${withoutTricks(html)}`;
 }
 
 export function exportHtml(html: string): string { return stripIds(html); }

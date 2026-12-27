@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { AgentEventSink } from "@/core/agent/types";
 import type { AppRuntime } from "@/core/app/runtime";
-import { applyOp, blankCanvas, buildPreview, capturePng, createDesignStore, exportHtml, elementSource, runDesignTurn, typedDesignText, type CanvasOp, type CanvasSize, type DesignKind, type DesignSummary, type PreviewMode } from "@/core/design";
+import { applyOp, blankCanvas, buildPreview, capturePng, createDesignStore, designPdf, elementSource, exportFormats, exportHtml, logoBox, logoIco, logoPng, logoSvg, runDesignTurn, typedDesignText, type CanvasOp, type CanvasSize, type DesignKind, type DesignSummary, type ExportFormat, type PreviewMode } from "@/core/design";
 import { createToolServices } from "@/runtime/tools";
 import { asSessionId, type ImageRef } from "@/shared/types";
 import { createSessionState, type SessionState } from "@/state/session";
@@ -36,8 +36,9 @@ export interface DesignDesk {
   /** hält den Stand als Fassung fest, wenn er sich geändert hat */
   save(name: string): Promise<number[]>;
   restore(name: string, version: number): Promise<number[]>;
-  preview(name: string, mode: PreviewMode, version?: number): Promise<string>;
-  export(name: string, format: "html" | "png", width: number): Promise<DesignExport>;
+  /** size: Maße eines Logos */
+  preview(name: string, mode: PreviewMode, version?: number): Promise<{ html: string; size?: CanvasSize }>;
+  export(name: string, format: ExportFormat, width: number): Promise<DesignExport>;
 }
 
 export function createDesignDesk(runtime: AppRuntime): DesignDesk {
@@ -123,12 +124,18 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
     async restore(name, version) { await store.restore(name, version); return store.versions(name); },
     async preview(name, mode, version) {
       const html = await store.read(name, version);
-      return html && buildPreview(html, mode, crypto.randomUUID());
+      const { kind } = await store.meta(name);
+      return { html: html && buildPreview(html, mode, crypto.randomUUID(), kind === "logo"), size: kind === "logo" ? logoBox(html) : undefined };
     },
     async export(name, format, width) {
       const html = await store.read(name);
       if (!html) throw new Error("Der Entwurf ist noch leer.");
-      const { size } = await store.meta(name);
+      const { kind, size } = await store.meta(name);
+      if (!exportFormats(kind).includes(format)) throw new Error("Dieses Format gibt es für diese Art nicht.");
+      if (format === "svg") return { bytes: await logoSvg(html), type: "image/svg+xml", file: `${name}.svg` };
+      if (format === "ico") return { bytes: await logoIco(html), type: "image/x-icon", file: `${name}.ico` };
+      if (format === "pdf") return { bytes: await designPdf(html, kind, size), type: "application/pdf", file: `${name}.pdf` };
+      if (kind === "logo") { const side = width >= 1024 ? 1024 : 512; return { bytes: await logoPng(html, side), type: "image/png", file: `${name}-${side}.png` }; }
       return format === "html"
         ? { bytes: exportHtml(html), type: "text/html; charset=utf-8", file: `${name}.html` }
         : { bytes: await capturePng(html, size?.width ?? width, size?.height), type: "image/png", file: `${name}-${size?.width ?? width}.png` };
