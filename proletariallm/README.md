@@ -152,7 +152,7 @@ Unter „Bearbeiten“ geht vieles auch ohne Modell, sofort und auch während de
 Eine Canvas lässt sich auch leer beginnen und mit Text, Rechteck und Kreis selbst füllen. Ihr PNG hat genau die gewählte Größe.
 
 **Logos** entstehen in drei Richtungen nacheinander: Bildzeichen mit Namen, Wortmarke, Monogramm. Du nimmst eine, die anderen bleiben als Fassungen. Drei Varianten gehen auf Wunsch auch bei den anderen Arten.
-Ein Klick wählt die ganze Gruppe, ein Doppelklick ein Teil daraus. Teile lassen sich ziehen, an der Ecke im Verhältnis vergrößern und umfärben. Daneben siehst du das Logo in 32 Pixeln und auf dunklem Grund.
+Ein Klick wählt die ganze Gruppe, ein Doppelklick ein Teil daraus. Teile lassen sich ziehen, an der Ecke im Verhältnis vergrößern und umfärben; mit der Tastatur verschiebt `Alt+Pfeil`, `Alt++` und `Alt+-` ändern die Größe. Daneben siehst du das Logo in 32 Pixeln und auf dunklem Grund.
 
 **Selbstprüfung:** Nach jedem Schreiben misst das Programm im Browser nach: überdeckte und abgeschnittene Texte, seitliches Rollen am Handy, zu wenig Kontrast, doppelte Kennungen. Die Befunde gehen an das Modell zurück.
 Den ersten ganzen Entwurf sieht es sich außerdem einmal selbst an und bessert nach. Das braucht ein Modell, das Bilder versteht, und lässt sich im Formular abschalten. Es findet grobe Fehler, keine schlechten Ideen.

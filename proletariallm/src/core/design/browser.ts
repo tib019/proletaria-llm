@@ -28,8 +28,9 @@ const modifiers = (held: string) => held.split("+").reduce((sum, name) => sum + 
 const OFFLINE = ["--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND", "--webrtc-ip-handling-policy=disable_non_proxied_udp"];
 
 /** Eine Seite in einem frischen, unsichtbaren Chrome oder Edge, gesteuert über das DevTools-Protokoll. */
-export async function openPage(width: number, height: number, { offline = false } = {}): Promise<BrowserPage> {
+export async function openPage(width: number, height: number, { offline = false, signal }: { offline?: boolean; /** beendet den Browser sofort, auch wenn er hängt */ signal?: AbortSignal } = {}): Promise<BrowserPage> {
   const browser = findBrowser();
+  signal?.throwIfAborted();
   if (!browser) throw new Error("Kein Chrome, Edge oder Chromium gefunden. Pfad in PROLETARIA_BROWSER setzen.");
   const dir = await mkdtemp(join(tmpdir(), "plm-design-"));
   const child = spawn(browser, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--hide-scrollbars", "--remote-debugging-port=0", ...(offline ? OFFLINE : []), `--user-data-dir=${dir}`, "about:blank"], { stdio: "ignore", windowsHide: true });
@@ -37,7 +38,16 @@ export async function openPage(width: number, height: number, { offline = false 
   child.on("error", (error) => { gone = error; });
   const exited = new Promise<void>((done) => { child.once("close", () => { gone ??= new Error("Der Browser hat sich beendet."); done(); }); child.once("error", () => done()); });
   let socket: WebSocket | undefined;
+  const calls = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+  const abort = () => {
+    gone ??= new Error("Abgebrochen.");
+    for (const call of calls.values()) call.reject(gone);
+    calls.clear();
+    child.kill();
+  };
+  signal?.addEventListener("abort", abort, { once: true });
   const cleanUp = async () => {
+    signal?.removeEventListener("abort", abort);
     socket?.close();
     child.kill();
     await Promise.race([exited, Bun.sleep(3000)]);
@@ -51,11 +61,10 @@ export async function openPage(width: number, height: number, { offline = false 
       port = (await readFile(join(dir, "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")[0];
       if (!port) await Bun.sleep(40);
     }
-    const targets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{ type: string; webSocketDebuggerUrl: string }>;
+    const targets = (await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal })).json()) as Array<{ type: string; webSocketDebuggerUrl: string }>;
     const target = targets.find((t) => t.type === "page");
     if (!target) throw new Error("Der Browser zeigt keine Seite.");
     const ws = socket = new WebSocket(target.webSocketDebuggerUrl);
-    const calls = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
     const listeners = new Map<string, Array<(params: Params) => void>>();
     ws.onmessage = ({ data }) => {
       const message = JSON.parse(String(data)) as { id?: number; result?: unknown; error?: { message: string }; method?: string; params?: Params };
@@ -70,6 +79,7 @@ export async function openPage(width: number, height: number, { offline = false 
     let last = 0;
     const page: BrowserPage = {
       send: <T>(method: string, params: Params = {}) => new Promise<T>((resolve, reject) => {
+        if (gone) { reject(gone); return; }
         const id = (last += 1);
         const timer = setTimeout(() => { calls.delete(id); reject(new Error(`Der Browser antwortet nicht (${method}).`)); }, CALL_MS);
         calls.set(id, { resolve: (value) => { clearTimeout(timer); resolve(value as T); }, reject: (error) => { clearTimeout(timer); reject(error); } });
@@ -79,7 +89,8 @@ export async function openPage(width: number, height: number, { offline = false 
       async goto(url) {
         const loaded = new Promise<void>((done) => page.on("Page.loadEventFired", () => done()));
         await page.send("Page.navigate", { url });
-        await Promise.race([loaded, Bun.sleep(CALL_MS)]);
+        await Promise.race([loaded, exited, Bun.sleep(CALL_MS)]);
+        if (gone) throw gone;
       },
       async evaluate<T>(expression: string) {
         return (await page.send<{ result: { value: T } }>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;

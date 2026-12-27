@@ -15,6 +15,9 @@ const MAX_FINDINGS = 8;
 const PHONE = 390;
 const DESKTOP = 1280;
 const LONGEST = 1280;
+/** Ein Entwurf, der den Browser aufhält, soll nicht auch noch den Auftrag aufhalten */
+const PATIENCE_MS = 15_000;
+const patience = (signal?: AbortSignal) => AbortSignal.any([AbortSignal.timeout(PATIENCE_MS), ...(signal ? [signal] : [])]);
 
 /** Läuft im Entwurf. phone: auf seitliches Rollen achten */
 const MEASURE = String.raw`((phone) => {
@@ -28,12 +31,41 @@ const MEASURE = String.raw`((phone) => {
   sheet.replaceSync("*{pointer-events:auto!important;animation:none!important;transition:none!important}");
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 
+  const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  // Der Kasten einer Zeile ist viel höher als ihre Buchstaben; gefragt ist, was man sieht
+  const inks = new Map();
+  const ink = (element) => {
+    if (inks.has(element)) return inks.get(element);
+    const style = getComputedStyle(element);
+    paint.font = [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(" ");
+    const range = document.createRange();
+    const found = [];
+    for (const node of element.childNodes) {
+      if (node.nodeType !== 3) continue;
+      let at = 0;
+      for (const char of node.data.slice(0, 3000)) {
+        range.setStart(node, at);
+        range.setEnd(node, at += char.length);
+        if (!char.trim()) continue;
+        const cell = range.getBoundingClientRect();
+        if (!cell.height) continue;
+        const size = paint.measureText(style.textTransform === "uppercase" ? char.toUpperCase() : char);
+        const scale = cell.height / (size.fontBoundingBoxAscent + size.fontBoundingBoxDescent);
+        const base = cell.top + size.fontBoundingBoxAscent * scale;
+        found.push({ left: cell.left, right: cell.right, top: base - size.actualBoundingBoxAscent * scale, bottom: base + size.actualBoundingBoxDescent * scale });
+      }
+    }
+    inks.set(element, found);
+    return found;
+  };
+
   if (logo) {
     const box = area.getBoundingClientRect();
     const slack = Math.max(box.width, box.height) / 100;
+    const over = (own) => own.left < box.left - slack || own.top < box.top - slack || own.right > box.right + slack || own.bottom > box.bottom + slack;
     for (const part of area.children) {
-      const own = part.getBoundingClientRect();
-      if (part.getClientRects().length && own.width + own.height > 0 && (own.left < box.left - slack || own.top < box.top - slack || own.right > box.right + slack || own.bottom > box.bottom + slack)) note("rand", name(part) + " ragt über den Rand des Logos.");
+      const shapes = [part, ...part.querySelectorAll("*")].filter((one) => one.getClientRects().length && !one.closest("defs,symbol,clipPath,mask,pattern,marker,[clip-path],[mask]"));
+      if (shapes.some((one) => /^(text|tspan|textPath)$/.test(one.localName) ? ink(one).some(over) : one.localName !== "g" && over(one.getBoundingClientRect()))) note("rand", name(part) + " ragt über den Rand des Logos.");
     }
     return out;
   }
@@ -72,25 +104,34 @@ const MEASURE = String.raw`((phone) => {
   }
   for (const [i, a] of texts.entries()) for (const b of texts.slice(i + 1)) {
     if (a.unit === b.unit || a.floats !== b.floats) continue;
-    // Zeilen dicht untereinander berühren sich immer etwas; erst ein Siebtel der Höhe stört
-    if (a.lines.some((m) => b.lines.some((n) => Math.min(m.right, n.right) - Math.max(m.left, n.left) > 2 && Math.min(m.bottom, n.bottom) - Math.max(m.top, n.top) > Math.min(m.height, n.height) / 7))) once("ueberdeckt", short(a.unit.innerText) + " und " + short(b.unit.innerText) + " überdecken sich.");
+    // Erst die Kästen, dann nur dort die Buchstaben: So bleibt es auch bei langen Seiten schnell
+    const both = (m, n) => { const cut = { left: Math.max(m.left, n.left), right: Math.min(m.right, n.right), top: Math.max(m.top, n.top), bottom: Math.min(m.bottom, n.bottom) }; return cut.right - cut.left > 1 && cut.bottom - cut.top > 1 ? cut : null; };
+    if (a.lines.some((m) => b.lines.some((n) => { const cut = both(m, n); if (!cut) return false; const near = ink(b.element).filter((one) => both(one, cut)); return near.length > 0 && ink(a.element).some((one) => { const own = both(one, cut); return own && near.some((other) => both(own, other)); }); }))) once("ueberdeckt", short(a.unit.innerText) + " und " + short(b.unit.innerText) + " überdecken sich.");
   }
 
   // ---- Seitliches Rollen am Handy
+  const cutOff = [document.documentElement, document.body].some((element) => /hidden|clip/.test(getComputedStyle(element).overflowX));
   if (phone && document.scrollingElement.scrollWidth > innerWidth + 1) {
     const rolls = (element) => { for (let outer = element.parentElement; outer && outer !== document.body; outer = outer.parentElement) if (getComputedStyle(outer).overflowX !== "visible") return true; return false; };
-    const wide = [...document.querySelectorAll("body *")].filter((element) => element.getClientRects().length && element.getBoundingClientRect().right > innerWidth + 1 && !rolls(element));
+    // Rollt die Seite gar nicht, stört nur Text, der mittendrin abgeschnitten ist, nicht ein Menü, das daneben wartet
+    const wide = cutOff ? [] : [...document.querySelectorAll("body *")].filter((element) => element.getClientRects().length && element.getBoundingClientRect().right > innerWidth + 1 && !rolls(element));
     const causes = wide.filter((element) => !wide.includes(element.parentElement)).slice(0, 2);
-    const long = causes.length ? [] : texts.filter(({ element, lines }) => lines.some((line) => line.right > innerWidth + 1) && !rolls(element)).slice(0, 2).map(({ element }) => element);
+    const long = causes.length ? [] : texts.filter(({ element, lines }) => lines.some((line) => line.right > innerWidth + 1 && (!cutOff || line.left < innerWidth - 1)) && !rolls(element)).slice(0, 2).map(({ element }) => element);
     for (const element of [...causes, ...long]) note("ueberlauf", "Bei " + innerWidth + " px Breite ragt " + name(element) + " rechts hinaus.");
-    if (!causes.length && !long.length) note("ueberlauf", "Bei " + innerWidth + " px Breite rollt die Seite seitlich.");
+    if (!cutOff && !causes.length && !long.length) note("ueberlauf", "Bei " + innerWidth + " px Breite rollt die Seite seitlich.");
   }
 
   // ---- Kontrast, nur auf einfarbigem Grund
-  const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   const rgba = (color) => { paint.clearRect(0, 0, 1, 1); paint.fillStyle = "#000"; paint.fillStyle = color; paint.fillRect(0, 0, 1, 1); return [...paint.getImageData(0, 0, 1, 1).data]; };
   const light = ([r, g, b]) => { const [x, y, z] = [r, g, b].map((part) => { const c = part / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * x + 0.7152 * y + 0.0722 * z; };
   const hex = (color) => "#" + color.slice(0, 3).map((part) => Math.round(part).toString(16).padStart(2, "0")).join("");
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;background:Canvas";
+  document.body.append(probe);
+  // Bei dunklem Farbschema ist auch die leere Seite dunkel
+  const sheetColor = rgba(getComputedStyle(probe).backgroundColor);
+  probe.remove();
+  const painted = (element, pseudo) => { const style = getComputedStyle(element, pseudo); return !/^(none|normal)$/.test(style.content) && (style.backgroundImage !== "none" || rgba(style.backgroundColor)[3] > 0); };
   const ground = (element) => {
     const range = document.createRange();
     range.selectNodeContents([...element.childNodes].find((node) => node.nodeType === 3 && node.data.trim()));
@@ -103,11 +144,12 @@ const MEASURE = String.raw`((phone) => {
     for (const under of stack.slice(at)) {
       const style = getComputedStyle(under);
       if (style.backgroundImage !== "none" || Number(style.opacity) < 1 || (under !== element && ["img", "video", "canvas", "svg", "picture"].includes(under.localName)) || under.ownerSVGElement) return null;
+      if (painted(under, "::before") || painted(under, "::after")) return null;
       const color = rgba(style.backgroundColor);
       if (color[3] === 255) return color;
       if (color[3] > 0) return null;
     }
-    return [255, 255, 255, 255];
+    return sheetColor;
   };
   const pairs = new Set();
   for (const { element } of texts) {
@@ -144,7 +186,7 @@ const showView = (page: BrowserPage, at: number) => page.evaluate<string>(`(() =
 const resize = (page: BrowserPage, width: number, height: number) => page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
 
 /** Grobe Fehler, die sich messen lassen; das Wichtigste zuerst. html mit eingebetteten Bildern. Braucht einen Browser. */
-export async function checkDesign(html: string, kind: DesignKind, size?: CanvasSize): Promise<Finding[]> {
+export async function checkDesign(html: string, kind: DesignKind, size?: CanvasSize, signal?: AbortSignal): Promise<Finding[]> {
   const found = await withDesign(html, size?.width ?? (kind === "logo" ? DESKTOP : PHONE), async (page) => {
     if (kind === "app") {
       const all: Finding[] = [];
@@ -159,7 +201,7 @@ export async function checkDesign(html: string, kind: DesignKind, size?: CanvasS
     if (kind !== "webseite") return first;
     await resize(page, DESKTOP, 900);
     return [...first, ...(await measure(page, false))];
-  }, MEASURE_MS);
+  }, { settle: MEASURE_MS, signal: patience(signal) });
   found.push(...duplicateIds(html).map((id): Finding => ({ kind: "kennung", text: `Die Kennung id="${id}" kommt mehrmals vor.` })));
   found.push(...missingPictures(html).map((src): Finding => ({ kind: "bild", text: `Das Bild ${src} gibt es nicht. Nur die genannten Bilder verwenden.` })));
   const texts = new Set<string>();
@@ -167,7 +209,8 @@ export async function checkDesign(html: string, kind: DesignKind, size?: CanvasS
 }
 
 /** So klein, dass es in jede Anfrage passt: Apps mit den Ansichten nebeneinander, lange Seiten nur mit ihrem Anfang */
-export async function screenshotForModel(html: string, kind: DesignKind, size?: CanvasSize): Promise<Buffer> {
+export async function screenshotForModel(html: string, kind: DesignKind, size?: CanvasSize, stop?: AbortSignal): Promise<Buffer> {
+  const signal = patience(stop);
   const shoot = async (page: BrowserPage, width: number, height: number, scale = Math.min(1, LONGEST / Math.max(width, height))) => {
     const { data } = await page.send<{ data: string }>("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale } });
     return data;
@@ -179,10 +222,10 @@ export async function screenshotForModel(html: string, kind: DesignKind, size?: 
       const count = Math.max(1, Math.min(3, await viewCount(page)));
       for (let i = 0; i < count; i += 1) { await showView(page, i); shots.push(await shoot(page, PHONE, 844, 1)); }
       return shots;
-    });
+    }, { signal });
     const width = views.length * (PHONE + 20) - 20;
-    return withDesign(`<!doctype html><html><body style="margin:0;display:flex;gap:20px;background:#777">${views.map((data) => `<img alt="" width="${PHONE}" height="844" src="data:image/png;base64,${data}">`).join("")}</body></html>`, width, async (page) => Buffer.from(await shoot(page, width, 844), "base64"));
+    return withDesign(`<!doctype html><html><body style="margin:0;display:flex;gap:20px;background:#777">${views.map((data) => `<img alt="" width="${PHONE}" height="844" src="data:image/png;base64,${data}">`).join("")}</body></html>`, width, async (page) => Buffer.from(await shoot(page, width, 844), "base64"), { signal });
   }
-  if (kind === "logo") return withDesign(`<!doctype html><html><head><style>body{margin:0;background:#fff}svg{display:block;width:800px;height:800px}</style></head><body>${await logoSvg(html)}</body></html>`, 800, async (page) => Buffer.from(await shoot(page, 800, 800), "base64"));
-  return withDesign(html, size?.width ?? DESKTOP, async (page) => Buffer.from(await shoot(page, size?.width ?? DESKTOP, size?.height ?? Math.min(1800, Math.max(400, await contentHeight(page)))), "base64"));
+  if (kind === "logo") return withDesign(`<!doctype html><html><head><style>body{margin:0;background:#fff}svg{display:block;width:800px;height:800px}</style></head><body>${await logoSvg(html, signal)}</body></html>`, 800, async (page) => Buffer.from(await shoot(page, 800, 800), "base64"), { signal });
+  return withDesign(html, size?.width ?? DESKTOP, async (page) => Buffer.from(await shoot(page, size?.width ?? DESKTOP, size?.height ?? Math.min(1800, Math.max(400, await contentHeight(page)))), "base64"), { signal });
 }

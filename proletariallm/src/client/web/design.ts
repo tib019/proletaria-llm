@@ -108,9 +108,14 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
     },
     has: async (name, id) => elementSource(await store.read(name), id) !== undefined,
     async open(name) {
-      const { title, kind, size, variants, style } = await store.meta(name);
+      const { title, kind, size, variants: noted, style } = await store.meta(name);
+      const versions = await store.versions(name);
+      // Wurde fassungen/ von Hand geleert, gäbe es sonst nichts mehr zu wählen und kein Weiter
+      const left = noted?.filter(({ version }) => versions.includes(version));
+      const variants = left?.length ? left : undefined;
+      if (noted && left!.length < noted.length) await store.setVariants(name, variants);
       const items = itemsFromMessages((await talk(name)).messages).map((item): UiItem => (item.kind !== "user" ? item : isReview(item.text) ? { id: item.id, kind: "notice", text: REVIEWED, level: "info" } : { ...item, text: typedDesignText(item.text) }));
-      return { name, title, kind, ...(size ? { size } : {}), items, versions: await store.versions(name), ...(variants ? { variants } : {}), ...(style ? { colors: Object.values(style.colors) } : {}) };
+      return { name, title, kind, ...(size ? { size } : {}), items, versions, ...(variants ? { variants } : {}), ...(style ? { colors: Object.values(style.colors) } : {}) };
     },
     async run(name, { text, selected, images, fresh }, events, signal) {
       const { check } = await store.meta(name);

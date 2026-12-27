@@ -135,3 +135,8 @@ test("Logo: Farben und Schriftgröße als Attribut, das Übrige bleibt; Duplikat
   expect(applyOp(mark, { op: "text", id: "4", part: 0, text: "C<D", was: "A & B" })).toContain("C&lt;D</text>");
   expect(parseOp({ op: "style", id: "3", set: { fill: "url(#x)" } })).toBeUndefined();
 });
+test("Logo: ein Teil eines Wortes lässt sich nicht einzeln verschieben", () => {
+  const word = page(`<svg data-logo data-d="1" viewBox="0 0 400 200"><text data-d="2">Kaffee<tspan data-d="3">Haus</tspan></text></svg>`);
+  expect(() => applyOp(word, { op: "transform", id: "3", matrix: [1, 0, 0, 1, 1, 1] })).toThrow("ganze Text");
+  expect(applyOp(word, { op: "duplicate", id: "3" })).not.toContain("transform");
+});

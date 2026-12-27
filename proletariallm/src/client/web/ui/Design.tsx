@@ -44,7 +44,7 @@ function useStyle(): [UiDesignStyle | null | undefined, (style: UiDesignStyle | 
   return [style, setStyle];
 }
 
-function Start({ state, send, locked, vision, problem, proposal }: { proposal?: UiDesignStyle; state: UiState; send: Send; locked?: string; vision?: boolean; problem?: string }) {
+function Start({ state, send, locked, vision, problem, proposal, onStyled }: { proposal?: UiDesignStyle; /** gespeichert oder gelöscht: Der Vorschlag ist erledigt */ onStyled: () => void; state: UiState; send: Send; locked?: string; vision?: boolean; problem?: string }) {
   const { designs, problem: failed } = useDesigns(state.status.cwd);
   const [style, setStyle] = useStyle();
   const own = useRef<HTMLElement>(null);
@@ -72,7 +72,7 @@ function Start({ state, send, locked, vision, problem, proposal }: { proposal?: 
       <section ref={own}>
         <h2>Stil dieses Ordners</h2>
         {proposal && <p className="hint" role="status">Aus dem Entwurf abgelesen. Es gilt erst, wenn du es speicherst.</p>}
-        {style !== undefined && <StyleForm saved={style ?? undefined} proposal={proposal} logos={designs?.filter((d) => d.kind === "logo") ?? []} send={send} onSaved={(next) => setStyle(next ?? null)} />}
+        {style !== undefined && <StyleForm saved={style ?? undefined} proposal={proposal} logos={designs?.filter((d) => d.kind === "logo") ?? []} send={send} onSaved={(next) => { setStyle(next ?? null); onStyled(); }} />}
       </section>
     </div>
   );
@@ -176,12 +176,15 @@ function Workspace({ onStyle, onHandover, state, design, send, online, vision, r
     try { send({ type: "design_picture", name: design.name, image: await toUpload(file), ...(selected ? { selected: selected.id } : {}) }); }
     catch (error) { setProblem((error as Error).message); }
   };
+  const root = useRef<HTMLDivElement>(null);
   const add = useRef(addPicture);
   add.current = addPicture;
   useEffect(() => {
     if (!takesPictures) return;
     const paste = (event: ClipboardEvent) => {
       if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement || !event.clipboardData?.files.length) return;
+      // Der Bereich bleibt im Hintergrund geladen
+      if (!root.current?.checkVisibility()) return;
       event.preventDefault();
       void add.current(event.clipboardData.files);
     };
@@ -207,7 +210,7 @@ function Workspace({ onStyle, onHandover, state, design, send, online, vision, r
 
   return (
     <div
-      className="design" data-tab={tab}
+      ref={root} className="design" data-tab={tab}
       onKeyDown={(e) => {
         const typing = e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && e.target.type !== "color");
         const key = e.key.toLowerCase();
@@ -328,6 +331,6 @@ export function Design({ onHandover, state, send, online, vision, refusal }: { /
   // Mit dem nächsten Entwurf ist der alte Vorschlag überholt
   useEffect(() => { if (opened) setProposal(undefined); }, [opened]);
   const locked = (state.running && !design?.running) || state.analysis?.running ? BUSY : undefined;
-  if (!design) return <div className="design-scroll"><Start state={state} send={send} locked={locked} vision={vision} problem={refusal?.message} proposal={proposal} /></div>;
+  if (!design) return <div className="design-scroll"><Start state={state} send={send} locked={locked} vision={vision} problem={refusal?.message} proposal={proposal} onStyled={() => setProposal(undefined)} /></div>;
   return <Workspace onStyle={setProposal} onHandover={onHandover} key={design.name} state={state} design={design} send={send} online={online} vision={vision} refusal={refusal} locked={locked} />;
 }

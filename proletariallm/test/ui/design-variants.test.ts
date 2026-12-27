@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { readdir } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { shutdownRuntime } from "@/core/app/runtime";
 import type { ProviderRequest, ProviderStreamEvent } from "@/provider/core/contracts";
@@ -113,3 +113,18 @@ test("nicht angesehen wird ohne Bildmodell, abgeschaltet und bei Varianten", asy
   await many.hub.handle(three); await idle(many.hub);
   expect(many.requests).toHaveLength(6);
 }, 20_000);
+
+test("fehlen die Fassungen der Varianten, geht es ohne Wahl weiter", async () => {
+  const { cwd, hub } = await setup([[write(page("<p>eins</p>"))], say, [write(page("<p>zwei</p>"))], say, [write(page("<p>drei</p>"))], say]);
+  await hub.handle(three); await idle(hub);
+  await hub.handle({ type: "design_close" });
+  const folder = join(cwd, "design", "lesekreis", "fassungen");
+  for (const file of ["001.html", "003.html"]) await rm(join(folder, file));
+  await hub.handle({ type: "design_open", name: "lesekreis" });
+  expect(hub.snapshot().design!.variants!.ready.map((v) => v.version)).toEqual([2]);
+  await hub.handle({ type: "design_close" });
+  await rm(join(folder, "002.html"));
+  await hub.handle({ type: "design_open", name: "lesekreis" });
+  expect(hub.snapshot().design!.variants).toBeUndefined();
+  await hub.handle({ type: "design_send", name: "lesekreis", text: "neu" }); await idle(hub);
+});

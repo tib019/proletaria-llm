@@ -149,8 +149,8 @@ test.skipIf(!findBrowser())("Canvas: Überlappende und abgeschnittene Texte werd
   const bad = await write(text(400, 900, 100, "Live-Musik<br>im Hof") + text(100, 970, 800, "Bringt gern etwas mit, wir freuen uns auf alle aus dem Haus") + text(900, 100, 400, "Ganz am Rand steht zu viel Text"));
   expect(bad).toContain("„Live-Musik im Hof“ und „Bringt gern etwas mit");
   expect(bad).toMatch(/„Ganz am Rand[^“]*“ ragt über den Rand/);
-  // Berührt sich fast: 8 von 32 Pixeln Zeilenhöhe
-  expect(await write(text(100, 100, 700, "Oben") + text(100, 124, 700, "Unten"))).toContain("„Oben“ und „Unten“");
+  // Die Buchstaben selbst liegen übereinander
+  expect(await write(text(100, 100, 700, "Oben") + text(100, 112, 700, "Unten"))).toContain("„Oben“ und „Unten“");
   // Dicht untereinander, auf einer Farbfläche und mit Hervorhebung im Text ist alles in Ordnung
   expect(await write(`<div style="position:absolute;left:0;top:0;width:900px;height:400px;background:#eee"></div>${text(100, 100, 700, "Eins <b>fett</b> zwei")}${text(100, 136, 700, "Zwei")}`)).toBe("Entwurf geschrieben.");
 }, 30_000);

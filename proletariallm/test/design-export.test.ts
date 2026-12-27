@@ -63,3 +63,18 @@ test.skipIf(!findBrowser())("PDF: App je Ansicht eine Seite, Canvas genau eine, 
   const [a, c, w] = await Promise.all([designPdf(app, "app"), designPdf(canvas, "canvas", { width: 1080, height: 1350 }), designPdf(page(`<div style="height:3000px">x</div>`), "webseite")]);
   expect([pages(a), pages(c), pages(w)]).toEqual([3, 1, 3]);
 }, 30_000);
+
+test.skipIf(!findBrowser())("SVG: auch als XML gelesen bleibt nichts Fremdes übrig", async () => {
+  const svg = await logoSvg(logo(`<!-- a -- b --><x:script xmlns:x="http://www.w3.org/2000/svg">x()</x:script><h:script xmlns:h="http://www.w3.org/1999/xhtml">x()</h:script><x:foreignObject xmlns:x="http://www.w3.org/2000/svg"><h:iframe srcdoc="x"/></x:foreignObject>
+    <g inkscape:label="Ebene" xml:base="http://x.invalid/" class="a" fill="#b3261e"><rect width="9" height="9" style="fill:image-set('http://x.invalid/a' 1x);opacity:.5"/><rect id="b" fill="url( '#v' )" width="9" height="9"/></g>
+    <x:style xmlns:x="http://www.w3.org/2000/svg">@import "http://x.invalid"</x:style><defs><linearGradient id="v"><stop offset="0" stop-color="#ffffff"/></linearGradient></defs><use xlink:href="#b"/><text>A\u0001B</text>`));
+  for (const bad of ["script", "iframe", "foreignObject", "x.invalid", "inkscape", "xml:base", "<!--", "@import", "\u0001"]) expect(svg).not.toContain(bad);
+  for (const good of ["linearGradient", `href="#b"`, "url( '#v' )", `fill="#b3261e"`, "AB"]) expect(svg).toContain(good);
+}, 20_000);
+test("ein Logo mit <style> wird abgelehnt, sonst fehlten im SVG die Farben", async () => {
+  const cwd = await tempDir();
+  const store = createDesignStore(cwd);
+  const { name } = await store.create({ title: "K", kind: "logo", purpose: "x" });
+  const write = designTools(store, name, { kind: "logo" }).find((t) => t.name === "design_write")!;
+  expect((await write.execute({ html: logo("<style>circle{fill:red}</style><circle r='9'/>") }, ctx(cwd))).content).toContain("<style>");
+});

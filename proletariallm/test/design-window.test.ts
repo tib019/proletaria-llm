@@ -93,3 +93,17 @@ test.skipIf(!findBrowser())("abgelehnter Text verschwindet aus dem Feld und wird
   expect(await field()).toBe("Eins");
   expect(await source()).toBe(before);
 }, 30_000);
+
+test.skipIf(!findBrowser())("ein eingefügtes Bild ändert den Entwurf nur, wenn er zu sehen ist", async () => {
+  const { p, source } = await setup(0);
+  const show = (name: string) => p.evaluate(`[...document.querySelectorAll("button.nav")].find((b)=>b.textContent.includes("${name}")).click()`);
+  const paste = () => p.evaluate(`(async()=>{const c=document.createElement("canvas");c.width=c.height=8;c.getContext("2d").fillRect(0,0,8,8);const blob=await new Promise((d)=>c.toBlob(d));const data=new DataTransfer();data.items.add(new File([blob],"a.png",{type:"image/png"}));document.body.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}))})()`);
+  await show("Agent");
+  await paste();
+  await Bun.sleep(1200);
+  expect(await source()).not.toContain("bilder/");
+  await show("Design");
+  await paste();
+  await Bun.sleep(1200);
+  expect(await source()).toContain("bilder/");
+}, 20_000);

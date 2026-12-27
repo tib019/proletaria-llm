@@ -40,6 +40,8 @@ const VALUES: Record<StyleName, (value: unknown) => boolean> = {
 };
 const isMatrix = (value: unknown): value is Matrix => Array.isArray(value) && value.length === 6
   && value.every((part) => typeof part === "number" && Number.isFinite(part) && Math.abs(part) <= 10_000) && Math.abs(value[0] * value[3] - value[1] * value[2]) > 1e-9;
+/** Teile eines Textes: SVG wertet transform an ihnen nicht aus */
+const IN_TEXT = new Set(["tspan", "textpath"]);
 const DRAWN = new Set(["fill", "stroke", "font-size", "font-weight"]);
 const SHAPES: Record<Shape, string> = {
   text: `<p style="position:absolute;left:Xpx;top:Ypx;margin:0;font-size:40px;color:#1c1c1c">Text</p>`,
@@ -353,6 +355,7 @@ export function applyOp(html: string, op: CanvasOp | PictureOp): string {
   if (target.logo) throw new Error("Das Logo selbst bleibt, wie es ist. Ändern lassen sich seine Teile.");
   if (op.op === "transform") {
     if (!target.drawn) throw new Error("Das geht nur bei Teilen im Logo.");
+    if (IN_TEXT.has(target.tag)) throw new Error("Verschieben lässt sich nur der ganze Text.");
     return setTransform(html, op.id, op.matrix);
   }
   if (target.area) throw new Error("Die Fläche selbst bleibt, wie sie ist.");
@@ -379,6 +382,6 @@ export function applyOp(html: string, op: CanvasOp | PictureOp): string {
   if (op.op === "delete") return splice(html, target.start - (/^\s/.test(html.slice(target.end)) ? space.length : 0), target.end, "");
   const source = html.slice(target.start, target.end);
   // Kennungen vergibt die Ablage neu; doppelte id-Namen wären ungültig
-  const copy = new HTMLRewriter().on("*", { element(element) { for (const name of ["data-d", "id"]) if (element.hasAttribute(name)) element.removeAttribute(name); } }).transform(target.drawn ? setTransform(source, op.id, [1, 0, 0, 1, SHIFT, SHIFT]) : target.parent !== null && all.get(target.parent)?.area ? shifted(source, op.id) : source);
+  const copy = new HTMLRewriter().on("*", { element(element) { for (const name of ["data-d", "id"]) if (element.hasAttribute(name)) element.removeAttribute(name); } }).transform(target.drawn && IN_TEXT.has(target.tag) ? source : target.drawn ? setTransform(source, op.id, [1, 0, 0, 1, SHIFT, SHIFT]) : target.parent !== null && all.get(target.parent)?.area ? shifted(source, op.id) : source);
   return splice(html, target.end, target.end, space + copy);
 }

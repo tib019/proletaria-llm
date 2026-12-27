@@ -149,12 +149,13 @@ export function DesignProps({ id, label, inspect, free, disabled, refused = 0, s
         </div>
         </>}
         <div className="prop-actions">
-          <button type="button" disabled={!inspect.before} onClick={() => onOp({ op: "move", id, next: inspect.before!, side: "before" })} title={free ? undefined : "Alt + Pfeil nach oben"}>{back}</button>
-          <button type="button" disabled={!inspect.after} onClick={() => onOp({ op: "move", id, next: inspect.after!, side: "after" })} title={free ? undefined : "Alt + Pfeil nach unten"}>{front}</button>
+          <button type="button" disabled={!inspect.before} onClick={() => onOp({ op: "move", id, next: inspect.before!, side: "before" })} title={free || svg ? undefined : "Alt + Pfeil nach oben"}>{back}</button>
+          <button type="button" disabled={!inspect.after} onClick={() => onOp({ op: "move", id, next: inspect.after!, side: "after" })} title={free || svg ? undefined : "Alt + Pfeil nach unten"}>{front}</button>
           <button type="button" onClick={() => onOp({ op: "duplicate", id })} title="Strg + D">Duplizieren</button>
           <button type="button" onClick={() => onOp({ op: "delete", id })} title="Entf">Löschen</button>
         </div>
       </>}
+      {svg && !inspect.fixed && <p className="hint">Alt + Pfeil verschiebt, Alt + Plus und Alt + Minus ändern die Größe.</p>}
       {!free && !svg && <p className="hint">Gilt für alle Breiten.</p>}
     </fieldset></Swatches></Refused>
   );

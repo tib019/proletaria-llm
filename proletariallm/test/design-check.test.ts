@@ -48,3 +48,24 @@ test.skipIf(!findBrowser())("das Bild für das Modell bleibt klein", async () =>
   expect(sizes[1][0]).toBeGreaterThan(780);
   expect(sizes[2]).toEqual([1280, 720]);
 }, 30_000);
+
+test.skipIf(!findBrowser())("nichts zu melden bei engen Überschriften, Grund aus ::before, dunklem Schema und verstecktem Menü", async () => {
+  const canvas = page(`<main data-flaeche style="position:relative;width:1080px;height:1080px;overflow:hidden"><p style="position:absolute;margin:0;left:50px;top:50px;font:700 120px/120px sans-serif">SOMMER</p><p style="position:absolute;margin:0;left:50px;top:165px;font:700 120px/120px sans-serif">FEST</p></main>`);
+  const all = await Promise.all([
+    checkDesign(page(`<h1 style="font-size:56px;line-height:1;margin:0">Lesekreis</h1><p style="margin:4px 0 0;font-size:56px;line-height:1">Montag</p>`), "webseite"),
+    checkDesign(page(`<header>Weiß auf Blau</header>`, "header{position:relative;color:#fff;z-index:0}header::before{content:'';position:absolute;inset:0;background:#0b2545;z-index:-1}"), "webseite"),
+    checkDesign(page(`<p>Hell auf Dunkel</p>`, ":root{color-scheme:dark}"), "webseite"),
+    checkDesign(page(`<nav style="position:absolute;left:400px;width:200px">Menü</nav><p>x</p>`, "body{overflow-x:hidden}"), "webseite"),
+    checkDesign(canvas, "canvas", { width: 1080, height: 1080 }),
+    checkDesign(page(`<svg data-logo viewBox="0 0 512 512"><text x="256" y="410" text-anchor="middle" font-size="420" font-weight="800" font-family="sans-serif">K</text></svg>`), "logo")
+  ]);
+  expect(all.flat()).toEqual([]);
+}, 30_000);
+test.skipIf(!findBrowser())("ein Entwurf, der den Browser aufhält, hält weder Anhalten noch den Lauf auf", async () => {
+  const stuck = page(`<p>x</p><script>while(true){}</script>`);
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 1000);
+  const start = Date.now();
+  await expect(checkDesign(stuck, "webseite", undefined, stop.signal)).rejects.toThrow();
+  expect(Date.now() - start).toBeLessThan(4000);
+}, 20_000);

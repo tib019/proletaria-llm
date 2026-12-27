@@ -10,8 +10,8 @@ export const MEASURE_MS = 100;
 const ADDRESS = "http://entwurf.invalid/";
 
 /** Zeigt den Entwurf in einem unsichtbaren Browser. Die Seite kommt aus dem Speicher, jede andere Anfrage wird abgebrochen. */
-export async function withDesign<T>(html: string, width: number, use: (page: BrowserPage) => Promise<T>, settle = SETTLE_MS): Promise<T> {
-  const page = await openPage(width, VIEW_HEIGHT, { offline: true });
+export async function withDesign<T>(html: string, width: number, use: (page: BrowserPage) => Promise<T>, { settle = SETTLE_MS, signal }: { settle?: number; signal?: AbortSignal } = {}): Promise<T> {
+  const page = await openPage(width, VIEW_HEIGHT, { offline: true, signal });
   try {
     let served = false;
     page.on("Fetch.requestPaused", ({ requestId, request }) => {

@@ -206,12 +206,15 @@ export const CANVAS_SCRIPT = String.raw`(() => {
 
   // ---- Ziehen
   const area = () => document.querySelector("[data-flaeche]");
+  // Ein Wort im Text lässt sich in SVG nicht allein verschieben
+  const entire = (element) => (drawn(element) && element.closest("text")) || element;
   const subject = (target) => {
     let element = pick(target);
     if (element && inSvg(element) && !drawn(element)) element = element.closest("svg[data-d]") ?? element;
     // Wer in das Gewählte greift, zieht das Gewählte
     if (chosen && !fixed(chosen) && chosen.contains(target)) element = chosen;
     if (free) while (element && element.parentElement !== area()) element = element.parentElement?.closest("[data-d]") ?? null;
+    element = entire(element);
     return element && !fixed(element) ? element : null;
   };
   const write = (element, value) => { if (value === null) element.removeAttribute("transform"); else element.setAttribute("transform", value); };
@@ -348,7 +351,7 @@ export const CANVAS_SCRIPT = String.raw`(() => {
   }, true);
   for (const grip of [gripX, gripY, gripXY]) grip.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !chosen) return;
-    begin(event, chosen, { x: Boolean(grip.dataset.x), y: Boolean(grip.dataset.y) });
+    begin(event, entire(chosen), { x: Boolean(grip.dataset.x), y: Boolean(grip.dataset.y) });
   });
   addEventListener("pointermove", (event) => {
     if (event.buttons === 0) pressed = false;
@@ -410,7 +413,8 @@ export const CANVAS_SCRIPT = String.raw`(() => {
       const step = (back ? -1 : 1) * (event.shiftKey ? 10 : 1);
       const upright = event.key === "ArrowUp" || event.key === "ArrowDown";
       const sheet = ctm(board());
-      post({ event: "op", op: shift(chosen, chosen.getAttribute("transform"), ctm(chosen.parentElement), sheet.multiply(new DOMMatrix().translateSelf(upright ? 0 : step, upright ? step : 0)).multiply(sheet.inverse())) });
+      const element = entire(chosen);
+      post({ event: "op", op: shift(element, element.getAttribute("transform"), ctm(element.parentElement), sheet.multiply(new DOMMatrix().translateSelf(upright ? 0 : step, upright ? step : 0)).multiply(sheet.inverse())) });
       return;
     }
     if (!chosen || fixed(chosen) || inSvg(chosen)) return;
@@ -429,6 +433,14 @@ export const CANVAS_SCRIPT = String.raw`(() => {
     const next = near[near.indexOf(chosen) + (back ? -1 : 1)];
     if (next) send({ op: "move", id: idOf(chosen), next: idOf(next), side: back ? "before" : "after" });
   };
+  // Um die Mitte, damit es an seinem Platz bleibt
+  const resize = (factor) => {
+    rest(250);
+    const element = entire(chosen);
+    const box = element.getBoundingClientRect();
+    const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+    post({ event: "op", op: shift(element, element.getAttribute("transform"), ctm(element.parentElement), new DOMMatrix().translateSelf(x, y).scaleSelf(factor).translateSelf(-x, -y)) });
+  };
   addEventListener("keydown", (event) => {
     if (event.isComposing) return;
     if (editing) {
@@ -444,7 +456,11 @@ export const CANVAS_SCRIPT = String.raw`(() => {
       else if (key === "d") { quiet(event); if (chosen && !fixed(chosen)) post({ event: "op", op: { op: "duplicate", id: idOf(chosen) } }); }
       return;
     }
-    if (event.altKey) { if (arrow) { quiet(event); nudge(event); } return; }
+    if (event.altKey) {
+      if (arrow) { quiet(event); nudge(event); }
+      else if (/^[+-]$/.test(event.key) && drawn(chosen)) { quiet(event); resize(event.key === "+" ? 1.1 : 1 / 1.1); }
+      return;
+    }
     if (event.key === "Tab") return;
     if (event.key === "Delete" || event.key === "Backspace") { quiet(event); if (chosen && !fixed(chosen)) post({ event: "op", op: { op: "delete", id: idOf(chosen) } }); return; }
     if (event.key === "Enter" || event.key === "F2") { quiet(event); edit(firstText(chosen)); return; }

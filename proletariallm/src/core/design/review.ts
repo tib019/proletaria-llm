@@ -14,14 +14,15 @@ export async function runDesignReview(turn: Omit<DesignTurn, "text" | "selected"
   const { kind, size } = await store.meta(name);
   const html = await store.inline(name, await store.read(name));
   if (!images || !html) return;
+  const signal = turn.services?.signal;
   let shown;
   let findings: string[];
   try {
-    const [png, found] = await Promise.all([screenshotForModel(html, kind, size), checkDesign(html, kind, size)]);
+    const [png, found] = await Promise.all([screenshotForModel(html, kind, size, signal), checkDesign(html, kind, size, signal)]);
     shown = await images.save(await normalizeImage(png), PICTURE);
     findings = found.map((one) => `- ${one.text}`);
   } catch { return; }
-  if (turn.services?.signal?.aborted) return;
+  if (signal?.aborted) return;
   // Wird es beim Nachbessern schlechter, lässt sich der erste Stand zurückholen
   await store.saveVersion(name);
   onStart();

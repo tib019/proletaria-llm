@@ -10,7 +10,7 @@ const MAX_TOTAL = 20_000_000;
 const FILE = /^[0-9a-f]{16}\.(png|jpg|svg)$/;
 const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", svg: "image/svg+xml" };
 /** Nur genau diese Form und nichts davor, was daraus einen anderen Ort machte */
-const NAMES = /(?<![\w./\\%-])bilder\/([0-9a-f]{16}\.(?:png|jpg|svg))(?![\w.%-])/g;
+const NAMES = /(?<![\w./\\%-])(?:\.\/)?bilder\/([0-9a-f]{16}\.(?:png|jpg|svg))(?![\w.%-])/g;
 
 /** Der Ordner, wenn er wirklich im Entwurf liegt */
 async function folder(design: string): Promise<string | undefined> {
@@ -41,6 +41,25 @@ export async function listPictures(design: string): Promise<Picture[]> {
   return Promise.all((await files(dir)).map(async (file): Promise<Picture> => ({ src: `bilder/${file}`, ...(file.endsWith(".svg") ? {} : await imageSize((await read(dir, file)) ?? new Uint8Array()).catch(() => ({}))) })));
 }
 
+/** Was Menschen lesen, bleibt Text, auch wenn darin der Name eines Bildes steht */
+const PROSE = /^(alt|title|content|value|placeholder|aria-.*)$/i;
+
+/** Reicht jeden Bildnamen, der etwas anzeigt, durch use: in Attributen, Stilen und Skripten */
+function eachName(html: string, use: (file: string, name: string) => string): string {
+  if (html.search(NAMES) < 0) return html;
+  const swap = (text: string) => text.replace(NAMES, (name, file: string) => use(file, name));
+  let text = "";
+  return new HTMLRewriter()
+    .on("*", { element(element) { for (const [name, value] of [...element.attributes]) if (!PROSE.test(name)) { const next = swap(value); if (next !== value) element.setAttribute(name, next); } } })
+    .on("style,script", { text(chunk) {
+      text += chunk.text;
+      if (!chunk.lastInTextNode) { chunk.remove(); return; }
+      chunk.replace(swap(text), { html: true });
+      text = "";
+    } })
+    .transform(html);
+}
+
 /** Setzt die Bilder selbst ein. Was es im Ordner dieses Entwurfs nicht gibt, bleibt als Name stehen. */
 export async function inlinePictures(design: string, html: string): Promise<string> {
   const wanted = new Set([...html.matchAll(NAMES)].map((match) => match[1]));
@@ -51,7 +70,11 @@ export async function inlinePictures(design: string, html: string): Promise<stri
     const bytes = await read(dir, file);
     if (bytes) data.set(file, `data:${MIME[file.split(".")[1]]};base64,${bytes.toString("base64")}`);
   }
-  return html.replace(NAMES, (name, file: string) => data.get(file) ?? name);
+  return eachName(html, (file, name) => data.get(file) ?? name);
 }
 
-export const missingPictures = (inlined: string) => [...new Set([...inlined.matchAll(NAMES)].map((match) => match[0]))];
+export function missingPictures(inlined: string): string[] {
+  const names = new Set<string>();
+  eachName(inlined, (file, name) => { names.add(`bilder/${file}`); return name; });
+  return [...names];
+}

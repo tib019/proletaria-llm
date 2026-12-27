@@ -243,3 +243,11 @@ test.skipIf(!browser)("Logo: Text per Doppelklick tippen, Esc verwirft", async (
   await page.key("Escape");
   expect(await ops()).toHaveLength(1);
 }, 20_000);
+test.skipIf(!browser)("Logo: an einem Wortteil gezogen kommt der ganze Text mit; Größe auch per Taste", async () => {
+  await show(logo(`<text data-d="2" x="200" y="400" font-size="200">Kaffee<tspan data-d="3">Haus</tspan></text><rect data-d="4" x="1200" y="900" width="100" height="100"/>`), { id: "3" });
+  await page.drag([450, 180], [480, 200], { held: "alt" });
+  expect((await ops()).at(-1)).toMatchObject({ op: "transform", id: "2" });
+  await page.click(625, 475);
+  await page.key("+", "alt");
+  expect((await ops()).at(-1)).toEqual({ op: "transform", id: "4", matrix: [1.1, 0, 0, 1.1, -125, -95] });
+}, 20_000);

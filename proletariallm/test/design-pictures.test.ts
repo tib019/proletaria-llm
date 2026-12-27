@@ -78,3 +78,11 @@ test("das Modell kennt die Namen, und nur wenn es welche gibt", () => {
 test.skipIf(!findBrowser())("ein fehlendes Bild wird gemeldet", async () => {
   expect((await checkDesign(page(`<img src="${SRC}" alt="x">`), "webseite")).map((f) => f.text).join()).toContain(SRC);
 }, 20_000);
+test("auch ./bilder/ wird eingebettet, der Name im Fließtext nicht", async () => {
+  const { store, name } = await setup();
+  const src = await store.savePicture(name, PNG, "png");
+  const shown = await store.inline(name, page(`<!-- it's ${src} --><img alt="a > b" src="./${src}"><p>Datei ${src}</p><style>p{background:url(${src})}</style>`));
+  expect(shown.match(/data:image/g)).toHaveLength(2);
+  expect(shown).toContain(`<p>Datei ${src}</p>`);
+  expect(shown).toContain(`src="data:image`);
+});
