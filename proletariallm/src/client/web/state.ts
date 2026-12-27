@@ -116,6 +116,8 @@ export interface UiDesign {
   revision: number;
   /** gibt es Handgriffe zum Zurücknehmen oder Wiederholen? */
   history: DesignHistory;
+  /** Richtungen zur Wahl. coming: was noch entsteht, die erste gerade jetzt */
+  variants?: { ready: Array<{ version: number; title: string }>; coming: string[] };
 }
 export interface DesignHistory { undo: boolean; redo: boolean }
 export interface DesignEntry { name: string; title: string; kind: UiDesignKind; purpose: string; updatedAt: string; versions: number }
@@ -172,11 +174,12 @@ export type ClientMessage =
   | { type: "start_plan"; file: string; digest: string; range?: string }
   | { type: "analyze"; text: string; counter: boolean }
   /** blank: ohne Modell mit leerer Fläche beginnen, nur bei canvas */
-  | { type: "design_create"; title: string; kind: UiDesignKind; purpose: string; audience: string; tone: string; size?: { width: number; height: number }; blank?: boolean; images?: UiUpload[] }
+  | { type: "design_create"; title: string; kind: UiDesignKind; purpose: string; audience: string; tone: string; size?: { width: number; height: number }; blank?: boolean; variants?: 1 | 3; images?: UiUpload[] }
   | { type: "design_open"; name: string }
   | { type: "design_close" }
   /** selected: Kennung des gewählten Elements */
   | { type: "design_send"; name: string; text: string; selected?: string; images?: UiUpload[] }
+  | { type: "design_pick"; name: string; version: number }
   | { type: "design_restore"; name: string; version: number }
   /** op kommt aus dem Rahmen mit fremdem Code und wird erst im Hub geprüft */
   | { type: "design_edit_by_hand"; name: string; op: unknown }

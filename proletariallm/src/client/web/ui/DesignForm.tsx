@@ -3,7 +3,7 @@ import type { ClientMessage, UiDesignKind, UiUpload } from "../state";
 import { Icon } from "./Icon";
 import { IMAGE_TYPES, pickImages, toUpload } from "./images";
 
-export interface DesignInput { kind: UiDesignKind; title: string; purpose: string; audience: string; tone: string; size?: { width: number; height: number } }
+export interface DesignInput { kind: UiDesignKind; title: string; purpose: string; audience: string; tone: string; size?: { width: number; height: number }; variants?: 1 | 3 }
 type Create = Extract<ClientMessage, { type: "design_create" }>;
 
 const MIN_SIDE = 64;
@@ -16,14 +16,14 @@ export function designRequest(input: DesignInput, images: UiUpload[], blank = fa
   const { kind, size } = input;
   if (!title || (blank ? kind !== "canvas" : !purpose)) return undefined;
   if (kind === "canvas" && !(size && isSide(size.width) && isSide(size.height))) return undefined;
-  return { type: "design_create", kind, ...(kind === "canvas" ? { size } : {}), ...(blank ? { blank } : {}), title, purpose, audience: input.audience.trim(), tone: input.tone.trim(), ...(images.length ? { images } : {}) };
+  return { type: "design_create", kind, ...(kind === "canvas" ? { size } : {}), ...(blank ? { blank } : input.variants ? { variants: input.variants } : {}), title, purpose, audience: input.audience.trim(), tone: input.tone.trim(), ...(images.length ? { images } : {}) };
 }
 
 const KINDS = [["webseite", "Webseite", "Eine Seite zum Lesen und Handeln"], ["app", "App", "Mehrere Ansichten, klickbar"], ["canvas", "Canvas", "Eine feste Fläche, frei belegbar"], ["logo", "Logo", "Ein Zeichen oder Schriftzug"]] as const;
 const SIZES = [["Quadrat", 1080, 1080], ["Hochformat", 1080, 1350], ["Folie", 1920, 1080], ["Blatt A4", 794, 1123]] as const;
 
 export function DesignForm({ send, locked, vision }: { send: (message: ClientMessage) => void; locked?: string; vision?: boolean }) {
-  const [input, setInput] = useState<DesignInput>({ kind: "webseite", title: "", purpose: "", audience: "", tone: "", size: { width: 1080, height: 1080 } });
+  const [input, setInput] = useState<DesignInput>({ kind: "webseite", title: "", purpose: "", audience: "", tone: "", size: { width: 1080, height: 1080 }, variants: 1 });
   const [image, setImage] = useState<UiUpload>();
   const [problem, setProblem] = useState("");
   const [preparing, setPreparing] = useState(false);
@@ -48,7 +48,7 @@ export function DesignForm({ send, locked, vision }: { send: (message: ClientMes
       <fieldset>
         <legend>Art</legend>
         {KINDS.map(([kind, name, hint]) => (
-          <label key={kind}><input type="radio" name="kind" checked={input.kind === kind} onChange={() => set({ kind })} /><span>{name}<small>{hint}</small></span></label>
+          <label key={kind}><input type="radio" name="kind" checked={input.kind === kind} onChange={() => set({ kind, variants: kind === "logo" ? 3 : 1 })} /><span>{name}<small>{hint}</small></span></label>
         ))}
       </fieldset>
       {input.kind === "canvas" && (
@@ -61,10 +61,16 @@ export function DesignForm({ send, locked, vision }: { send: (message: ClientMes
         </div>
       )}
       <label className="field">Titel<input value={input.title} maxLength={80} required onChange={(e) => set({ title: e.target.value })} placeholder="Lesekreis Harburg" /></label>
-      <label className="field">Zweck<textarea rows={3} value={input.purpose} maxLength={2000} required onChange={(e) => set({ purpose: e.target.value })} placeholder="Was soll man dort erfahren oder tun können?" /></label>
+      <label className="field">Zweck<textarea rows={3} value={input.purpose} maxLength={2000} required onChange={(e) => set({ purpose: e.target.value })} placeholder={input.kind === "logo" ? "Wofür steht es, und was soll es ausdrücken?" : "Was soll man dort erfahren oder tun können?"} /></label>
       <div className="pair">
         <label className="field"><span>Für wen <small>freiwillig</small></span><input value={input.audience} maxLength={200} onChange={(e) => set({ audience: e.target.value })} /></label>
         <label className="field"><span>Ton <small>freiwillig</small></span><input value={input.tone} maxLength={200} onChange={(e) => set({ tone: e.target.value })} placeholder="ruhig, sachlich" /></label>
+      </div>
+      <div className="choice">
+        <span id="varianten">Varianten <small>zum Vergleichen, eine nach der anderen</small></span>
+        <div className="segments" role="group" aria-labelledby="varianten">
+          {([1, 3] as const).map((count) => <button key={count} type="button" aria-pressed={input.variants === count} onClick={() => set({ variants: count })}>{count}</button>)}
+        </div>
       </div>
       <div className="actions">
         {image

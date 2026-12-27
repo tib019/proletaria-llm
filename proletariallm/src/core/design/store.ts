@@ -1,11 +1,13 @@
-import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { assignIds, lastId } from "./ids";
 
 /** canvas: eine feste Fläche, auf der alles frei liegt. logo: ein einzelnes SVG */
 export type DesignKind = "webseite" | "app" | "canvas" | "logo";
 export interface CanvasSize { width: number; height: number }
-export interface DesignMeta { name: string; title: string; kind: DesignKind; purpose: string; createdAt: string; size?: CanvasSize }
+/** Eine der Richtungen, zwischen denen noch gewählt wird; version ist die Fassung */
+export interface Variant { version: number; title: string }
+export interface DesignMeta { name: string; title: string; kind: DesignKind; purpose: string; createdAt: string; size?: CanvasSize; variants?: Variant[] }
 export interface DesignSummary extends DesignMeta { updatedAt: string; versions: number }
 
 export interface DesignStore {
@@ -23,6 +25,10 @@ export interface DesignStore {
   saveVersion(name: string): Promise<number>;
   /** legt den alten Stand als neue Fassung an */
   restore(name: string, version: number): Promise<number>;
+  /** undefined: Es ist gewählt */
+  setVariants(name: string, variants: Variant[] | undefined): Promise<void>;
+  /** Der Entwurf ist wieder leer, der Stand bleibt als Fassung */
+  clear(name: string): Promise<void>;
 }
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,48}$/;
@@ -37,6 +43,8 @@ export function slug(title: string): string {
   return DEVICE.test(plain) ? `entwurf-${plain}` : plain || "entwurf";
 }
 
+const isVariants = (value: unknown): value is Variant[] => Array.isArray(value) && value.length > 0
+  && value.every((v: Partial<Variant> | null) => Number.isInteger(v?.version) && typeof v?.title === "string");
 const side = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 64 && value <= 4000;
 const isSize = (size: unknown): size is CanvasSize => typeof size === "object" && size !== null && side((size as CanvasSize).width) && side((size as CanvasSize).height);
 
@@ -114,9 +122,9 @@ export function createDesignStore(cwd: string): DesignStore {
   }
 
   async function readMeta(dir: string, name: string): Promise<DesignMeta> {
-    const { title, kind, purpose, createdAt, size } = JSON.parse(await readInside(dir, "design.json")) as Partial<DesignMeta>;
+    const { title, kind, purpose, createdAt, size, variants } = JSON.parse(await readInside(dir, "design.json")) as Partial<DesignMeta>;
     if (typeof title !== "string" || (kind !== "webseite" && kind !== "app" && kind !== "logo" && !(kind === "canvas" && isSize(size)))) throw new Error("design.json ist unlesbar.");
-    return { name, title, kind, purpose: typeof purpose === "string" ? purpose : "", createdAt: typeof createdAt === "string" ? createdAt : "", ...(kind === "canvas" && size ? { size: { width: size.width, height: size.height } } : {}) };
+    return { name, title, kind, purpose: typeof purpose === "string" ? purpose : "", createdAt: typeof createdAt === "string" ? createdAt : "", ...(kind === "canvas" && size ? { size: { width: size.width, height: size.height } } : {}), ...(isVariants(variants) ? { variants } : {}) };
   }
 
   const store: DesignStore = {
@@ -189,6 +197,16 @@ export function createDesignStore(cwd: string): DesignStore {
       await store.saveVersion(name);
       await store.write(name, old);
       return store.saveVersion(name);
+    },
+    async setVariants(name, variants) {
+      const dir = await folder(name);
+      const meta = JSON.parse(await readInside(dir, "design.json")) as DesignMeta;
+      await replaceFile(join(dir, "design.json"), `${JSON.stringify({ ...meta, variants }, null, 2)}\n`);
+    },
+    async clear(name) {
+      await store.saveVersion(name);
+      known.delete(name);
+      await rm(join(await folder(name), "entwurf.html"), { force: true });
     }
   };
   return store;

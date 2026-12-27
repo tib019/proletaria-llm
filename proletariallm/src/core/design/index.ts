@@ -9,4 +9,5 @@ export * from "./browser";
 export * from "./capture";
 export * from "./formats";
 export * from "./logo";
+export * from "./variants";
 export * from "./export";

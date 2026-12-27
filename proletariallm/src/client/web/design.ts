@@ -1,8 +1,8 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { AgentEventSink } from "@/core/agent/types";
 import type { AppRuntime } from "@/core/app/runtime";
-import { applyOp, blankCanvas, buildPreview, capturePng, createDesignStore, designPdf, elementSource, exportFormats, exportHtml, logoBox, logoIco, logoPng, logoSvg, runDesignTurn, typedDesignText, type CanvasOp, type CanvasSize, type DesignKind, type DesignSummary, type ExportFormat, type PreviewMode } from "@/core/design";
+import { applyOp, blankCanvas, buildPreview, capturePng, createDesignStore, designPdf, elementSource, exportFormats, exportHtml, logoBox, logoIco, logoPng, logoSvg, runDesignTurn, typedDesignText, type CanvasOp, type CanvasSize, type DesignKind, type DesignSummary, type ExportFormat, type PreviewMode, type Variant } from "@/core/design";
 import { createToolServices } from "@/runtime/tools";
 import { asSessionId, type ImageRef } from "@/shared/types";
 import { createSessionState, type SessionState } from "@/state/session";
@@ -10,7 +10,7 @@ import { createStore } from "@/state/store";
 import { itemsFromMessages } from "./history";
 import type { DesignHistory, UiItem } from "./state";
 
-export interface OpenDesign { name: string; title: string; kind: DesignKind; size?: CanvasSize; items: UiItem[]; versions: number[] }
+export interface OpenDesign { name: string; title: string; kind: DesignKind; size?: CanvasSize; items: UiItem[]; versions: number[]; variants?: Variant[] }
 export interface DesignExport { bytes: Uint8Array | string; type: string; file: string }
 
 const MAX_STEPS = 50;
@@ -26,7 +26,7 @@ export interface DesignDesk {
   create(input: { title: string; kind: DesignKind; purpose: string; size?: CanvasSize; blank?: boolean }): Promise<string>;
   open(name: string): Promise<OpenDesign>;
   has(name: string, id: string): Promise<boolean>;
-  run(name: string, turn: { text: string; selected?: string; images: ImageRef[] }, events: AgentEventSink, signal: AbortSignal): Promise<void>;
+  run(name: string, turn: { text: string; selected?: string; images: ImageRef[]; /** ohne das bisherige Gespräch */ fresh?: boolean }, events: AgentEventSink, signal: AbortSignal): Promise<void>;
   /** Handgriff des Nutzers, ohne Modell */
   edit(name: string, op: CanvasOp): Promise<DesignHistory>;
   step(name: string, direction: "undo" | "redo"): Promise<DesignHistory>;
@@ -36,6 +36,10 @@ export interface DesignDesk {
   /** hält den Stand als Fassung fest, wenn er sich geändert hat */
   save(name: string): Promise<number[]>;
   restore(name: string, version: number): Promise<number[]>;
+  /** hält den Stand als Variante fest und macht Platz für die nächste. false: Es ist nichts entstanden */
+  keepVariant(name: string, title: string): Promise<boolean>;
+  /** macht eine Variante zum Entwurf; die anderen bleiben als Fassungen */
+  pick(name: string, version: number): Promise<void>;
   /** size: Maße eines Logos */
   preview(name: string, mode: PreviewMode, version?: number): Promise<{ html: string; size?: CanvasSize }>;
   export(name: string, format: ExportFormat, width: number): Promise<DesignExport>;
@@ -48,6 +52,8 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
   let steps: Steps = { undo: [], redo: [] };
   const history = (): DesignHistory => ({ undo: steps.undo.length > 0, redo: steps.redo.length > 0 });
   const talkFile = (name: string) => join(cwd, ".proletaria", "design", `${name}.json`);
+
+  const variantTalk = (name: string, version: number) => join(cwd, ".proletaria", "design", `${name}.v${version}.json`);
 
   /** Nur nach store.meta aufrufen: Das prüft den Namen */
   async function talk(name: string): Promise<SessionState> {
@@ -69,13 +75,13 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
     },
     has: async (name, id) => elementSource(await store.read(name), id) !== undefined,
     async open(name) {
-      const { title, kind, size } = await store.meta(name);
+      const { title, kind, size, variants } = await store.meta(name);
       const items = itemsFromMessages((await talk(name)).messages).map((item) => (item.kind === "user" ? { ...item, text: typedDesignText(item.text) } : item));
-      return { name, title, kind, ...(size ? { size } : {}), items, versions: await store.versions(name) };
+      return { name, title, kind, ...(size ? { size } : {}), items, versions: await store.versions(name), ...(variants ? { variants } : {}) };
     },
-    async run(name, { text, selected, images }, events, signal) {
+    async run(name, { text, selected, images, fresh }, events, signal) {
       await store.meta(name);
-      const session = createStore(await talk(name));
+      const session = createStore(fresh ? createSessionState(asSessionId(`design-${name}`), cwd, projectRoot) : await talk(name));
       const before = session.getState();
       try {
         const { config } = runtime.appStore.getState();
@@ -122,6 +128,26 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
     forget() { steps = { undo: [], redo: [] }; },
     async save(name) { await store.saveVersion(name); return store.versions(name); },
     async restore(name, version) { await store.restore(name, version); return store.versions(name); },
+    async keepVariant(name, title) {
+      if (!(await store.read(name))) return false;
+      const { variants = [] } = await store.meta(name);
+      const version = await store.saveVersion(name);
+      await rename(talkFile(name), variantTalk(name, version)).catch(() => { /* ohne Gespräch geht es auch */ });
+      // Zwei gleiche Entwürfe sind eine Fassung und damit eine Variante
+      if (!variants.some((v) => v.version === version)) await store.setVariants(name, [...variants, { version, title }]);
+      await store.clear(name);
+      return true;
+    },
+    async pick(name, version) {
+      const { variants } = await store.meta(name);
+      if (!variants?.some((v) => v.version === version)) throw new Error("Diese Variante gibt es nicht.");
+      await store.restore(name, version);
+      await rename(variantTalk(name, version), talkFile(name)).catch(() => { /* gelöscht: Das Gespräch beginnt neu */ });
+      await store.setVariants(name, undefined);
+      const folder = dirname(talkFile(name));
+      const rest = (await readdir(folder).catch(() => [] as string[])).filter((file) => file.startsWith(`${name}.v`) && /^\d+\.json$/.test(file.slice(name.length + 2)));
+      await Promise.all(rest.map((file) => rm(join(folder, file), { force: true })));
+    },
     async preview(name, mode, version) {
       const html = await store.read(name, version);
       const { kind } = await store.meta(name);

@@ -146,3 +146,20 @@ test("Speichern bietet je Art die passenden Formate, und warnt bei Schrift im SV
   for (const text of ["Hell", "Dunkel"]) expect(logo).toContain(text);
   for (const text of ["Handy", "Rechteck"]) expect(logo).not.toContain(text);
 });
+
+test("Varianten stehen nebeneinander, bis eine gewählt ist", () => {
+  const ready = [{ version: 1, title: "Bildzeichen" }, { version: 2, title: "Wortmarke" }];
+  const running = view(state({ running: true, design: { ...design, running: true, variants: { ready, coming: ["Monogramm"] } } }));
+  for (const text of ["Bildzeichen", "Wortmarke", "Monogramm", "entsteht"]) expect(running).toContain(text);
+  expect(running.match(/disabled=""[^>]*>Diese nehmen/g)).toHaveLength(2);
+  const done = view(state({ design: { ...design, variants: { ready, coming: [] } } }));
+  expect(done.match(/>Diese nehmen/g)).toHaveLength(2);
+  expect(done).not.toMatch(/disabled=""[^>]*>Diese nehmen/);
+  for (const text of ["Bearbeiten", "Speichern", "Fassung 3"]) expect(done).not.toContain(text);
+  expect(done).toContain("Nimm erst eine Variante");
+});
+test("das Formular schlägt beim Logo drei Varianten vor", () => {
+  const input = { kind: "logo" as const, title: "K", purpose: "P", audience: "", tone: "" };
+  expect(designRequest({ ...input, variants: 3 }, [])).toMatchObject({ kind: "logo", variants: 3 });
+  expect(designRequest({ ...input, kind: "canvas", size: { width: 100, height: 100 }, variants: 3 }, [], true)).not.toHaveProperty("variants");
+});

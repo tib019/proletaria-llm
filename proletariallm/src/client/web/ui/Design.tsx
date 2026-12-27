@@ -6,6 +6,7 @@ import type { Draft } from "./Composer";
 import { DesignForm } from "./DesignForm";
 import { DesignPreview, type Mode, type Page, type Selection } from "./DesignPreview";
 import { DesignProps } from "./DesignProps";
+import { DesignVariants } from "./DesignVariants";
 import { exportFormats } from "@/core/design/formats";
 import { ExportMenu, type ExportChoice } from "./ExportMenu";
 import { Icon } from "./Icon";
@@ -168,13 +169,13 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
       </header>
       <div className="design-talk">
         <Chat
-          state={talk} send={send} online={online} draft={draft} vision={vision} locked={locked} above={<>{refused && <p className="notice error refused" role="alert">{refused}</p>}{chip}</>}
+          state={talk} send={send} online={online} draft={draft} vision={vision} locked={design.variants && !design.running ? "Nimm erst eine Variante." : locked} above={<>{refused && <p className="notice error refused" role="alert">{refused}</p>}{chip}</>}
           intro={<p>Beschreibe, was sich ändern soll. Klickst du in der Vorschau etwas an, geht es nur um dieses Element.</p>}
           placeholder={selected && !old ? "Was soll sich daran ändern?" : "Was soll sich ändern?"}
           onSend={(text, images) => { setRefused(""); send({ type: "design_send", name: design.name, text, ...(selected && !old ? { selected: selected.id } : {}), ...(images.length ? { images } : {}) }); }}
         />
       </div>
-      <section className="design-view" aria-label="Vorschau">
+      {design.variants ? <DesignVariants design={design} busy={state.running} problem={problem} send={(message) => { setProblem(""); send(message); }} /> : <section className="design-view" aria-label="Vorschau">
         <div className="design-tools">
           <div className="segments" role="group" aria-label="Umgang">
             <button aria-pressed={shown === "bearbeiten"} disabled={old} onClick={() => setMode("bearbeiten")} title="Elemente anklicken und ändern lassen">Bearbeiten</button>
@@ -226,7 +227,7 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
               : <p className="hint">Klick etwas an, um es zu ändern. Doppelklick auf Text zum Tippen, Ziehen zum Verschieben.</p>}
           </aside>
         )}
-      </section>
+      </section>}
     </div>
   );
 }

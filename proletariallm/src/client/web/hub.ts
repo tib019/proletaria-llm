@@ -5,7 +5,7 @@ import { MAX_IMAGES, type StoredImage } from "@/core/images";
 import { killTree } from "@/runtime/tools/core/bashTool";
 import { PERMISSION_MODES, type ImageRef, type PermissionMode } from "@/shared/types";
 import type { AntiKi, AntiKiView } from "./anti-ki";
-import { parseOp } from "@/core/design";
+import { parseOp, variantBriefs, type VariantBrief } from "@/core/design";
 import type { DesignDesk } from "./design";
 import { applyEvent, emptyState, MAX_ANALYSIS_CHARS, MIN_ANALYSIS_CHARS, type ClientMessage, type JobStep, type SessionSummary, type UiJob, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus, type UiUpload , type DesignHistory } from "./state";
 
@@ -136,6 +136,7 @@ export class UiHub {
       case "design_open": return this.openDesign(input.name);
       case "design_close": return this.closeDesign();
       case "design_send": return this.sendDesign(input);
+      case "design_pick": return this.pickDesign(input.name, input.version);
       case "design_restore": return this.restoreDesign(input.name, input.version);
       case "design_edit_by_hand": {
         const op = parseOp(input.op);
@@ -326,16 +327,17 @@ export class UiHub {
     // Wechsel ohne Schließen: Auch dann bekommt Handarbeit am bisherigen ihre Fassung
     if (this.state.design && this.state.design.name !== name) await this.deps.design.save(this.state.design.name).catch(() => undefined);
     this.deps.design.forget();
-    this.emit({ type: "design", design: { ...design, running: false, revision: (this.revision += 1), history: this.deps.design.history() } });
+    this.emit({ type: "design", design: { ...design, variants: design.variants && { ready: design.variants, coming: [] }, running: false, revision: (this.revision += 1), history: this.deps.design.history() } });
   }
 
-  private async createDesign({ title, kind, purpose, audience, tone, size, blank = false, images: uploads = [] }: Extract<ClientMessage, { type: "design_create" }>): Promise<void> {
+  private async createDesign({ title, kind, purpose, audience, tone, size, blank = false, variants = kind === "logo" ? 3 : 1, images: uploads = [] }: Extract<ClientMessage, { type: "design_create" }>): Promise<void> {
     await this.handsDone();
     const empty = blank === true && kind === "canvas";
     // Leer beginnen braucht kein Modell
     if (empty) this.assertDesignFree(); else this.assertDesignTurn();
     const [name, goal] = [title.trim(), purpose.trim()];
     if (kind !== "webseite" && kind !== "app" && kind !== "canvas" && kind !== "logo") throw new Error("Unbekannte Art.");
+    if (variants !== 1 && variants !== 3) throw new Error("Es gibt eine oder drei Varianten.");
     if (!name || (!goal && !empty)) throw new Error("Titel und Zweck werden gebraucht.");
     if (name.length > MAX_DESIGN_TITLE || goal.length > MAX_DESIGN_PURPOSE) throw new Error(`Höchstens ${MAX_DESIGN_TITLE} Zeichen für den Titel und ${MAX_DESIGN_PURPOSE} für den Zweck.`);
     // Erst die Bilder: Scheitert eines, soll kein leerer Entwurf zurückbleiben
@@ -350,7 +352,7 @@ export class UiHub {
       `Entwirf ${{ app: "die App", webseite: "die Webseite", canvas: "die Canvas", logo: "das Logo" }[kind]} „${name}“.`, `Zweck: ${goal}`,
       audience.trim() && `Für wen: ${audience.trim()}`, tone.trim() && `Ton: ${tone.trim()}`, images.length > 0 && "Vorlage: siehe Bild."
     ].filter(Boolean).join("\n");
-    void this.runDesign(created, { text, images });
+    void this.runDesign(created, { text, images }, variants === 3 ? variantBriefs(kind) : []);
   }
 
   private async sendDesign({ name, text: raw, selected, images: uploads = [] }: Extract<ClientMessage, { type: "design_send" }>): Promise<void> {
@@ -358,7 +360,7 @@ export class UiHub {
     if (!text && uploads.length === 0) return;
     await this.handsDone();
     this.assertDesignTurn();
-    if (this.state.design?.name !== name) throw new Error("Dieser Entwurf ist nicht mehr offen.");
+    this.assertPicked(name);
     this.switching = true;
     let images: ImageRef[];
     try {
@@ -369,16 +371,31 @@ export class UiHub {
     void this.runDesign(name, { text, selected, images });
   }
 
-  private async restoreDesign(name: string, version: number): Promise<void> {
+  private assertPicked(name: string): void {
+    if (this.state.design?.name !== name) throw new Error("Dieser Entwurf ist nicht mehr offen.");
+    if (this.state.design.variants) throw new Error("Nimm erst eine Variante.");
+  }
+
+  private async pickDesign(name: string, version: number): Promise<void> {
     await this.handsDone();
     this.assertIdle();
     if (this.state.design?.name !== name) throw new Error("Dieser Entwurf ist nicht mehr offen.");
+    this.switching = true;
+    try { await this.deps.design.pick(name, version); await this.loadDesign(name); }
+    finally { this.switching = false; }
+  }
+
+  private async restoreDesign(name: string, version: number): Promise<void> {
+    await this.handsDone();
+    this.assertIdle();
+    this.assertPicked(name);
     this.switching = true;
     try { const versions = await this.deps.design.restore(name, version); this.deps.design.forget(); this.designChanged(versions); }
     finally { this.switching = false; }
   }
 
-  private async runDesign(name: string, turn: { text: string; selected?: string; images: ImageRef[] }): Promise<void> {
+  /** briefs: je Richtung ein eigener Lauf mit eigenem Gespräch */
+  private async runDesign(name: string, order: { text: string; selected?: string; images: ImageRef[] }, briefs: VariantBrief[] = []): Promise<void> {
     const { design } = this.state;
     if (design?.name !== name) return;
     const controller = this.controller = new AbortController();
@@ -386,11 +403,12 @@ export class UiHub {
     const step = (event: Extract<UiEvent, { type: "design_step" }>["step"]) => this.emit({ type: "design_step", step: event });
     const changed = (versions: number[]) => { this.deps.design.forget(); this.designChanged(versions); };
     this.emit({ type: "turn_start" });
-    this.emit({ type: "design", design: { ...design, running: true } });
-    step({ type: "user", text: turn.text, ...(turn.images.length ? { images: turn.images } : {}) });
-    try {
-      // Was der Nutzer selbst an der Datei geändert hat, bekommt vorher seine eigene Fassung
-      await this.deps.design.save(name);
+    const comparing = (coming: string[], ready = this.state.design?.variants?.ready ?? []) => {
+      if (this.state.design) this.emit({ type: "design", design: { ...this.state.design, variants: ready.length || coming.length ? { ready, coming } : undefined } });
+    };
+    this.emit({ type: "design", design: { ...design, running: true, ...(briefs.length ? { variants: { ready: [], coming: briefs.map((b) => b.title) } } : {}) } });
+    const work = async (turn: typeof order & { fresh?: boolean }) => {
+      step({ type: "user", text: turn.text, ...(turn.images.length ? { images: turn.images } : {}) });
       await this.deps.design.run(name, turn, {
         onText: (text) => step({ type: "text", text }),
         onReasoning: (text) => step({ type: "reasoning", text }),
@@ -401,7 +419,23 @@ export class UiHub {
           if (result.status === "completed" && tool !== "design_read") changed(this.state.design?.versions ?? []);
         }
       }, controller.signal);
+    };
+    try {
+      // Was der Nutzer selbst an der Datei geändert hat, bekommt vorher seine eigene Fassung
+      await this.deps.design.save(name);
+      if (briefs.length === 0) await work(order);
+      for (const [i, brief] of briefs.entries()) {
+        if (controller.signal.aborted) break;
+        try { await work({ ...order, text: `${order.text}\nRichtung: ${brief.title}. ${brief.text}`, fresh: true }); }
+        catch (error) { step({ type: "notice", text: message(error), level: "error" }); }
+        const kept = await this.deps.design.keepVariant(name, brief.title);
+        if (!kept && !controller.signal.aborted) step({ type: "notice", text: `Die Richtung „${brief.title}“ ist nicht zustande gekommen.`, level: "info" });
+        const { versions, variants } = await this.deps.design.open(name);
+        changed(versions);
+        comparing(briefs.slice(i + 1).map((b) => b.title), variants ?? []);
+      }
     } catch (error) { step({ type: "notice", text: message(error), level: "error" }); }
+    if (briefs.length) comparing([]);
     if (controller.signal.aborted) step({ type: "notice", text: "Angehalten.", level: "info" });
     try { changed(await this.deps.design.save(name)); }
     catch (error) { step({ type: "notice", text: message(error), level: "error" }); }
