@@ -1,11 +1,12 @@
 import { createInterface, type Interface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { formatHelpText, type CliArgs, startRepl } from "@/client/cli";
-import { attachTerminalPrompts, terminalEvents } from "@/client/cli/terminal";
+import { attachTerminalPrompts, terminalEvents, terminalTrust } from "@/client/cli/terminal";
 import { resolvePath } from "@/runtime/tools/core/util";
 import type { RuntimeMessage } from "@/shared/types";
 import { closeRuntime, openRuntime } from "./lifecycle";
 import { createEngineForRuntime, type AppRuntime } from "./runtime";
+import { UntrustedFolder } from "./trust";
 
 export function lastPrompt(messages: RuntimeMessage[]): string {
   const user = [...messages].reverse().find((m) => m.role === "user" && m.metadata?.source === "user");
@@ -33,20 +34,38 @@ function printRuntimeSummary(runtime: AppRuntime): void {
   for (const line of lines) console.log(line);
 }
 
+async function askInTerminal(text: string): Promise<string> {
+  const readline = createInterface({ input: stdin, output: stdout });
+  try { return await readline.question(text); } finally { readline.close(); }
+}
+
 export async function bootApp(args: CliArgs): Promise<void> {
   if (args.help) {
     console.log(formatHelpText());
     return;
   }
 
-  const runtime = await openRuntime(process.cwd(), {
+  const ask = terminalTrust({
+    trust: args.trust,
+    interactive: Boolean(stdin.isTTY && stdout.isTTY),
+    question: askInTerminal,
+    // Nicht nach stdout: Skripte werten die Antwort aus
+    write: (text) => { process.stderr.write(text); }
+  });
+  const runtime = await openRuntime(process.cwd(), ask, {
     providerId: args.providerId,
     model: args.model,
     baseUrl: args.baseUrl,
     apiKeyEnvVar: args.apiKeyEnvVar,
     permissionMode: args.permissionMode,
     fresh: args.fresh
+  }).catch((error: unknown) => {
+    if (!(error instanceof UntrustedFolder)) throw error;
+    console.error(error.message);
+    process.exitCode = 1;
+    return undefined;
   });
+  if (!runtime) return;
 
   let readline: Interface | undefined;
   try {

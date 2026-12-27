@@ -56,6 +56,11 @@ Ohne erreichbaren Nutzer wird blockiert. Abschalten: `"guard": { "enabled": fals
 `~/.proletaria/settings.json` → `<projekt>/.proletaria/settings.json` → `<projekt>/.proletaria/settings.local.json`,
 dazu `<projekt>/.mcp.json`.
 
+Was ein Projektordner davon mitbringt (Hooks, MCP-Server, Plugins, Umgebungswerte, gelockerte Rechte, Modellserver,
+gespeicherter Stand), gilt erst nach einer Rückfrage. Die Zusage steht mit Fingerabdruck in `~/.proletaria/trusted.json`;
+ändert sich der Inhalt, wird neu gefragt. Skripte geben einen Ordner einmal mit `--trust` frei.
+Nicht erfasst: Skriptdateien im Projekt, die ein erlaubter Hook oder MCP-Server nur aufruft.
+
 ## Hooks
 
 Format und Protokoll wie Claude Code. JSON auf stdin, Exit 2 blockiert (stderr → Modell),

@@ -5,7 +5,7 @@ import type { AppRuntime } from "@/core/app/runtime";
 import { chooseStart, FolderSwitch, keepClaims, openFirst, untilClosed } from "./app";
 import { AlreadyOpen, type Claim } from "./instance";
 import { askTrust, ensureOllama, isLocalOllama, knownProjects, openWindow, pickFolder, rememberedFolder, rememberFolder, showError } from "./system";
-import { ensureTrust } from "./trust";
+import { ensureTrust, UntrustedFolder } from "@/core/app/trust";
 
 /** Startet Modellserver, Agent und Fenster zusammen und beendet sich mit dem letzten Fenster. */
 export async function runDesktop(args: string[]): Promise<void> {
@@ -13,11 +13,12 @@ export async function runDesktop(args: string[]): Promise<void> {
   const claimFolder = keepClaims();
   let address: string | undefined;
   const open = async (cwd: string) => {
-    if (!(await ensureTrust(cwd, askTrust))) throw new Error("Der Ordner wurde nicht geöffnet, weil du ihm nicht vertraust.");
+    // Schon vor dem Anspruch fragen: Solange die Frage offen steht, hielte ein zweiter Start den Ordner sonst für belegt
+    if (!(await ensureTrust(cwd, askTrust))) throw new UntrustedFolder();
     const claim = await claimFolder(cwd);
     if ("url" in claim) throw new AlreadyOpen(claim.url);
     try {
-      const runtime = await openRuntime(cwd);
+      const runtime = await openRuntime(cwd, askTrust);
       // Manches löst Pfade gegen den Arbeitsordner des Programms auf
       process.chdir(cwd);
       if (address) await claim.publish(address);

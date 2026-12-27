@@ -18,6 +18,9 @@ oder Webseiten stecken.
 5. **Herkunft:** Tool-Ergebnisse werden dem Modell als Daten markiert; Aktionen, die nur aus
    gelesenem Inhalt motiviert sind, laufen durch dieselbe Bestätigung.
 6. Modus `bypassPermissions` bleibt verfügbar — dann gelten nur noch Hooks.
+7. **Ordnervertrauen** (ergänzt 2026-12-27): Einstellungen aus einem Projektordner können Programme starten,
+   den Guard abschalten und Rechte lockern. Sie gelten erst nach einer Rückfrage, in Terminal, `--ui` und exe
+   gleich (`openRuntime`), und erneut, wenn sich ihr Inhalt ändert. Ohne Terminal bricht der Start ab, außer mit `--trust`.
 
 ## Alternativen
 - **Sandbox/Container für alles.** Widerspricht „voller Zugriff auf Desktop und System“. Nur für Subagenten optional.

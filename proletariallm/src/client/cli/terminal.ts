@@ -38,6 +38,19 @@ export function terminalEvents(): AgentEventSink {
   };
 }
 
+/** Vertrauensfrage im Terminal. Ohne Terminal kann niemand antworten, dann gilt Nein, außer --trust ist gesetzt. */
+export function terminalTrust({ trust, interactive, question, write }: { trust: boolean; interactive: boolean; question(text: string): Promise<string>; write(text: string): void }): (folder: string, reasons: string[]) => Promise<boolean> {
+  return async (folder, reasons) => {
+    // Ein Ordnername mit Steuerzeichen könnte die Frage sonst überschreiben
+    const name = folder.replace(/[\x00-\x1f\x7f-\x9f]/g, "?");
+    const list = `${name}\nDieser Ordner:\n${reasons.map((r) => `  - ${r}`).join("\n")}\n`;
+    if (trust) { write(`Vertraut durch --trust: ${list}`); return true; }
+    if (!interactive) { write(`${list}Ohne Terminal kann ich nicht nachfragen. Vertraust du dem Ordner, starte einmal mit --trust.\n`); return false; }
+    write(`\n${yellow(list)}Öffne ihn nur, wenn du weißt, woher er stammt.\n`);
+    return ["j", "ja", "y", "yes"].includes((await question("Vertraust du ihm? [j]a / [N]ein: ")).trim().toLowerCase());
+  };
+}
+
 /** Verbindet Rechte-Nachfragen und ask_user mit dem Terminal. */
 export function attachTerminalPrompts(runtime: AppRuntime, readline: Interface): void {
   const sessionAllow = new Set<string>();

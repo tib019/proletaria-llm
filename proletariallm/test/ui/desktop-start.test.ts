@@ -3,7 +3,7 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { chooseStart, FolderSwitch, openFirst, untilClosed } from "@/client/desktop/app";
 import { claimFolder } from "@/client/desktop/instance";
-import { ensureTrust } from "@/client/desktop/trust";
+import { ensureTrust } from "@/core/app/trust";
 import { createAppRuntime, shutdownRuntime } from "@/core/app/runtime";
 import { tempDir } from "../helpers";
 

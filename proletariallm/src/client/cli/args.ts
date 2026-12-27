@@ -17,6 +17,8 @@ export interface CliArgs {
   tasks?: string;
   /** Oberfläche im Browser statt im Terminal */
   ui: boolean;
+  /** dem Ordner ohne Rückfrage vertrauen, für Skripte */
+  trust: boolean;
 }
 
 export function parseCliArgs(argv: string[]): CliArgs {
@@ -31,6 +33,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let permissionMode: PermissionMode | undefined;
   let fresh = false;
   let ui = false;
+  let trust = false;
   let plan: string | undefined;
   let tasks: string | undefined;
 
@@ -61,6 +64,11 @@ export function parseCliArgs(argv: string[]): CliArgs {
 
     if (arg === "--ui") {
       ui = true;
+      continue;
+    }
+
+    if (arg === "--trust") {
+      trust = true;
       continue;
     }
 
@@ -139,7 +147,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
     fresh,
     plan,
     tasks,
-    ui
+    ui,
+    trust
   };
 }
 
@@ -157,6 +166,7 @@ export function formatHelpText(): string {
     "  --ui                             Oberfläche im Browser öffnen (nur auf diesem Rechner erreichbar)",
     "  --plan <datei> [--tasks T04-T06] Plan mit Subagenten abarbeiten, prüfen und lokal committen",
     "  --new                            neue Sitzung beginnen statt die letzte fortzusetzen",
+    "  --trust                          diesem Ordner vertrauen, ohne zu fragen (für Skripte, wird gemerkt)",
     "  --permission-mode <default|acceptEdits|plan|dontAsk|bypassPermissions>",
     "  --dangerously-skip-permissions   = bypassPermissions (Hooks und Guard bleiben aktiv)",
     "",

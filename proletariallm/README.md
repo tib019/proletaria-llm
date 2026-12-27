@@ -79,7 +79,8 @@ Doppelklick startet Agent, Oberfläche und bei Bedarf Ollama zusammen und öffne
 wählst du den Projektordner, danach öffnet sich der letzte; wechseln geht oben links. Ist das Fenster zu, endet das
 Programm nach etwa zehn Sekunden. Ist der Ordner schon offen, bringt ein weiterer Doppelklick nur ein zweites Fenster dazu.
 Bringt ein Ordner eigene Hooks, MCP-Server, Rechte oder einen gespeicherten Stand mit, fragt das Programm vor dem ersten
-Öffnen, ob du ihm vertraust. Im Terminal gibt es diese Rückfrage nicht. Ollama und das Modell müssen installiert sein, sie stecken nicht in der exe.
+Öffnen, ob du ihm vertraust, und wieder, wenn sich daran etwas ändert. Im Terminal und mit `--ui` ist es genauso; ohne
+Terminal (Skripte) bricht der Start ab, bis du den Ordner einmal mit `--trust` freigibst. Ollama und das Modell müssen installiert sein, sie stecken nicht in der exe.
 
 ## Skills und Plugins aus Claude Code
 
@@ -282,6 +283,7 @@ set PROLETARIA_API_KEY=dummy
 --prompt, -p <text>   Einmal-Prompt (auch: Text ohne Option)
 --once                nach einer Antwort beenden
 --ui                  Oberfläche im Browser statt im Terminal
+--trust               diesem Ordner ohne Rückfrage vertrauen, für Skripte (wird gemerkt)
 --new                 neue Sitzung statt die letzte dieses Ordners fortzusetzen
 --provider <id>       stub-local | openai-compatible
 --model <name>        Modellname
