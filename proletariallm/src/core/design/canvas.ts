@@ -1,81 +1,380 @@
+import type { CanvasOp } from "./ops";
+
+/** Berechnete Werte des gewählten Elements, Längen in Pixeln */
+export interface Inspect {
+  color: string;
+  /** null: durchsichtig oder ein Bild */
+  background: string | null;
+  fontSize: number; fontWeight: number; align: "left" | "center" | "right";
+  radius: number; paddingBlock: number; paddingInline: number; marginStart: number; marginEnd: number;
+  width: number; height: number; left: number; top: number;
+  /** eigene Textstücke, ohne die der Kindelemente */
+  parts: string[];
+  /** Nachbarn, an denen es vorbeigeschoben werden kann */
+  before: string | null; after: string | null;
+  /** Bei Elementen im Fließtext wirkt eine Breite nicht */
+  sizable: boolean;
+}
+
 /** Nachrichten aus der Vorschau. Sie gelten als nicht vertrauenswürdig und werden beim Empfänger geprüft. */
 export type CanvasMessage =
   /** views: Namen der Ansichten einer App */
   | { type: "canvas"; event: "ready"; views: string[] }
-  | { type: "canvas"; event: "select"; id: string | null; label: string }
+  | { type: "canvas"; event: "select"; id: string | null; label: string; inspect: Inspect | null }
+  | { type: "canvas"; event: "op"; op: CanvasOp }
+  | { type: "canvas"; event: "step"; direction: "undo" | "redo" }
+  /** nach restore steht alles an seinem Platz */
+  | { type: "canvas"; event: "settled" }
   | { type: "canvas"; event: "scroll"; top: number };
 export type CanvasCommand =
-  /** nach dem Neuladen: Ansicht, Stelle und Auswahl wiederherstellen */
-  | { type: "restore"; id: string | null; top: number; view: string | null }
+  /** nach dem Neuladen: Ansicht, Stelle und Auswahl wiederherstellen. scale: Verkleinerung des Rahmens; free: Elemente liegen frei */
+  | { type: "restore"; id: string | null; top: number; view: string | null; scale: number; free: boolean }
   | { type: "select"; id: string | null }
+  /** nur ansehen, etwa solange das Farbfeld offen ist */
+  | { type: "try"; id: string; set: Record<string, string> }
+  | { type: "scale"; scale: number }
   | { type: "view"; view: string };
 
-export const CANVAS_STYLE = "[data-canvas-wahl]{outline:2px solid #b3261e!important;outline-offset:2px!important}[data-d]:hover{outline:1px dashed #b3261e;outline-offset:2px}*{cursor:default!important}";
+export const CANVAS_STYLE = "[data-canvas-wahl]{outline:2px solid #b3261e!important;outline-offset:2px!important}[data-d]:hover{outline:1px dashed #b3261e;outline-offset:2px}*{cursor:default!important}canvas-text{cursor:text!important;user-select:text!important;outline:none!important}";
 
 /** Läuft als einziges Skript im Rahmen, solange bearbeitet wird. Der Entwurf selbst ruht. */
-export const CANVAS_SCRIPT = `(() => {
+export const CANVAS_SCRIPT = String.raw`(() => {
   const names = { a: "Link", button: "Knopf", h1: "Überschrift", h2: "Überschrift", h3: "Überschrift", h4: "Überschrift", p: "Absatz", img: "Bild", svg: "Grafik", input: "Eingabefeld", textarea: "Eingabefeld", select: "Auswahlfeld", label: "Beschriftung", ul: "Liste", ol: "Liste", li: "Listenpunkt", nav: "Navigation", header: "Kopfbereich", footer: "Fußbereich", main: "Hauptbereich", section: "Abschnitt", article: "Beitrag", form: "Formular", table: "Tabelle" };
   const groups = new Set(["ul", "ol", "nav", "header", "footer", "main", "section", "article", "form", "table", "div", "svg"]);
+  const tryable = new Set(["color", "background", "font-size", "font-weight", "text-align", "border-radius", "padding-block", "padding-inline", "margin-block-start", "margin-block-end", "width", "height"]);
   const post = (message) => parent.postMessage({ type: "canvas", ...message }, "*");
-  let chosen = null;
+  const idOf = (element) => element?.getAttribute("data-d") ?? null;
+  const byId = (id) => [...document.querySelectorAll("[data-d]")].find((element) => idOf(element) === id) ?? null;
+  const visible = (element) => element.getClientRects().length > 0;
+  const quiet = (event) => { event.preventDefault(); event.stopImmediatePropagation(); };
+  let chosen = null, free = false, scale = 1, drag = null, editing = null, dragged = false;
+
+  // ---- Auswahl und ihre Werte
+  const texts = (element) => ["input", "textarea", "select"].includes(element.localName) ? [] : [...element.childNodes].filter((node) => node.nodeType === 3 && node.data.trim());
   const label = (element) => {
     const tag = element.localName;
-    const text = groups.has(tag) ? "" : (element.textContent || element.getAttribute("placeholder") || element.getAttribute("alt") || "").replace(/\\s+/g, " ").trim();
+    if (element.hasAttribute("data-flaeche")) return "Fläche";
+    const text = groups.has(tag) ? "" : (element.textContent || element.getAttribute("placeholder") || element.getAttribute("alt") || "").replace(/\s+/g, " ").trim();
     return ((names[tag] || "Element") + " " + text).trim().slice(0, 60);
   };
+  const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const hex = (color) => {
+    paint.clearRect(0, 0, 1, 1);
+    paint.fillStyle = "#000";
+    paint.fillStyle = color;
+    paint.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = paint.getImageData(0, 0, 1, 1).data;
+    return a === 0 ? null : "#" + [r, g, b].map((part) => part.toString(16).padStart(2, "0")).join("");
+  };
+  const siblings = (element) => [...(element.parentElement?.children ?? [])].filter((other) => idOf(other) && !other.hasAttribute("data-ansicht") && visible(other));
+  const fixed = (element) => element.hasAttribute("data-flaeche") || element.hasAttribute("data-ansicht");
+  const inSvg = (element) => Boolean(element.ownerSVGElement);
+  const picture = (element) => ["img", "svg", "video"].includes(element.localName);
+  const sizable = (element) => !fixed(element) && !inSvg(element) && (picture(element) || !["inline", "contents"].includes(getComputedStyle(element).display));
+  const inspect = (element) => {
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    const px = (value) => Math.round(parseFloat(value) || 0);
+    const near = fixed(element) ? [] : siblings(element);
+    const at = near.indexOf(element);
+    return {
+      color: hex(style.color) ?? "#000000", background: style.backgroundImage === "none" ? hex(style.backgroundColor) : null,
+      fontSize: px(style.fontSize), fontWeight: px(style.fontWeight),
+      align: /right|end/.test(style.textAlign) ? "right" : /center/.test(style.textAlign) ? "center" : "left",
+      radius: style.borderTopLeftRadius.endsWith("%") ? Math.round(box.width * parseFloat(style.borderTopLeftRadius) / 100) : px(style.borderTopLeftRadius),
+      paddingBlock: px(style.paddingTop), paddingInline: px(style.paddingLeft), marginStart: px(style.marginTop), marginEnd: px(style.marginBottom),
+      width: px(style.width) || Math.round(box.width), height: px(style.height) || Math.round(box.height),
+      left: px(style.left), top: px(style.top),
+      parts: texts(element).slice(0, 40).map((node) => node.data.replace(/\s+/g, " ").trim().slice(0, 5000)),
+      before: idOf(near[at - 1]), after: at < 0 ? null : idOf(near[at + 1]), sizable: sizable(element)
+    };
+  };
+  const report = () => post({ event: "select", id: idOf(chosen), label: chosen ? label(chosen) : "", inspect: chosen ? inspect(chosen) : null });
   const choose = (element, tell = true) => {
     chosen?.removeAttribute("data-canvas-wahl");
     chosen = element;
     chosen?.setAttribute("data-canvas-wahl", "");
-    if (tell) post({ event: "select", id: element ? element.getAttribute("data-d") : null, label: element ? label(element) : "" });
+    place();
+    if (tell) report();
   };
-  const quiet = (event) => { event.preventDefault(); event.stopImmediatePropagation(); };
-  for (const type of ["mousedown", "mouseup", "dblclick", "submit", "dragstart", "auxclick", "contextmenu"]) addEventListener(type, (event) => { quiet(event); if (type === "mousedown") focus(); }, true);
+
+  // ---- Griffe und Linien. Sie liegen in einem eigenen Schatten, damit der Entwurf sie weder gestaltet noch enthält
+  const host = document.createElement("canvas-griffe");
+  for (const [name, value] of [["all", "initial"], ["position", "fixed"], ["inset", "0"], ["display", "block"], ["pointer-events", "none"], ["z-index", "2147483647"]]) host.style.setProperty(name, value, "important");
+  const shadow = host.attachShadow({ mode: "closed" });
+  shadow.innerHTML = '<style>i{position:absolute;box-sizing:border-box;display:none}.g{pointer-events:auto;touch-action:none;background:#fff;border:2px solid #b3261e;border-radius:3px}.l{background:#b3261e}.h{background:#1a73e8}</style><i class="g" data-x="1"></i><i class="g" data-y="1"></i><i class="g" data-x="1" data-y="1"></i><i class="l"></i><i class="h"></i><i class="h"></i>';
+  const [gripX, gripY, gripXY, line, guideX, guideY] = shadow.querySelectorAll("i");
+  gripX.style.cursor = "ew-resize"; gripY.style.cursor = "ns-resize"; gripXY.style.cursor = "nwse-resize";
+  const draw = (mark, box) => { mark.style.display = box ? "block" : "none"; if (box) for (const [name, value] of Object.entries(box)) mark.style[name] = value + "px"; };
+  const place = () => {
+    const show = chosen && !editing && visible(chosen) && sizable(chosen);
+    const size = 12 / scale;
+    const box = show && chosen.getBoundingClientRect();
+    const at = (x, y) => ({ left: x - size / 2, top: y - size / 2, width: size, height: size });
+    const both = show && (free || picture(chosen));
+    draw(gripX, show && at(box.right, box.top + box.height / 2));
+    draw(gripY, both && at(box.left + box.width / 2, box.bottom));
+    draw(gripXY, both && at(box.right, box.bottom));
+  };
+
+  // ---- Text direkt im Entwurf tippen
+  const stopEditing = (keep) => {
+    if (!editing) return;
+    const { field, node, owner, part, old } = editing;
+    editing = null;
+    const text = field.textContent.replace(/\s+/g, " ").trim();
+    const changed = keep && text !== "" && text !== old.replace(/\s+/g, " ").trim();
+    node.data = changed ? old.match(/^\s*/)[0] + text + old.match(/\s*$/)[0] : old;
+    field.replaceWith(node);
+    place();
+    if (changed) post({ event: "op", op: { op: "text", id: idOf(owner), part, text: text.slice(0, 5000) } });
+  };
+  const edit = (node) => {
+    const owner = node?.parentElement;
+    if (!owner || !idOf(owner) || inSvg(owner) || owner.localName === "svg") return;
+    const part = texts(owner).indexOf(node);
+    if (part < 0) return;
+    if (owner !== chosen) choose(owner);
+    const field = document.createElement("canvas-text");
+    field.contentEditable = "plaintext-only";
+    editing = { field, node, owner, part, old: node.data };
+    node.replaceWith(field);
+    field.append(node.data);
+    field.addEventListener("blur", () => { if (editing?.field === field) stopEditing(true); });
+    place();
+    field.focus();
+    getSelection().selectAllChildren(field);
+  };
+  const firstText = (element) => element && (texts(element)[0] ?? [...element.querySelectorAll("[data-d]")].filter(visible).map((inner) => texts(inner)[0]).find(Boolean));
+
+  // ---- Ziehen
+  const area = () => document.querySelector("[data-flaeche]");
+  const subject = (target) => {
+    let element = target.closest?.("[data-d]") ?? null;
+    if (element && inSvg(element)) element = element.closest("svg[data-d]") ?? element;
+    // Wer in das Gewählte greift, zieht das Gewählte
+    if (chosen && !fixed(chosen) && chosen.contains(target)) element = chosen;
+    if (free) while (element && element.parentElement !== area()) element = element.parentElement?.closest("[data-d]") ?? null;
+    return element && !fixed(element) ? element : null;
+  };
+  const endDrag = () => {
+    if (drag?.style !== undefined && drag.moving) { if (drag.style === null) drag.element.removeAttribute("style"); else drag.element.setAttribute("style", drag.style); }
+    drag = null;
+    for (const mark of [line, guideX, guideY]) draw(mark, null);
+    place();
+  };
+  const overlap = (a, b, c, d) => Math.min(b, d) - Math.max(a, c);
+  const slot = (x, y) => {
+    const all = siblings(drag.element);
+    const boxes = all.map((element) => ({ element, box: element.getBoundingClientRect() }));
+    const others = boxes.filter(({ element }) => element !== drag.element);
+    if (others.length === 0) return null;
+    const far = ({ box }) => Math.hypot(Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom));
+    const next = others.reduce((best, one) => (far(one) < far(best) ? one : best));
+    const { box } = next;
+    // Steht ein Nachbar daneben, geht es um links und rechts, sonst um oben und unten
+    const across = boxes.some((one) => one.element !== next.element && overlap(one.box.top, one.box.bottom, box.top, box.bottom) > Math.min(one.box.height, box.height) / 2 && overlap(one.box.left, one.box.right, box.left, box.right) < 1);
+    const side = (across ? x < box.left + box.width / 2 : y < box.top + box.height / 2) ? "before" : "after";
+    const wide = 3 / scale;
+    draw(line, across
+      ? { left: (side === "before" ? box.left : box.right) - wide / 2, top: box.top, width: wide, height: box.height }
+      : { left: box.left, top: (side === "before" ? box.top : box.bottom) - wide / 2, width: box.width, height: wide });
+    const [from, to] = [all.indexOf(drag.element), all.indexOf(next.element)];
+    return (side === "before" ? to === from + 1 : to === from - 1) ? null : { next: idOf(next.element), side };
+  };
+  const snap = (dx, dy, off) => {
+    const limit = 6 / scale;
+    const base = area().getBoundingClientRect();
+    const boxes = [base, ...[...area().children].filter((one) => one !== drag.element && visible(one)).map((one) => one.getBoundingClientRect())];
+    const settle = (delta, low, high) => {
+      const own = [low, (low + high) / 2, high].map((value) => value + delta);
+      let best = null;
+      if (!off) for (const box of boxes) for (const line of low === drag.box.left && high === drag.box.right ? [box.left, box.left + box.width / 2, box.right] : [box.top, box.top + box.height / 2, box.bottom]) for (const value of own) {
+        const gap = line - value;
+        if (Math.abs(gap) <= limit && (!best || Math.abs(gap) < Math.abs(best.gap))) best = { gap, line };
+      }
+      return best;
+    };
+    const [x, y] = [settle(dx, drag.box.left, drag.box.right), settle(dy, drag.box.top, drag.box.bottom)];
+    const thin = 1 / scale;
+    draw(guideX, x && { left: x.line - thin / 2, top: base.top, width: thin, height: base.height });
+    draw(guideY, y && { left: base.left, top: y.line - thin / 2, width: base.width, height: thin });
+    return [dx + (x?.gap ?? 0), dy + (y?.gap ?? 0)];
+  };
+  const within = (value, low = -4000) => Math.max(low, Math.min(4000, Math.round(value)));
+  const begin = (event, element, grip) => {
+    const style = getComputedStyle(element);
+    drag = {
+      element, grip, x: event.clientX, y: event.clientY, atX: event.clientX, atY: event.clientY, moving: false, result: null, box: element.getBoundingClientRect(),
+      ...(grip || free ? { style: element.getAttribute("style") } : {}),
+      width: parseFloat(style.width) || element.getBoundingClientRect().width, height: parseFloat(style.height) || element.getBoundingClientRect().height, left: parseFloat(style.left) || 0, top: parseFloat(style.top) || 0
+    };
+  };
+  const follow = (off) => {
+    const [dx, dy] = [drag.atX - drag.x, drag.atY - drag.y];
+    const { element, grip } = drag;
+    if (grip) {
+      const set = {};
+      if (grip.x) set.width = within(drag.width + dx, 1);
+      if (grip.y) set.height = within(drag.height + dy, 1);
+      // Bilder behalten an der Ecke ihr Verhältnis
+      if (grip.x && grip.y && picture(element)) set.height = within(set.width * drag.height / drag.width, 1);
+      drag.result = { op: "style", id: idOf(element), set };
+    } else if (free) {
+      const [x, y] = snap(dx, dy, off);
+      drag.result = { op: "style", id: idOf(element), set: { left: within(drag.left + x), top: within(drag.top + y) } };
+    } else {
+      const found = slot(drag.atX, drag.atY);
+      drag.result = found && { op: "move", id: idOf(element), ...found };
+    }
+    if (drag.result?.set) { for (const [name, value] of Object.entries(drag.result.set)) element.style.setProperty(name, value + "px"); place(); }
+  };
+  const roll = () => {
+    if (!drag?.moving || drag.grip || free) return;
+    const edge = 40 / scale;
+    const step = drag.atY < edge ? -12 : drag.atY > innerHeight - edge ? 12 : 0;
+    if (step) { scrollBy({ top: step, behavior: "instant" }); follow(false); }
+    requestAnimationFrame(roll);
+  };
+  addEventListener("pointerdown", (event) => {
+    dragged = false;
+    if (event.composedPath()[0] === host || event.target === host) return;
+    if (editing) { if (editing.field.contains(event.target)) return; stopEditing(true); }
+    endDrag();
+    // Mit dem Finger rollt man; Verschieben geht dort über die Knöpfe
+    if (event.button !== 0 || event.pointerType === "touch") return;
+    const element = subject(event.target);
+    if (element) begin(event, element, null);
+  }, true);
+  for (const grip of [gripX, gripY, gripXY]) grip.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !chosen) return;
+    begin(event, chosen, { x: Boolean(grip.dataset.x), y: Boolean(grip.dataset.y) });
+  });
+  addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    // Losgelassen wurde außerhalb des Rahmens, ohne dass es hier ankam
+    if (event.buttons === 0) { endDrag(); return; }
+    [drag.atX, drag.atY] = [event.clientX, event.clientY];
+    if (!drag.moving) {
+      if (Math.hypot(drag.atX - drag.x, drag.atY - drag.y) < 4 / scale) return;
+      drag.moving = dragged = true;
+      if (drag.element !== chosen) choose(drag.element);
+      try { document.documentElement.setPointerCapture(event.pointerId); } catch { /* geht auch ohne */ }
+      requestAnimationFrame(roll);
+    }
+    follow(event.altKey);
+  }, true);
+  addEventListener("pointerup", () => {
+    const op = drag?.moving && drag.result;
+    // Der neue Stand kommt gleich vom Programm; bis dahin bleibt es liegen, wo es losgelassen wurde
+    if (op) drag.moving = false;
+    if (drag) endDrag();
+    if (op) post({ event: "op", op });
+  }, true);
+  addEventListener("pointercancel", endDrag, true);
+
+  // ---- Maus und Tasten
+  for (const type of ["mousedown", "mouseup", "dblclick", "submit", "dragstart", "auxclick", "contextmenu"]) addEventListener(type, (event) => {
+    if (editing?.field.contains(event.target) && type !== "dragstart") return;
+    quiet(event);
+    if (type === "mousedown") focus();
+    if (type !== "dblclick" || event.target === host) return;
+    const spot = document.caretRangeFromPoint?.(event.clientX, event.clientY)?.startContainer;
+    const under = event.target.closest?.("[data-d]");
+    edit(spot?.nodeType === 3 && spot.data.trim() && under?.contains(spot) ? spot : firstText(under));
+  }, true);
   addEventListener("click", (event) => {
+    if (editing?.field.contains(event.target)) { event.preventDefault(); return; }
     quiet(event);
     // Die Leertaste auf einem Knopf ist kein Klick mit der Maus
-    if (event.detail > 0) choose(event.target.closest?.("[data-d]") ?? null);
+    if (event.detail > 0 && !dragged && event.target !== host) choose(event.target.closest?.("[data-d]") ?? null);
   }, true);
+  const nudge = (event) => {
+    const back = event.key === "ArrowUp" || event.key === "ArrowLeft";
+    if (!chosen || fixed(chosen) || inSvg(chosen)) return;
+    if (free) {
+      if (chosen.parentElement !== area()) return;
+      const style = getComputedStyle(chosen);
+      const step = (back ? -1 : 1) * (event.shiftKey ? 10 : 1);
+      const upright = event.key === "ArrowUp" || event.key === "ArrowDown";
+      const set = { left: within((parseFloat(style.left) || 0) + (upright ? 0 : step)), top: within((parseFloat(style.top) || 0) + (upright ? step : 0)) };
+      for (const [name, value] of Object.entries(set)) chosen.style.setProperty(name, value + "px");
+      place();
+      post({ event: "op", op: { op: "style", id: idOf(chosen), set } });
+      return;
+    }
+    const near = siblings(chosen);
+    const next = near[near.indexOf(chosen) + (back ? -1 : 1)];
+    if (next) post({ event: "op", op: { op: "move", id: idOf(chosen), next: idOf(next), side: back ? "before" : "after" } });
+  };
   addEventListener("keydown", (event) => {
-    if (event.key === "Tab" || event.ctrlKey || event.metaKey || event.altKey) return;
-    const all = [...document.querySelectorAll("[data-d]")].filter((element) => element.getClientRects().length > 0);
+    if (event.isComposing) return;
+    if (editing) {
+      if (event.key === "Enter" || event.key === "Escape") { quiet(event); stopEditing(event.key === "Enter"); focus(); }
+      return;
+    }
+    if (drag?.moving && event.key === "Escape") { quiet(event); endDrag(); return; }
+    const arrow = event.key.startsWith("Arrow");
+    if (event.ctrlKey || event.metaKey) {
+      const key = event.key.toLowerCase();
+      if (event.altKey) return;
+      if (key === "z" || key === "y") { quiet(event); post({ event: "step", direction: key === "y" || event.shiftKey ? "redo" : "undo" }); }
+      else if (key === "d") { quiet(event); if (chosen && !fixed(chosen)) post({ event: "op", op: { op: "duplicate", id: idOf(chosen) } }); }
+      return;
+    }
+    if (event.altKey) { if (arrow) { quiet(event); nudge(event); } return; }
+    if (event.key === "Tab") return;
+    if (event.key === "Delete" || event.key === "Backspace") { quiet(event); if (chosen && !fixed(chosen)) post({ event: "op", op: { op: "delete", id: idOf(chosen) } }); return; }
+    if (event.key === "Enter" || event.key === "F2") { quiet(event); edit(firstText(chosen)); return; }
+    const all = [...document.querySelectorAll("[data-d]")].filter(visible);
     const at = all.indexOf(chosen);
     let next;
     if (event.key === "Escape") next = chosen?.parentElement?.closest("[data-d]") ?? null;
     else if (event.key === "ArrowDown" || event.key === "ArrowRight") next = all[Math.min(at + 1, all.length - 1)];
     else if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = all[Math.max(at - 1, 0)];
-    else if (event.key.length === 1 || event.key === "Enter") { quiet(event); return; }
+    else if (event.key.length === 1) { quiet(event); return; }
     else return;
     quiet(event);
     if (next === undefined || next === chosen) return;
     choose(next);
     next?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }, true);
+
+  // ---- Verbindung zur Oberfläche
   const views = () => [...document.querySelectorAll("[data-ansicht]")];
   // Die Skripte des Entwurfs ruhen; ohne das bliebe jede App auf ihrer ersten Ansicht stehen
   const show = (name) => { if (views().some((view) => view.dataset.ansicht === name)) for (const view of views()) view.hidden = view.dataset.ansicht !== name; };
   let waiting = false;
   addEventListener("scroll", () => {
+    place();
     if (waiting) return;
     waiting = true;
     requestAnimationFrame(() => { waiting = false; post({ event: "scroll", top: Math.round(scrollY) }); });
-  }, { passive: true });
+  }, { passive: true, capture: true });
+  addEventListener("resize", () => place());
   addEventListener("message", (event) => {
     if (event.source !== parent || !event.data) return;
-    const { type, id, top, view } = event.data;
-    const find = () => [...document.querySelectorAll("[data-d]")].find((element) => element.getAttribute("data-d") === id) ?? null;
+    const { type, id, top, view, set } = event.data;
+    if (event.data.scale > 0) { scale = event.data.scale; place(); }
     if (type === "view") { show(view); choose(null); scrollTo({ top: 0, behavior: "instant" }); }
-    else if (type === "select") choose(find(), false);
-    else if (type === "restore") {
+    else if (type === "select") { const found = byId(id); if (found !== chosen) choose(found, false); }
+    else if (type === "try") {
+      const element = byId(id);
+      for (const [name, value] of Object.entries(element ? set ?? {} : {})) if (tryable.has(name)) element.style.setProperty(name, value);
+      place();
+    } else if (type === "restore") {
+      free = event.data.free === true && Boolean(area());
       if (view) show(view);
       scrollTo({ top: Number(top) || 0, behavior: "instant" });
       // Nach einer Änderung heißt das Element vielleicht anders oder ist weg: Die Oberfläche zeigt, was wirklich gewählt ist
-      if (id !== null) choose(find());
+      if (id !== null) choose(byId(id));
+      post({ event: "settled" });
     }
   });
   addEventListener("DOMContentLoaded", () => {
     // Gesperrte Felder melden keinen Klick und wären sonst nicht wählbar
     for (const element of document.querySelectorAll(":disabled")) element.disabled = false;
+    document.documentElement.append(host);
     post({ event: "ready", views: [...new Set(views().map((view) => view.dataset.ansicht.slice(0, 60)).filter(Boolean))].slice(0, 30) });
   });
 })();`;

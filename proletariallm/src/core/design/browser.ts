@@ -14,9 +14,15 @@ export interface BrowserPage {
   goto(url: string): Promise<void>;
   evaluate<T>(expression: string): Promise<T>;
   click(x: number, y: number): Promise<void>;
-  key(key: string): Promise<void>;
+  /** held: etwa "ctrl+shift" */
+  key(key: string, held?: string): Promise<void>;
+  type(text: string): Promise<void>;
+  /** release: false lässt die Taste gedrückt */
+  drag(from: [number, number], to: [number, number], options?: { release?: boolean; held?: string }): Promise<void>;
   close(): Promise<void>;
 }
+
+const modifiers = (held: string) => held.split("+").reduce((sum, name) => sum + (({ alt: 1, ctrl: 2, meta: 4, shift: 8 } as Record<string, number>)[name] ?? 0), 0);
 
 /** Kein Weg hinaus, auch nicht für Vorabladen, Verbindungen auf Vorrat und WebRTC, die das Abfangen der Anfragen nicht sieht */
 const OFFLINE = ["--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND", "--webrtc-ip-handling-policy=disable_non_proxied_udp"];
@@ -81,8 +87,21 @@ export async function openPage(width: number, height: number, { offline = false 
       async click(x, y) {
         for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
       },
-      async key(key) {
-        for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code: key });
+      async key(key, held = "") {
+        const code = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key;
+        for (const type of ["rawKeyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, modifiers: modifiers(held), windowsVirtualKeyCode: /^[a-z]$/i.test(key) ? key.toUpperCase().charCodeAt(0) : 0 });
+      },
+      async type(text) {
+        for (const char of text) {
+          await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char });
+          await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: char });
+        }
+      },
+      async drag(from, to, { release = true, held = "" } = {}) {
+        const mouse = (type: string, [x, y]: [number, number], buttons: number) => page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1, modifiers: modifiers(held) });
+        await mouse("mousePressed", from, 1);
+        for (let i = 1; i <= 4; i += 1) await mouse("mouseMoved", [from[0] + ((to[0] - from[0]) * i) / 4, from[1] + ((to[1] - from[1]) * i) / 4], 1);
+        if (release) await mouse("mouseReleased", to, 0);
       },
       close: cleanUp
     };
