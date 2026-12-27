@@ -130,3 +130,9 @@ test("Canvas: feste Größe statt Breiten, Elemente zum Einfügen, leer beginnen
   expect(designRequest({ ...input, size: { width: 10, height: 1080 } }, [], true)).toBeUndefined();
   expect(designRequest({ ...input, kind: "webseite" }, [], true)).toBeUndefined();
 });
+
+test("auf der Canvas verspricht „Nach vorn“ keine Taste, die etwas anderes tut", () => {
+  const props = (free: boolean) => renderToStaticMarkup(<DesignProps id="8" label="x" inspect={inspect} free={free} disabled={false} onOp={none} onTry={none} />);
+  expect(props(false)).toContain("Alt + Pfeil");
+  expect(props(true)).not.toContain("Alt + Pfeil");
+});

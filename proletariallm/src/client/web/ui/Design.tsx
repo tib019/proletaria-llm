@@ -203,7 +203,7 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
         {shown === "bearbeiten" && (
           <aside className="design-props" aria-label="Eigenschaften" data-empty={!selected || undefined}>
             {selected
-              ? <DesignProps key={selected.id} id={selected.id} label={selected.label} inspect={selected.inspect} free={free} disabled={design.running} onOp={byHand} onTry={(set) => control.current?.({ type: "try", id: selected.id, set })} />
+              ? <DesignProps key={selected.id} id={selected.id} label={selected.label} inspect={selected.inspect} free={free} disabled={design.running} refused={again} onOp={byHand} onTry={(set) => control.current?.({ type: "try", id: selected.id, set })} />
               : <p className="hint">Klick etwas an, um es zu ändern. Doppelklick auf Text zum Tippen, Ziehen zum Verschieben.</p>}
           </aside>
         )}

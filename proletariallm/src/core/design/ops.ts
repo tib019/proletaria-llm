@@ -59,17 +59,30 @@ export function parseOp(data: unknown): CanvasOp | undefined {
 /** Stellen im Quelltext. inner fehlt bei leeren Elementen wie img, end auch bei fehlendem schließendem Tag. */
 interface Range { id: string; parent: string | null; start: number; end?: number; from?: number; to?: number; view: boolean; area: boolean }
 
+/** Beginnt eines davon in einem <p>, endet der Absatz für den Browser dort, egal wo </p> steht */
+const BLOCKS = new Set("address article aside blockquote center details dialog dir div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr main menu nav ol p pre search section summary table ul".split(" "));
+/** Darin beginnt für diese Regel alles neu */
+const SCOPES = new Set("button object marquee applet caption td th table svg math".split(" "));
+
 /** Wo jedes gekennzeichnete Element steht. Die Marken sind zufällig, denn der Entwurf könnte feste enthalten. */
 function outline(html: string): Map<string, Range> {
   const key = crypto.randomUUID();
   const mark = (kind: string, id: string) => `<!--${key}${kind}${id}-->`;
   const found = new Map<string, Range>();
   const stack: string[] = [];
+  const tags = new Map<string, string>();
+  const cut = new Set<string>();
   const marked = new HTMLRewriter().on("[data-d]", {
     element(element) {
       const id = element.getAttribute("data-d") ?? "";
       if (!ID.test(id) || found.has(id)) return;
       found.set(id, { id, parent: stack.at(-1) ?? null, start: 0, view: element.hasAttribute("data-ansicht"), area: element.hasAttribute("data-flaeche") });
+      const tag = element.tagName.toLowerCase();
+      tags.set(id, tag);
+      if (BLOCKS.has(tag)) for (const outer of stack.toReversed()) {
+        if (SCOPES.has(tags.get(outer)!)) break;
+        if (tags.get(outer) === "p") { cut.add(outer); break; }
+      }
       element.before(mark("a", id), { html: true });
       element.after(mark("d", id), { html: true });
       try {
@@ -87,6 +100,8 @@ function outline(html: string): Map<string, Range> {
     range[({ a: "start", b: "from", c: "to", d: "end" } as const)[match[1] as "a"]] = match.index - removed;
     removed += match[0].length;
   }
+  // Was der Browser als diesen Absatz zeigt, ist nur der Anfang davon: wie bei einem fehlenden Ende nicht raten
+  for (const id of cut) found.get(id)!.end = undefined;
   return found;
 }
 

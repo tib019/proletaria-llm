@@ -1,15 +1,19 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Inspect } from "@/core/design/canvas";
 import type { CanvasOp, StyleName, StyleSet } from "@/core/design/ops";
 
 const WEIGHTS = [[400, "Normal"], [500, "Kräftig"], [600, "Halbfett"], [700, "Fett"], [800, "Extrafett"]] as const;
 const ALIGNS = [["left", "Links"], ["center", "Mitte"], ["right", "Rechts"]] as const;
 
+/** Steigt mit jeder Ablehnung: Dann zeigen die Felder wieder, was wirklich gilt */
+const Refused = createContext(0);
+
 /** Solange jemand tippt, überschreibt ein neuer Stand das Feld nicht. */
 function useDraft(value: string): { text: string; setText: (text: string) => void; busy: React.RefObject<boolean> } {
   const [text, setText] = useState(value);
   const busy = useRef(false);
-  useEffect(() => { if (!busy.current) setText(value); }, [value]);
+  const refused = useContext(Refused);
+  useEffect(() => { if (!busy.current) setText(value); }, [value, refused]);
   return { text, setText, busy };
 }
 
@@ -56,8 +60,8 @@ function NumberField({ label, value, min = 0, max = 4000, onTry, onCommit }: { l
       <input
         type="number" min={min} max={max} value={text}
         onFocus={() => { busy.current = true; }}
-        onChange={(e) => { setText(e.target.value); const next = read(e.target.value); if (next !== undefined && String(next) === e.target.value) { tried.current = true; onTry(next); } }}
-        onKeyDown={(e) => { if (e.key === "Enter") apply(); if (e.key === "Escape") back(); }}
+        onChange={(e) => { busy.current = true; setText(e.target.value); const next = read(e.target.value); if (next !== undefined && String(next) === e.target.value) { tried.current = true; onTry(next); } }}
+        onKeyDown={(e) => { if (e.key === "Enter") { busy.current = false; apply(); } if (e.key === "Escape") back(); }}
         onBlur={() => { busy.current = false; apply(); }}
       />
     </label>
@@ -75,14 +79,15 @@ function ColorField({ label, value, onTry, onCommit, children }: { label: string
     el.addEventListener("change", change);
     return () => el.removeEventListener("change", change);
   }, []);
-  useEffect(() => { input.current!.value = value ?? "#ffffff"; }, [value]);
+  const refused = useContext(Refused);
+  useEffect(() => { input.current!.value = value ?? "#ffffff"; }, [value, refused]);
   return (
     <div className="prop"><label>{label}<input ref={input} type="color" defaultValue={value ?? "#ffffff"} data-none={value === null || undefined} onInput={(e) => onTry(e.currentTarget.value)} /></label>{children}</div>
   );
 }
 
-export function DesignProps({ id, label, inspect, free, disabled, onOp, onTry }: {
-  id: string; label: string; inspect: Inspect; free: boolean; disabled: boolean; onOp: (op: CanvasOp) => void; onTry: (set: Record<string, string>) => void;
+export function DesignProps({ id, label, inspect, free, disabled, refused = 0, onOp, onTry }: {
+  id: string; label: string; inspect: Inspect; free: boolean; disabled: boolean; refused?: number; onOp: (op: CanvasOp) => void; onTry: (set: Record<string, string>) => void;
 }) {
   const set = (change: StyleSet) => onOp({ op: "style", id, set: change });
   const number = (text: string, name: StyleName, value: number, min?: number, max?: number) => (
@@ -96,7 +101,7 @@ export function DesignProps({ id, label, inspect, free, disabled, onOp, onTry }:
   </div>;
   const [back, front] = free ? ["Nach hinten", "Nach vorn"] : ["Eins vor", "Eins zurück"];
   return (
-    <fieldset className="props" disabled={disabled}>
+    <Refused value={refused}><fieldset className="props" disabled={disabled}>
       <legend>{label}</legend>
       {inspect.parts.map((text, part) => <TextField key={part} label={inspect.parts.length > 1 ? `Text ${part + 1}` : "Text"} value={text} onCommit={(next) => onOp({ op: "text", id, part, was: text, text: next })} />)}
       {colors}
@@ -123,13 +128,13 @@ export function DesignProps({ id, label, inspect, free, disabled, onOp, onTry }:
           {!free && <>{number("Abstand davor", "margin-block-start", inspect.marginStart, -4000)}{number("Abstand danach", "margin-block-end", inspect.marginEnd, -4000)}</>}
         </div>
         <div className="prop-actions">
-          <button type="button" disabled={!inspect.before} onClick={() => onOp({ op: "move", id, next: inspect.before!, side: "before" })} title="Alt + Pfeil nach oben">{back}</button>
-          <button type="button" disabled={!inspect.after} onClick={() => onOp({ op: "move", id, next: inspect.after!, side: "after" })} title="Alt + Pfeil nach unten">{front}</button>
+          <button type="button" disabled={!inspect.before} onClick={() => onOp({ op: "move", id, next: inspect.before!, side: "before" })} title={free ? undefined : "Alt + Pfeil nach oben"}>{back}</button>
+          <button type="button" disabled={!inspect.after} onClick={() => onOp({ op: "move", id, next: inspect.after!, side: "after" })} title={free ? undefined : "Alt + Pfeil nach unten"}>{front}</button>
           <button type="button" onClick={() => onOp({ op: "duplicate", id })} title="Strg + D">Duplizieren</button>
           <button type="button" onClick={() => onOp({ op: "delete", id })} title="Entf">Löschen</button>
         </div>
       </>}
       {!free && <p className="hint">Gilt für alle Breiten.</p>}
-    </fieldset>
+    </fieldset></Refused>
   );
 }

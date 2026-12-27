@@ -102,3 +102,12 @@ test("Stil: jede Schreibweise von Sonderzeichen übersteht die Änderung", () =>
   const odd = page(`<b data-d="1" style="content:'&hearts;'">x</b>`);
   expect(() => applyOp(odd, color)).toThrow("Lass das den Agenten");
 });
+
+test("ein Absatz mit Blöcken darin endet im Browser früher: nicht mehr löschen, als gewählt war", () => {
+  const broken = page(`<p data-d="1">a<div data-d="2">b</div>c</p><p data-d="3">d</p>`);
+  for (const op of [{ op: "delete", id: "1" }, { op: "duplicate", id: "1" }, { op: "move", id: "1", next: "3", side: "after" }] as const) expect(() => applyOp(broken, op)).toThrow("Lass das den Agenten");
+  expect(applyOp(broken, { op: "delete", id: "2" })).toBe(broken.replace(`<div data-d="2">b</div>`, ""));
+  // In einem Knopf darf ein Block stehen, ohne den Absatz zu beenden; Hervorhebungen sowieso
+  const fine = page(`<p data-d="1">a <b data-d="2">b</b><button data-d="3"><div data-d="4">c</div></button></p>`);
+  expect(applyOp(fine, { op: "delete", id: "1" })).toBe(page(""));
+});
