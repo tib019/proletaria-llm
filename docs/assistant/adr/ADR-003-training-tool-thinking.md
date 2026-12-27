@@ -1,5 +1,5 @@
 # ADR-003: SFT mit Tool-Call- und Thinking-Beispielen, Eval-Gate vor Deployment
-**Status:** akzeptiert · 2026-12-13
+**Status:** abgelöst durch [ADR-009](ADR-009-ein-modell-27b.md) · 2026-12-27 (zuvor akzeptiert · 2026-12-13)
 
 ## Kontext
 Ein QLoRA nur auf Fließtext und Q&A verschiebt das Modell weg vom Tool-Call-Format und vom

@@ -1,5 +1,5 @@
 # ADR-002: Zwei Modelle per Router
-**Status:** akzeptiert · 2026-12-13
+**Status:** abgelöst durch [ADR-009](ADR-009-ein-modell-27b.md) · 2026-12-27 (zuvor akzeptiert · 2026-12-13)
 
 ## Kontext
 `proletaria-llm-ft` (QLoRA auf Qwen3-8B) wurde mit `enable_thinking=False`, 2048 Tokens Kontext

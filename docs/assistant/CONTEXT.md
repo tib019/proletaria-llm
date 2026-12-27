@@ -70,13 +70,14 @@ graph LR
 | Nr | Entscheidung |
 |---|---|
 | [001](adr/ADR-001-claude-code-formate.md) | Eigene Runtime, aber Tool-, Hook-, Skill-, Plugin- und MCP-Formate von Claude Code |
-| [002](adr/ADR-002-modell-router.md) | Zwei Modelle per Router: ft-Modell fürs Gespräch, unverändertes Qwen für Tools |
-| [003](adr/ADR-003-training-tool-thinking.md) | SFT bekommt Tool-Call- und Thinking-Beispiele, Eval-Gate vor Deployment |
+| [002](adr/ADR-002-modell-router.md) | ~~Zwei Modelle per Router~~ abgelöst durch 009 |
+| [003](adr/ADR-003-training-tool-thinking.md) | ~~SFT mit Tool-Call- und Thinking-Beispielen, Eval-Gate~~ abgelöst durch 009 |
 | [004](adr/ADR-004-voice-pipeline.md) | Voice: openWakeWord → VAD → whisper.cpp → Agent-Stream → Piper |
 | [005](adr/ADR-005-os-integration.md) | systemd-User-Dienst, Desktop über MCP, Root nur über gezielte Regeln |
 | [006](adr/ADR-006-sicherheit-mechanik.md) | Voller Zugriff, abgesichert durch Mechanik statt Verbote |
 | [007](adr/ADR-007-vram-budget.md) | GPU fürs LLM, Speech auf CPU |
 | [008](adr/ADR-008-streaming.md) | SSE-Streaming im Provider, TTS satzweise |
+| [009](adr/ADR-009-ein-modell-27b.md) | Ein Modell (Qwen 3.8-27B), Fine-Tuning nur auf dem 27B auf gemieteter GPU, Export Q3 |
 
 ## 6 · Repo-Struktur & Doku
 
