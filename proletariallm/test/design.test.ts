@@ -1,0 +1,89 @@
+import { expect, test } from "bun:test";
+import { mkdir, readdir, symlink } from "node:fs/promises";
+import { join } from "node:path";
+import { assignIds, createDesignStore, elementSource, slug, stripIds } from "@/core/design";
+import { tempDir } from "./helpers";
+
+const page = (body: string) => `<!doctype html><html lang="de"><head><title>T</title></head><body>${body}</body></html>`;
+const setup = async () => { const cwd = await tempDir(); return { cwd, store: createDesignStore(cwd) }; };
+const input = { title: "Mein Kreis", kind: "webseite" as const, purpose: "Einladen" };
+
+test("Namen werden zu harmlosen Ordnernamen", () => {
+  expect(slug("Café Größe & Co.")).toBe("cafe-groesse-co");
+  expect(slug("../../x")).toBe("x");
+  expect(slug("CON")).toBe("entwurf-con");
+  expect(slug("com1")).toBe("entwurf-com1");
+  expect(slug("✨")).toBe("entwurf");
+  expect(slug("a".repeat(39) + " b".repeat(9))).toBe("a".repeat(39));
+});
+
+test("Kennungen: alte bleiben, doppelte und fehlende werden vergeben, der Rest bleibt", () => {
+  const a = assignIds(`<body><p data-d="7">x</p><h1>Größe &amp; Maß</h1><p data-d="7">y</p><script>1<2</script></body>`);
+  expect(a).toBe(`<body><p data-d="7">x</p><h1 data-d="8">Größe &amp; Maß</h1><p data-d="9">y</p><script>1<2</script></body>`);
+  expect(assignIds(a)).toBe(a);
+  expect(stripIds(a)).toBe(`<body><p>x</p><h1>Größe &amp; Maß</h1><p>y</p><script>1<2</script></body>`);
+  expect(assignIds(`<body><p data-d='x"'>a</p><p data-d="99999999999999999999">b</p></body>`)).toBe(`<body><p data-d="1">a</p><p data-d="2">b</p></body>`);
+  expect(assignIds(page("<p>a</p>"))).toBe(page(`<p data-d="1">a</p>`));
+});
+
+test("Quelltext eines Elements", () => {
+  const a = `<body><h1 data-d="8">Größe &amp; Maß</h1><div data-d="9"><img src="x" data-d="10"><p data-d="11">y</p></div></body>`;
+  expect(elementSource(a, "8")).toBe(`<h1 data-d="8">Größe &amp; Maß</h1>`);
+  expect(elementSource(a, "9")).toBe(`<div data-d="9"><img src="x" data-d="10"><p data-d="11">y</p></div>`);
+  expect(elementSource(a, "10")).toBe(`<img src="x" data-d="10">`);
+  expect(elementSource(a, "99")).toBeUndefined();
+  expect(elementSource(a, `8"],[data-d="9`)).toBeUndefined();
+});
+
+test("anlegen, schreiben, Fassungen, zurückholen", async () => {
+  const { store } = await setup();
+  const meta = await store.create(input);
+  expect(meta).toMatchObject({ name: "mein-kreis", title: "Mein Kreis", kind: "webseite", purpose: "Einladen" });
+  expect((await store.create(input)).name).toBe("mein-kreis-2");
+  expect(await store.read("mein-kreis")).toBe("");
+  expect(await store.saveVersion("mein-kreis")).toBe(0);
+  await store.write("mein-kreis", page("<p>eins</p>"));
+  expect(await store.saveVersion("mein-kreis")).toBe(1);
+  expect(await store.saveVersion("mein-kreis")).toBe(1);
+  await store.write("mein-kreis", page("<p>zwei</p>"));
+  expect(await store.saveVersion("mein-kreis")).toBe(2);
+  expect(await store.restore("mein-kreis", 1)).toBe(3);
+  expect(await store.read("mein-kreis")).toContain("eins");
+  expect(await store.read("mein-kreis", 2)).toContain("zwei");
+  await expect(store.read("mein-kreis", 9)).rejects.toThrow("Fassung nicht gefunden.");
+  const list = await store.list();
+  expect(list.map((d) => [d.name, d.versions])).toEqual([["mein-kreis", 3], ["mein-kreis-2", 0]]);
+});
+
+test("Handarbeit vor dem Zurückholen wird erst gesichert", async () => {
+  const { store } = await setup();
+  await store.create(input);
+  await store.write("mein-kreis", page("<p>eins</p>"));
+  await store.saveVersion("mein-kreis");
+  await store.write("mein-kreis", page("<p>von Hand</p>"));
+  expect(await store.restore("mein-kreis", 1)).toBe(3);
+  expect(await store.read("mein-kreis", 2)).toContain("von Hand");
+});
+
+test("nichts außerhalb von design/", async () => {
+  const { cwd, store } = await setup();
+  const outside = await tempDir();
+  await Bun.write(join(outside, "entwurf.html"), "geheim");
+  await Bun.write(join(outside, "design.json"), JSON.stringify({ name: "raus", title: "x", kind: "webseite", purpose: "", createdAt: "2026-01-01" }));
+  await mkdir(join(cwd, "design"));
+  await symlink(outside, join(cwd, "design", "raus"), "junction");
+  for (const name of ["../geheim", "raus", "", "a/b", "A", "fehlt"]) {
+    await expect(store.read(name)).rejects.toThrow("Entwurf nicht gefunden.");
+    await expect(store.write(name, page("x"))).rejects.toThrow("Entwurf nicht gefunden.");
+  }
+  expect(await store.list()).toEqual([]);
+  expect((await store.create({ ...input, title: "raus" })).name).toBe("raus-2");
+  expect(await readdir(outside)).toHaveLength(2);
+});
+test("ist design/ selbst ein Link nach draußen, entsteht dort nichts", async () => {
+  const { cwd, store } = await setup();
+  const outside = await tempDir();
+  await symlink(outside, join(cwd, "design"), "junction");
+  await expect(store.create(input)).rejects.toThrow();
+  expect(await readdir(outside)).toEqual([]);
+});
