@@ -76,11 +76,17 @@ const MEASURE = String.raw`((phone) => {
         if (hidden) note("ueberdeckt", "Eine Form verdeckt " + (hidden === 1 ? "einen Buchstaben" : hidden + " Buchstaben") + " von " + short(one.textContent) + ".");
       }
     }
+    const words = [...area.querySelectorAll("text")].map((element) => ({ element, chars: [element, ...element.querySelectorAll("*")].flatMap(ink) }));
+    const size = (one) => (one.right - one.left) * (one.bottom - one.top);
+    // Monogramme dürfen sich verschränken; erst ein Drittel des kleineren Buchstabens macht ihn unlesbar
+    const onTop = (m, n) => Math.max(0, Math.min(m.right, n.right) - Math.max(m.left, n.left)) * Math.max(0, Math.min(m.bottom, n.bottom) - Math.max(m.top, n.top)) > Math.min(size(m), size(n)) / 3;
+    for (const [i, a] of words.entries()) for (const b of words.slice(i + 1)) if (a.chars.some((m) => b.chars.some((n) => onTop(m, n)))) note("ueberdeckt", short(a.element.textContent) + " und " + short(b.element.textContent) + " liegen aufeinander und sind nicht zu lesen. Nebeneinander oder versetzt anordnen.");
     if (all.length && !out.length) {
+      const unit = area.viewBox.baseVal.width / box.width;
       const [left, top, right, bottom] = [Math.min(...all.map((one) => one.left)), Math.min(...all.map((one) => one.top)), Math.max(...all.map((one) => one.right)), Math.max(...all.map((one) => one.bottom))];
       const share = (value, whole) => Math.round(value / whole * 100);
       const [x, y] = [share((left + right) / 2 - box.left - box.width / 2, box.width), share((top + bottom) / 2 - box.top - box.height / 2, box.height)];
-      if (Math.abs(x) > 5 || Math.abs(y) > 10) note("rand", "Das Logo sitzt nicht mittig in der viewBox: " + [Math.abs(x) > 5 ? Math.abs(x) + " % zu weit " + (x < 0 ? "links" : "rechts") : "", Math.abs(y) > 10 ? Math.abs(y) + " % zu weit " + (y < 0 ? "oben" : "unten") : ""].filter(Boolean).join(", ") + ".");
+      if (Math.abs(x) > 5 || Math.abs(y) > 10) note("rand", "Das Logo sitzt nicht mittig in der viewBox: " + [Math.abs(x) > 5 ? Math.abs(x) + " % zu weit " + (x < 0 ? "links" : "rechts") : "", Math.abs(y) > 10 ? Math.abs(y) + " % zu weit " + (y < 0 ? "oben" : "unten") : ""].filter(Boolean).join(", ") + ". Alle Teile zusammen in <g transform=\"translate(" + Math.round((box.left + box.width / 2 - (left + right) / 2) * unit) + " " + Math.round((box.top + box.height / 2 - (top + bottom) / 2) * unit) + ")\"> setzen.");
       if (Math.max(share(right - left, box.width), share(bottom - top, box.height)) < 60) note("rand", "Das Logo ist zu klein: Es füllt die viewBox nur zu " + Math.max(share(right - left, box.width), share(bottom - top, box.height)) + " %. Größer zeichnen oder die viewBox enger fassen.");
     }
     return out;

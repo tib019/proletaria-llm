@@ -83,3 +83,11 @@ test.skipIf(!findBrowser())("Logo: Form über Buchstaben und schiefer Sitz falle
   expect(small.map(({ text }) => text).join()).toContain("zu klein");
   expect(good).toEqual([]);
 }, 20_000);
+test.skipIf(!findBrowser())("Logo: Buchstaben aufeinander fallen auf, verschränkte nicht; der Weg zur Mitte steht dabei", async () => {
+  const logo = (inner: string) => checkDesign(page(`<svg data-logo viewBox="0 0 512 512" style="width:300px">${inner}</svg>`), "logo");
+  const letter = (x: number, char: string) => `<text x="${x}" y="350" text-anchor="middle" font-family="Georgia,serif" font-size="280" font-weight="700">${char}</text>`;
+  const [stacked, linked, off] = await Promise.all([logo(letter(256, "L") + letter(256, "H")), logo(letter(150, "L") + letter(340, "H")), logo(`<rect x="40" y="86" width="340" height="340"/>`)]);
+  expect(stacked.map(({ text }) => text).join()).toContain("„L“ und „H“ liegen aufeinander");
+  expect(linked).toEqual([]);
+  expect(off.map(({ text }) => text).join()).toContain(`translate(46 0)`);
+}, 20_000);
