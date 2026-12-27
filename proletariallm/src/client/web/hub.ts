@@ -5,6 +5,7 @@ import { MAX_IMAGES, type StoredImage } from "@/core/images";
 import { killTree } from "@/runtime/tools/core/bashTool";
 import { PERMISSION_MODES, type ImageRef, type PermissionMode } from "@/shared/types";
 import type { AntiKi, AntiKiView } from "./anti-ki";
+import type { DesignDesk } from "./design";
 import { applyEvent, emptyState, MAX_ANALYSIS_CHARS, MIN_ANALYSIS_CHARS, type ClientMessage, type JobStep, type SessionSummary, type UiJob, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus, type UiUpload } from "./state";
 
 export interface HubDeps {
@@ -27,6 +28,7 @@ export interface HubDeps {
   runPlan(file: string, range?: string): Promise<void>;
   antiKi: Pick<AntiKi, "read" | "analyze">;
   startDatabase(): Promise<void>;
+  design: DesignDesk;
 }
 
 type NewQuestion = UiQuestion extends infer Q ? (Q extends UiQuestion ? Omit<Q, "id"> : never) : never;
@@ -35,6 +37,9 @@ export const PLAN_MODE_REFUSAL = "Im Modus „Nur planen“ wird kein Plan ausge
 
 const SHELL_POLL_MS = 1000;
 const SHELL_OUTPUT = 20_000;
+
+const MAX_DESIGN_TITLE = 80;
+const MAX_DESIGN_PURPOSE = 2000;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -51,6 +56,7 @@ export class UiHub {
   /** Sitzungswechsel und Plan-Prüfung laden Dateien; solange darf kein Auftrag starten */
   private switching = false;
   private analyzing = false;
+  private revision = 0;
   private readonly stops = new Map<string, () => void>();
   private readonly stoppedShells = new Set<string>();
   private shellTimer?: ReturnType<typeof setInterval>;
@@ -91,6 +97,8 @@ export class UiHub {
   plan(file: string): Promise<PlanOverview> { return this.deps.plan(file); }
   antiKi(view: AntiKiView, params: URLSearchParams): Promise<unknown> { return this.deps.antiKi.read(view, params); }
 
+  get design(): Pick<DesignDesk, "list" | "preview" | "export"> { return this.deps.design; }
+
   subscribe(listener: (event: UiEvent) => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
@@ -121,6 +129,11 @@ export class UiHub {
       case "start_plan": return this.startPlan(input.file, input.digest, input.range);
       case "analyze": return this.analyze(input.text, input.counter);
       case "start_database": return this.deps.startDatabase();
+      case "design_create": return this.createDesign(input);
+      case "design_open": return this.openDesign(input.name);
+      case "design_close": this.assertDesignFree(); this.emit({ type: "design", design: null }); return;
+      case "design_send": return this.sendDesign(input);
+      case "design_restore": return this.restoreDesign(input.name, input.version);
       case "set_mode":
         if (!PERMISSION_MODES.includes(input.mode)) throw new Error("Unbekannter Modus.");
         this.deps.setMode(input.mode); this.emit({ type: "status", status: this.deps.status() }); return;
@@ -128,10 +141,10 @@ export class UiHub {
     }
   }
 
-  /** Plan-Lauf, Analyse und Hintergrundbefehle gehören zum Ordner, nicht zur Sitzung: Sie bleiben beim Wechsel sichtbar */
-  private fresh({ plan, analysis, jobs }: Pick<UiState, "plan" | "analysis" | "jobs"> = { plan: null, analysis: null, jobs: [] }): UiState {
+  /** Plan-Lauf, Analyse, Entwurf und Hintergrundbefehle gehören zum Ordner, nicht zur Sitzung: Sie bleiben beim Wechsel sichtbar */
+  private fresh({ plan, analysis, jobs, design }: Pick<UiState, "plan" | "analysis" | "jobs" | "design"> = { plan: null, analysis: null, jobs: [], design: null }): UiState {
     const items = this.deps.items();
-    return { ...emptyState(this.deps.status()), items, plan: plan && { ...plan, from: items.length }, analysis, jobs: jobs.filter((job) => job.kind === "shell") };
+    return { ...emptyState(this.deps.status()), items, plan: plan && { ...plan, from: items.length }, analysis, design, jobs: jobs.filter((job) => job.kind === "shell") };
   }
 
   private emit(event: UiEvent): void {
@@ -241,6 +254,86 @@ export class UiHub {
     if (this.controller.signal.aborted) this.emit({ type: "notice", text: "Angehalten.", level: "info" });
     this.emitTodos();
     this.emit({ type: "status", status: this.deps.status() });
+    this.emit({ type: "turn_end" });
+  }
+
+  private assertDesignFree(): void { if (this.state.design?.running) throw new Error("Der Entwurf wird gerade geändert."); }
+
+  private assertDesignTurn(): void {
+    this.assertIdle();
+    if (this.deps.status().mode === "plan") throw new Error("Im Modus „Nur planen“ wird nichts entworfen. Den Modus änderst du im Bereich „Agent“.");
+  }
+
+  private async openDesign(name: string): Promise<void> {
+    this.assertDesignFree();
+    const design = await this.deps.design.open(name);
+    // Inzwischen kann ein Auftrag angelaufen sein
+    this.assertDesignFree();
+    this.emit({ type: "design", design: { ...design, running: false, revision: (this.revision += 1) } });
+  }
+
+  private async createDesign({ title, kind, purpose, audience, tone, images: uploads = [] }: Extract<ClientMessage, { type: "design_create" }>): Promise<void> {
+    this.assertDesignTurn();
+    const [name, goal] = [title.trim(), purpose.trim()];
+    if (kind !== "webseite" && kind !== "app") throw new Error("Unbekannte Art.");
+    if (!name || !goal) throw new Error("Titel und Zweck werden gebraucht.");
+    if (name.length > MAX_DESIGN_TITLE || goal.length > MAX_DESIGN_PURPOSE) throw new Error(`Höchstens ${MAX_DESIGN_TITLE} Zeichen für den Titel und ${MAX_DESIGN_PURPOSE} für den Zweck.`);
+    // Erst die Bilder: Scheitert eines, soll kein leerer Entwurf zurückbleiben
+    const images = await this.saveImages("", uploads);
+    this.assertIdle();
+    this.switching = true;
+    let created: string;
+    try { created = await this.deps.design.create({ title: name, kind, purpose: goal }); await this.openDesign(created); }
+    finally { this.switching = false; }
+    const text = [
+      `Entwirf ${kind === "app" ? "die App" : "die Webseite"} „${name}“.`, `Zweck: ${goal}`,
+      audience.trim() && `Für wen: ${audience.trim()}`, tone.trim() && `Ton: ${tone.trim()}`, images.length > 0 && "Vorlage: siehe Bild."
+    ].filter(Boolean).join("\n");
+    void this.runDesign(created, { text, images });
+  }
+
+  private async sendDesign({ name, text: raw, selected, images: uploads = [] }: Extract<ClientMessage, { type: "design_send" }>): Promise<void> {
+    const text = raw.trim();
+    if (!text && uploads.length === 0) return;
+    this.assertDesignTurn();
+    if (this.state.design?.name !== name) throw new Error("Dieser Entwurf ist nicht mehr offen.");
+    const images = await this.saveImages("", uploads);
+    void this.runDesign(name, { text, selected, images });
+  }
+
+  private async restoreDesign(name: string, version: number): Promise<void> {
+    this.assertIdle();
+    if (this.state.design?.name !== name) throw new Error("Dieser Entwurf ist nicht mehr offen.");
+    this.switching = true;
+    try { this.emit({ type: "design_changed", versions: await this.deps.design.restore(name, version), revision: (this.revision += 1) }); }
+    finally { this.switching = false; }
+  }
+
+  private async runDesign(name: string, turn: { text: string; selected?: string; images: ImageRef[] }): Promise<void> {
+    const controller = this.controller = new AbortController();
+    this.deps.services.signal = controller.signal;
+    const step = (event: Extract<UiEvent, { type: "design_step" }>["step"]) => this.emit({ type: "design_step", step: event });
+    const changed = (versions: number[]) => this.emit({ type: "design_changed", versions, revision: (this.revision += 1) });
+    this.emit({ type: "turn_start" });
+    this.emit({ type: "design", design: { ...this.state.design!, running: true } });
+    step({ type: "user", text: turn.text, ...(turn.images.length ? { images: turn.images } : {}) });
+    try {
+      // Was der Nutzer selbst an der Datei geändert hat, bekommt vorher seine eigene Fassung
+      await this.deps.design.save(name);
+      await this.deps.design.run(name, turn, {
+        onText: (text) => step({ type: "text", text }),
+        onReasoning: (text) => step({ type: "reasoning", text }),
+        onNotice: (text) => step({ type: "notice", text, level: "info" }),
+        onToolStart: (tool, input) => step({ type: "tool_start", name: tool, input }),
+        onToolEnd: (tool, result) => {
+          step({ type: "tool_end", status: result.status, output: result.content });
+          if (result.status === "completed" && tool !== "design_read") changed(this.state.design?.versions ?? []);
+        }
+      }, controller.signal);
+    } catch (error) { step({ type: "notice", text: message(error), level: "error" }); }
+    if (controller.signal.aborted) step({ type: "notice", text: "Angehalten.", level: "info" });
+    try { changed(await this.deps.design.save(name)); }
+    catch (error) { step({ type: "notice", text: message(error), level: "error" }); }
     this.emit({ type: "turn_end" });
   }
 

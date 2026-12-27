@@ -9,6 +9,7 @@ import { resolvePath, runProcess } from "@/runtime/tools/core/util";
 import { asSessionId } from "@/shared/types";
 import { createSessionState, type SessionState } from "@/state/session";
 import { AntiKi } from "./anti-ki";
+import { createDesignDesk } from "./design";
 import { itemsFromMessages, listSessions } from "./history";
 import { PLAN_MODE_REFUSAL, UiHub } from "./hub";
 import { startUiServer } from "./server";
@@ -50,6 +51,7 @@ export function createUiHub(runtime: AppRuntime): UiHub {
   const hub: UiHub = new UiHub({
     antiKi: new AntiKi(antiKi && (() => antiKi.clone())),
     startDatabase,
+    design: createDesignDesk(runtime),
     services,
     async saveImages(uploads) {
       // Erst alle prüfen, dann speichern: Ein defektes Bild soll keine Reste hinterlassen

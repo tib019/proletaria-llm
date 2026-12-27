@@ -100,6 +100,20 @@ export interface UiJob {
 /** Was im Verlauf eines Agenten passieren kann */
 export type JobStep = Extract<UiEvent, { type: "text" | "reasoning" | "notice" | "tool_start" | "tool_end" }>;
 
+/** Der offene Entwurf im Bereich Design */
+export interface UiDesign {
+  name: string;
+  title: string;
+  kind: "webseite" | "app";
+  /** eigenes Gespräch, getrennt von der Sitzung */
+  items: UiItem[];
+  running: boolean;
+  versions: number[];
+  /** steigt bei jeder Änderung der Datei, daran lädt die Vorschau neu */
+  revision: number;
+}
+export interface DesignEntry { name: string; title: string; kind: "webseite" | "app"; purpose: string; updatedAt: string; versions: number }
+
 export interface UiState {
   items: UiItem[];
   running: boolean;
@@ -109,6 +123,7 @@ export interface UiState {
   plan: UiPlanRun | null;
   analysis: UiAnalysis | null;
   jobs: UiJob[];
+  design: UiDesign | null;
 }
 
 export type UiEvent =
@@ -128,6 +143,11 @@ export type UiEvent =
   | { type: "job"; job: UiJob }
   | { type: "job_step"; id: string; step: JobStep }
   | { type: "job_end"; id: string; status: Exclude<JobStatus, "running">; at: number }
+  | { type: "design"; design: UiDesign | null }
+  | { type: "design_step"; step: JobStep | Extract<UiEvent, { type: "user" }> }
+  | { type: "design_changed"; versions: number[]; revision: number }
+  /** abgelehnt; text und images kommen zurück ins Eingabefeld des Entwurfs */
+  | { type: "design_refused"; message: string; text?: string; images?: UiUpload[] }
   | { type: "status"; status: UiStatus }
   | { type: "turn_start" }
   | { type: "turn_end" };
@@ -145,6 +165,12 @@ export type ClientMessage =
   /** digest: gestartet wird nur, was der Nutzer angesehen hat */
   | { type: "start_plan"; file: string; digest: string; range?: string }
   | { type: "analyze"; text: string; counter: boolean }
+  | { type: "design_create"; title: string; kind: "webseite" | "app"; purpose: string; audience: string; tone: string; images?: UiUpload[] }
+  | { type: "design_open"; name: string }
+  | { type: "design_close" }
+  /** selected: Kennung des gewählten Elements */
+  | { type: "design_send"; name: string; text: string; selected?: string; images?: UiUpload[] }
+  | { type: "design_restore"; name: string; version: number }
   /** Neo4j von anti-ki läuft in Docker */
   | { type: "start_database" }
   | { type: "set_mode"; mode: PermissionMode }
@@ -176,7 +202,7 @@ const MAX_JOBS = 30;
 const EMPTY_STATUS: UiStatus = { cwd: "", sessionId: "", model: "", mode: "default", reasoning: null, contextPercent: null };
 
 export function emptyState(status: UiStatus = EMPTY_STATUS): UiState {
-  return { items: [], running: false, question: null, todos: [], status, plan: null, analysis: null, jobs: [] };
+  return { items: [], running: false, question: null, todos: [], status, plan: null, analysis: null, jobs: [], design: null };
 }
 
 /** Das Wichtigste eines Werkzeugaufrufs in einer Zeile. */
@@ -247,6 +273,9 @@ function endJob(job: UiJob, status: Exclude<JobStatus, "running">, at: number): 
   return { ...job, items, status, endedAt: at };
 }
 
+/** Ein Schritt ohne Ende soll nicht für immer als laufend dastehen. */
+const endSteps = (items: UiItem[]) => items.map((item) => (item.kind === "tool" && item.status === "running" ? { ...item, status: "failed" as const } : item));
+
 /** Alle Werkzeugschritte, jeder einmal: Subagenten haben einen eigenen Verlauf. */
 export function allSteps(state: UiState): ToolItem[] {
   return [...state.items, ...state.jobs.flatMap((job) => (job.planned ? [] : job.items))].filter((item) => item.kind === "tool");
@@ -294,6 +323,10 @@ export function applyEvent(state: UiState, event: UiEvent): UiState {
     }
     case "job_step": return { ...state, jobs: state.jobs.map((job) => (job.id === event.id ? { ...job, items: applyEvent({ ...state, items: job.items }, event.step).items } : job)) };
     case "job_end": return { ...state, jobs: state.jobs.map((job) => (job.id === event.id ? endJob(job, event.status, event.at) : job)) };
+    case "design": return { ...state, design: event.design };
+    case "design_step": return state.design ? { ...state, design: { ...state.design, items: applyEvent({ ...state, items: state.design.items }, event.step).items } } : state;
+    case "design_changed": return state.design ? { ...state, design: { ...state.design, versions: event.versions, revision: event.revision } } : state;
+    case "design_refused": return state;
     case "status": return { ...state, status: event.status };
     case "turn_start": return { ...state, running: true };
     case "turn_end": return {
@@ -302,7 +335,8 @@ export function applyEvent(state: UiState, event: UiEvent): UiState {
       plan: state.plan?.running
         ? { ...state.plan, running: false, outcome: "failed", report: "Der Lauf wurde unerwartet beendet.", tasks: state.plan.tasks.map((t) => (t.status === "running" ? { ...t, status: "failed" as const, phase: null } : t)) }
         : state.plan,
-      items: items.map((item) => (item.kind === "tool" && item.status === "running" ? { ...item, status: "failed" as const } : item))
+      design: state.design?.running ? { ...state.design, running: false, items: endSteps(state.design.items) } : state.design,
+      items: endSteps(items)
     };
   }
 }

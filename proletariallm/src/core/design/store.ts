@@ -15,6 +15,8 @@ export interface DesignStore {
   read(name: string, version?: number): Promise<string>;
   /** vergibt fehlende Kennungen */
   write(name: string, html: string): Promise<void>;
+  /** Nummern der Fassungen, älteste zuerst */
+  versions(name: string): Promise<number[]>;
   /** Nummer der Fassung; ohne Änderung die letzte, ohne Inhalt 0 */
   saveVersion(name: string): Promise<number>;
   /** legt den alten Stand als neue Fassung an */
@@ -123,6 +125,7 @@ export function createDesignStore(cwd: string): DesignStore {
     async write(name, html) {
       await replaceFile(join(await folder(name), "entwurf.html"), assignIds(html.replace(/\r\n/g, "\n")));
     },
+    async versions(name) { return versions(await folder(name)); },
     async saveVersion(name) {
       const dir = await folder(name);
       const html = await current(dir);

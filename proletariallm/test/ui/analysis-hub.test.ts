@@ -17,6 +17,7 @@ function setup(analyze?: HubDeps["antiKi"]["analyze"]) {
     newSession: async () => undefined, openSession: async () => undefined, setMode: () => undefined, setReasoning: () => undefined,
     plans: async () => [], plan: async () => { throw new Error("Plan nicht gefunden"); }, runPlan: async () => undefined, sessions: async () => [],
     info: () => ({ skills: [], commands: [], agents: [], tools: [], plugins: [], mcp: [], hooks: 0, guard: true }),
+    design: {} as HubDeps["design"],
     startDatabase: async () => { started.push("db"); },
     antiKi: {
       read: async () => ({}),

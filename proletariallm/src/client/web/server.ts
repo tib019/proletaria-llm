@@ -2,6 +2,7 @@ import page from "./ui/index.html";
 import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
 import type { StoredImage } from "@/core/images";
 import { AntiKiError, isAntiKiView, type AntiKiView } from "./anti-ki";
+import type { DesignDesk } from "./design";
 import type { ClientMessage, SessionSummary, UiEvent, UiInfo, UiState } from "./state";
 
 export interface UiBackend {
@@ -14,6 +15,28 @@ export interface UiBackend {
   plans(): Promise<PlanSummary[]>;
   plan(file: string): Promise<PlanOverview>;
   antiKi(view: AntiKiView, params: URLSearchParams): Promise<unknown>;
+  readonly design: Pick<DesignDesk, "list" | "preview" | "export">;
+}
+
+const MIN_WIDTH = 320;
+const MAX_WIDTH = 1920;
+
+/** Ein Entwurf ist fremder Code: Er geht nur als Text in JSON oder als Download hinaus, nie als Seite dieser Adresse. */
+async function serveDesign(design: UiBackend["design"], path: string, params: URLSearchParams): Promise<Response | undefined> {
+  const name = params.get("name") ?? "";
+  try {
+    if (path === "/api/designs") return Response.json(await design.list());
+    if (path === "/api/design/preview") {
+      const version = params.get("version");
+      return Response.json({ html: await design.preview(name, params.get("mode") === "ansehen" ? "ansehen" : "bearbeiten", version ? Number(version) : undefined) }, { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+    }
+    if (path === "/api/design/export") {
+      const width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(Number(params.get("width"))) || 1280));
+      const { bytes, type, file } = await design.export(name, params.get("format") === "png" ? "png" : "html", width);
+      return new Response(bytes as string | Uint8Array<ArrayBuffer>, { headers: { "content-type": type, "content-disposition": `attachment; filename="${file}"`, "x-content-type-options": "nosniff", "cache-control": "no-store" } });
+    }
+  } catch (error) { return new Response(error instanceof Error ? error.message : String(error), { status: 404 }); }
+  return undefined;
 }
 
 interface SocketData { unsubscribe?: () => void }
@@ -54,6 +77,8 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
         try { return Response.json(await backend.plan(url.searchParams.get("file") ?? "")); }
         catch (error) { return new Response(error instanceof Error ? error.message : String(error), { status: 404 }); }
       }
+      const design = request.method === "GET" && url.pathname.startsWith("/api/design") && await serveDesign(backend.design, url.pathname, url.searchParams);
+      if (design) return design;
       const view = /^\/api\/anti-ki\/([a-z]+)$/.exec(url.pathname)?.[1];
       if (request.method === "GET" && view && isAntiKiView(view)) {
         try { return Response.json(await backend.antiKi(view, url.searchParams)); }
@@ -75,7 +100,12 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
         let message: ClientMessage | undefined;
         try { message = JSON.parse(String(raw)) as ClientMessage; await backend.handle(message); }
         catch (error) {
-          socket.send(JSON.stringify({ type: "notice", level: "error", text: error instanceof Error ? error.message : String(error) }));
+          const reason = error instanceof Error ? error.message : String(error);
+          if (message?.type.startsWith("design_")) {
+            socket.send(JSON.stringify({ type: "design_refused", message: reason, ...(message.type === "design_send" ? { text: message.text, images: message.images } : {}) }));
+            return;
+          }
+          socket.send(JSON.stringify({ type: "notice", level: "error", text: reason }));
           if (message?.type === "send") socket.send(JSON.stringify({ type: "returned", text: message.text, images: message.images }));
         }
       },
