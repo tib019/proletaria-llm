@@ -1,10 +1,10 @@
 import type { DesignKind } from "./store";
 
-export interface VariantBrief { title: string; text: string }
+export interface VariantBrief { title: string; text: string; /** Der Name gehört ganz hinein */ named?: true }
 
 const LOGO: VariantBrief[] = [
-  { title: "Bildzeichen mit Namen", text: "Ein eigenständiges, einfaches Zeichen, daneben der Name. Das Zeichen muss auch allein funktionieren." },
-  { title: "Wortmarke", text: "Nur der Name als Schrift, kein Bildzeichen. Eine einzige Besonderheit an einem Buchstaben macht ihn unverwechselbar." },
+  { title: "Bildzeichen mit Namen", text: "Ein eigenständiges, einfaches Zeichen, daneben der Name. Das Zeichen muss auch allein funktionieren. viewBox 0 0 1200 400: das Zeichen in den linken 400, der Name rechts daneben als <text>, bei langem Namen in zwei Zeilen.", named: true },
+  { title: "Wortmarke", text: "Nur der Name als Schrift, kein Bildzeichen. Eine einzige Besonderheit macht ihn unverwechselbar: ein Wort oder Buchstabe in zweiter Farbe, ein starker Unterschied in Größe oder Stärke, oder eine Form unter oder neben der Schrift.", named: true },
   { title: "Monogramm", text: "Nur ein oder zwei Anfangsbuchstaben, zu einer geschlossenen Form gebaut, quadratisch. Der volle Name kommt nicht vor." }
 ];
 const OTHER: VariantBrief[] = [

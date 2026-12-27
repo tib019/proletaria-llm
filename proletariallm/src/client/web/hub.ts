@@ -416,7 +416,7 @@ export class UiHub {
       if (this.state.design) this.emit({ type: "design", design: { ...this.state.design, variants: ready.length || coming.length ? { ready, coming } : undefined } });
     };
     this.emit({ type: "design", design: { ...design, running: true, ...(briefs.length ? { variants: { ready: [], coming: briefs.map((b) => b.title) } } : {}) } });
-    const work = async (turn: typeof order & { fresh?: boolean }) => {
+    const work = async (turn: typeof order & { fresh?: boolean; named?: boolean }) => {
       step({ type: "user", text: turn.text, ...(turn.images.length ? { images: turn.images } : {}) });
       await this.deps.design.run(name, turn, {
         onText: (text) => step({ type: "text", text }),
@@ -435,7 +435,7 @@ export class UiHub {
       if (briefs.length === 0) await work(order);
       for (const [i, brief] of briefs.entries()) {
         if (controller.signal.aborted) break;
-        try { await work({ ...order, text: `${order.text}\nRichtung: ${brief.title}. ${brief.text}`, fresh: true }); }
+        try { await work({ ...order, text: `${order.text}\nRichtung: ${brief.title}. ${brief.text}`, fresh: true, named: brief.named }); }
         catch (error) { step({ type: "notice", text: message(error), level: "error" }); }
         const kept = await this.deps.design.keepVariant(name, brief.title);
         if (!kept && !controller.signal.aborted) step({ type: "notice", text: `Die Richtung „${brief.title}“ ist nicht zustande gekommen.`, level: "info" });

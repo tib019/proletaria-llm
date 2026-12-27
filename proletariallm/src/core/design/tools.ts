@@ -8,7 +8,16 @@ import type { DesignMeta, DesignStore } from "./store";
 const MAX_EDITS = 12;
 const MAX_HTML = 1_000_000;
 
-type Frame = Partial<Pick<DesignMeta, "kind" | "size" | "style">>;
+type Frame = Partial<Pick<DesignMeta, "kind" | "size" | "style">> & { /** Name, der im Logo als Schrift stehen muss */ words?: string };
+
+const letters = (text: string) => text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/** Wörter, die im Logo nicht ganz als Schrift stehen: Gern ersetzt das Modell einen Buchstaben durch eine Form, und dann fehlt er */
+function missingWords(html: string, words: string): string[] {
+  let text = "";
+  new HTMLRewriter().on("svg[data-logo] text", { text(chunk) { text += chunk.text; } }).transform(html);
+  const written = letters(text.replace(/&amp;/g, "&"));
+  return words.split(/\s+/).filter((word) => !written.includes(letters(word)));
+}
 
 function incomplete(html: string, { kind, size }: Frame): string | undefined {
   if (html.length > MAX_HTML) return "Der Entwurf ist größer als 1 MB.";
@@ -29,18 +38,19 @@ function incomplete(html: string, { kind, size }: Frame): string | undefined {
 
 /** Werkzeuge für genau einen Entwurf. Der Name steht fest, das Modell kann keine andere Datei nennen. */
 export function designTools(store: DesignStore, name: string, frame: Frame = {}): ToolDefinition[] {
-  const { kind, size, style } = frame;
+  const { kind, size, style, words } = frame;
   let last = "";
   let stuck = false;
   /** Das Modell sieht sein Ergebnis nicht; ohne Browser entfällt nur der Hinweis */
   const measured = async (done: string, signal?: AbortSignal) => {
     // Hat der Browser einmal nicht geantwortet, kostete jeder weitere Versuch wieder die ganze Wartezeit
-    const found = kind && !stuck && !signal?.aborted ? await checkDesign(await store.inline(name, await store.read(name)), kind, size, signal).catch(() => { stuck = true; return []; }) : [];
-    const list = found.map(({ text }) => `- ${text}`).join("\n");
+    const html = await store.read(name);
+    const found = kind && !stuck && !signal?.aborted ? await checkDesign(await store.inline(name, html), kind, size, signal).catch(() => { stuck = true; return []; }) : [];
+    const list = [...(words ? missingWords(html, words).map((word) => `„${word}“ steht nicht vollständig als <text> im Logo. Jeden Buchstaben als Schrift schreiben, keinen durch eine Form ersetzen.`) : []), ...found.map(({ text }) => text)].map((text) => `- ${text}`).join("\n");
     // Zweimal dasselbe: Es ist Absicht oder das Modell kommt nicht weiter
     const again = list === last;
     last = list;
-    return ok(!list || again ? done : `${done}\nNachgemessen im Browser:\n${list}\nMit design_edit beheben${size ? ": Texte breiter machen, verschieben oder Platz schaffen" : ""}.`);
+    return ok(!list || again ? done : `${done}\nNachgemessen:\n${list}\nMit design_edit beheben${size ? ": Texte breiter machen, verschieben oder Platz schaffen" : ""}.`);
   };
   return [
     {

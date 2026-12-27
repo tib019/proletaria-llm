@@ -62,10 +62,26 @@ const MEASURE = String.raw`((phone) => {
   if (logo) {
     const box = area.getBoundingClientRect();
     const slack = Math.max(box.width, box.height) / 100;
+    const all = [];
     const over = (own) => own.left < box.left - slack || own.top < box.top - slack || own.right > box.right + slack || own.bottom > box.bottom + slack;
     for (const part of area.children) {
       const shapes = [part, ...part.querySelectorAll("*")].filter((one) => one.getClientRects().length && !one.closest("defs,symbol,clipPath,mask,pattern,marker,[clip-path],[mask]"));
+      for (const one of shapes) if (/^(text|tspan|textPath)$/.test(one.localName)) all.push(...ink(one)); else if (one.localName !== "g") all.push(one.getBoundingClientRect());
       if (shapes.some((one) => /^(text|tspan|textPath)$/.test(one.localName) ? ink(one).some(over) : one.localName !== "g" && over(one.getBoundingClientRect()))) note("rand", name(part) + " ragt über den Rand des Logos.");
+      for (const one of shapes) {
+        if (!/^(text|tspan|textPath)$/.test(one.localName)) continue;
+        // Neun Stellen je Buchstabe: Liegt an dreien etwas anderes obenauf, ist er nicht mehr zu lesen
+        const hidden = ink(one).filter((char) => [1, 2, 3].flatMap((x) => [1, 2, 3].map((y) => document.elementFromPoint(char.left + (char.right - char.left) * x / 4, char.top + (char.bottom - char.top) * y / 4)))
+          .filter((top) => top?.ownerSVGElement && !/^(text|tspan|textPath)$/.test(top.localName) && one.compareDocumentPosition(top) & Node.DOCUMENT_POSITION_FOLLOWING).length >= 3).length;
+        if (hidden) note("ueberdeckt", "Eine Form verdeckt " + (hidden === 1 ? "einen Buchstaben" : hidden + " Buchstaben") + " von " + short(one.textContent) + ".");
+      }
+    }
+    if (all.length && !out.length) {
+      const [left, top, right, bottom] = [Math.min(...all.map((one) => one.left)), Math.min(...all.map((one) => one.top)), Math.max(...all.map((one) => one.right)), Math.max(...all.map((one) => one.bottom))];
+      const share = (value, whole) => Math.round(value / whole * 100);
+      const [x, y] = [share((left + right) / 2 - box.left - box.width / 2, box.width), share((top + bottom) / 2 - box.top - box.height / 2, box.height)];
+      if (Math.abs(x) > 5 || Math.abs(y) > 10) note("rand", "Das Logo sitzt nicht mittig in der viewBox: " + [Math.abs(x) > 5 ? Math.abs(x) + " % zu weit " + (x < 0 ? "links" : "rechts") : "", Math.abs(y) > 10 ? Math.abs(y) + " % zu weit " + (y < 0 ? "oben" : "unten") : ""].filter(Boolean).join(", ") + ".");
+      if (Math.max(share(right - left, box.width), share(bottom - top, box.height)) < 60) note("rand", "Das Logo ist zu klein: Es füllt die viewBox nur zu " + Math.max(share(right - left, box.width), share(bottom - top, box.height)) + " %. Größer zeichnen oder die viewBox enger fassen.");
     }
     return out;
   }

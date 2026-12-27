@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
-import { createDesignStore, designPdf, designSystemPrompt, designTools, exportFormats, logoBox, logoIco, logoPng, logoSvg } from "@/core/design";
+import { createDesignStore, designPdf, designSystemPrompt, designSystemPrompt, designTools, exportFormats, logoBox, logoIco, logoPng, logoSvg } from "@/core/design";
 import { findBrowser } from "@/runtime/documents/render";
 import { ctx, tempDir } from "./helpers";
 
@@ -78,3 +78,16 @@ test("ein Logo mit <style> wird abgelehnt, sonst fehlten im SVG die Farben", asy
   const write = designTools(store, name, { kind: "logo" }).find((t) => t.name === "design_write")!;
   expect((await write.execute({ html: logo("<style>circle{fill:red}</style><circle r='9'/>") }, ctx(cwd))).content).toContain("<style>");
 });
+
+test("Logo: fehlt ein Wort des Namens als Schrift, erfährt es das Modell; beim Monogramm nicht", async () => {
+  const cwd = await tempDir();
+  const store = createDesignStore(cwd);
+  const run = async (inner: string, words?: string) => {
+    const { name } = await store.create({ title: "Lesekreis Harburg", kind: "logo", purpose: "x" });
+    return String((await designTools(store, name, { kind: "logo", words }).find((t) => t.name === "design_write")!.execute({ html: logo(inner) }, ctx(cwd))).content);
+  };
+  expect(await run("<text>Lesk  reis</text><text>HARBURG</text>", "Lesekreis Harburg")).toContain("„Lesekreis“ steht nicht");
+  expect(await run("<text>Lese<tspan>kreis</tspan></text><text>HAR</text><text>BURG</text>", "Lesekreis Harburg")).not.toContain("steht nicht");
+  expect(await run("<text>LH</text>")).not.toContain("steht nicht");
+  expect(designSystemPrompt("logo", "27.12.2026")).not.toContain("CSS in einem <style>");
+}, 20_000);

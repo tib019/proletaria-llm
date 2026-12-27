@@ -43,7 +43,7 @@ Logo
 - Höchstens drei Farben, als Attribut fill oder stroke am Element. Keine Verläufe, Schatten, Filter und Fotos.
 - Eine einzige einfache Idee aus wenigen großen Formen, erkennbar auch bei 32 px. Keine dünnen Linien, keine Verzierung, kein Slogan.
 - Formen sauber ausgerichtet, rundum etwa 6 % Rand. Zusammengehörige Teile in einer <g>.
-- Schrift als <text> mit Systemschrift, font-weight und text-anchor. Kein Hintergrund, außer er gehört zum Zeichen.`;
+- Schrift als <text> mit Systemschrift, font-weight und text-anchor. Jeder Buchstabe des Namens bleibt Schrift, keiner wird durch eine Form ersetzt oder verdeckt; wo eine Form genau auf einen Buchstaben passen müsste, geht es schief. Kein Hintergrund, außer er gehört zum Zeichen.`;
 const WEB_ONLY = /^- (?:Höchstens zwei Schriftfamilien|Abstände in Vielfachen|Konkrete, glaubwürdige|Fehlen Ort|Eine klare Rangordnung).*\n?/gm;
 
 const canvasRules = ({ width, height }: CanvasSize) => `
@@ -57,7 +57,7 @@ Canvas
 
 export function designSystemPrompt(kind: DesignKind, today: string, size?: CanvasSize, pictures: Picture[] = [], style?: DesignStyle): string {
   const fluid = size || kind === "logo" ? RULES.replace(RESPONSIVE, "") : RULES;
-  const rules = kind === "logo" ? fluid.replace(WEB_ONLY, "").trimEnd() : fluid;
+  const rules = kind === "logo" ? fluid.replace(WEB_ONLY, "").replace(/ CSS in einem <style>.*/, "").trimEnd() : fluid;
   return `${rules}${kind === "app" ? APP : kind === "logo" ? LOGO : size ? canvasRules(size) : ""}\n\nHeute ist der ${today}. Art des Entwurfs: ${{ app: "App-Oberfläche", webseite: "Webseite", canvas: "Canvas", logo: "Logo" }[kind]}.${style ? stylePrompt(style, kind, style.logo && pictures.find(({ src }) => src.endsWith(".svg"))?.src) : ""}${pictures.length ? `\n\nBilder des Nutzers, einzubinden als <img src="bilder/…" alt="Beschreibung">, nur diese und nur wo sie passen; vorhandene stehen lassen:\n${pictures.map(({ src, width, height }) => `- ${src}${width && height ? ` (${width} × ${height})` : ""}`).join("\n")}` : ""}`;
 }
 
@@ -83,16 +83,18 @@ export interface DesignTurn extends Pick<AgentExecutionContext, "provider" | "ap
   attached?: ImageRef[];
   toolHooks?: HookEngine;
   today?: string;
+  /** Name, der im Logo als Schrift stehen muss */
+  words?: string;
 }
 
 /** Ein Auftrag am Entwurf. Das Gespräch steht in sessionStore, getrennt von den Sitzungen des Agenten. */
-export async function runDesignTurn({ store, name, text, selected, attached, toolHooks, today, ...context }: DesignTurn): Promise<AgentTurnResult> {
+export async function runDesignTurn({ store, name, text, selected, attached, toolHooks, today, words, ...context }: DesignTurn): Promise<AgentTurnResult> {
   const { kind, size, style } = await store.meta(name);
   const source = selected === undefined ? undefined : elementSource(await store.read(name), selected);
   if (selected !== undefined && source === undefined) throw new Error("Das gewählte Element gibt es nicht mehr.");
   const engine = new QueryEngine({
     ...context,
-    toolRegistry: createToolRegistry(designTools(store, name, { kind, size, style }), { hooks: toolHooks }),
+    toolRegistry: createToolRegistry(designTools(store, name, { kind, size, style, words }), { hooks: toolHooks }),
     systemPrompt: designSystemPrompt(kind, today ?? new Date().toLocaleDateString("de-DE"), size, kind === "logo" ? [] : await store.pictures(name), style),
     maxTurns: 20,
     // Ohne die Erinnerungen des Hauptagenten, die auf Dateiwerkzeuge zielen

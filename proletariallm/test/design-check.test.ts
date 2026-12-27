@@ -34,9 +34,9 @@ test.skipIf(!findBrowser())("je Fehler ein Befund, der das Element nennt", async
 test.skipIf(!findBrowser())("App: auch verborgene Ansichten werden gemessen, Logo: nur der Rand", async () => {
   const app = page(`<section data-ansicht="start"><p>gut</p></section><section data-ansicht="liste" hidden><p style="color:#aaa">blass</p></section>`);
   expect(await say(app, "app")).toMatch(/liste.*blass/);
-  const logo = (x: number) => page(`<svg data-logo viewBox="0 0 400 200"><text x="${x}" y="100" font-size="40" fill="#ddd">Kreis</text></svg>`);
-  expect(await kinds(logo(20), "logo")).toEqual([]);
-  expect(await kinds(logo(350), "logo")).toEqual(["rand"]);
+  const logo = (x: number) => page(`<svg data-logo viewBox="0 0 400 200"><text x="${x}" y="135" font-size="110" fill="#ddd">Kreis</text></svg>`);
+  expect(await kinds(logo(70), "logo")).toEqual([]);
+  expect(await kinds(logo(250), "logo")).toEqual(["rand"]);
 }, 30_000);
 
 test.skipIf(!findBrowser())("das Bild für das Modell bleibt klein", async () => {
@@ -68,4 +68,18 @@ test.skipIf(!findBrowser())("ein Entwurf, der den Browser aufhält, hält weder 
   const start = Date.now();
   await expect(checkDesign(stuck, "webseite", undefined, stop.signal)).rejects.toThrow();
   expect(Date.now() - start).toBeLessThan(4000);
+}, 20_000);
+test.skipIf(!findBrowser())("Logo: Form über Buchstaben und schiefer Sitz fallen auf, ein sauberes Zeichen nicht", async () => {
+  const logo = (inner: string, box = "1200 400") => checkDesign(page(`<svg data-logo viewBox="0 0 ${box}">${inner}</svg>`), "logo");
+  const word = `<text x="600" y="250" text-anchor="middle" font-family="Georgia,serif" font-size="180" font-weight="700">Leskreis</text>`;
+  const [covered, aside, off, small, good] = await Promise.all([
+    logo(`${word}<path d="M540 100 h90 v170 h-90z"/>`), logo(`${word}<rect x="300" y="290" width="600" height="20"/>`),
+    logo(`<rect x="72" y="76" width="288" height="360"/>`, "512 512"), logo(`<circle cx="256" cy="256" r="60"/>`, "512 512"),
+    logo(`<rect x="32" y="32" width="448" height="448" rx="96" fill="#1f3b73"/><text x="256" y="352" font-size="256" font-weight="700" font-family="Georgia,serif" text-anchor="middle" fill="#fff">LH</text>`, "512 512")
+  ]);
+  expect(covered.map(({ text }) => text).join()).toContain("verdeckt");
+  expect(aside).toEqual([]);
+  expect(off.map(({ text }) => text).join()).toContain("nicht mittig");
+  expect(small.map(({ text }) => text).join()).toContain("zu klein");
+  expect(good).toEqual([]);
 }, 20_000);

@@ -31,7 +31,7 @@ export interface DesignDesk {
   setStyle(style: DesignStyle | null): Promise<void>;
   open(name: string): Promise<OpenDesign>;
   has(name: string, id: string): Promise<boolean>;
-  run(name: string, turn: { text: string; selected?: string; images: ImageRef[]; /** ohne das bisherige Gespräch */ fresh?: boolean }, events: AgentEventSink, signal: AbortSignal): Promise<void>;
+  run(name: string, turn: { text: string; selected?: string; images: ImageRef[]; /** ohne das bisherige Gespräch */ fresh?: boolean; /** Der Titel muss als Schrift im Logo stehen */ named?: boolean }, events: AgentEventSink, signal: AbortSignal): Promise<void>;
   /** Handgriff des Nutzers, ohne Modell */
   edit(name: string, op: CanvasOp): Promise<DesignHistory>;
   /** legt das Bild neben den Entwurf und setzt es ein; selected: dahinter oder an dessen Stelle */
@@ -117,8 +117,8 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
       const items = itemsFromMessages((await talk(name)).messages).map((item): UiItem => (item.kind !== "user" ? item : isReview(item.text) ? { id: item.id, kind: "notice", text: REVIEWED, level: "info" } : { ...item, text: typedDesignText(item.text) }));
       return { name, title, kind, ...(size ? { size } : {}), items, versions, ...(variants ? { variants } : {}), ...(style ? { colors: Object.values(style.colors) } : {}) };
     },
-    async run(name, { text, selected, images, fresh }, events, signal) {
-      const { check } = await store.meta(name);
+    async run(name, { text, selected, images, fresh, named }, events, signal) {
+      const { check, title } = await store.meta(name);
       const session = createStore(fresh ? createSessionState(asSessionId(`design-${name}`), cwd, projectRoot) : await talk(name));
       const before = session.getState();
       try {
@@ -126,7 +126,7 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
         const provider = runtime.providerRegistry.get(config.providerId);
         let drafted = false;
         const context = {
-          provider, appStore: runtime.appStore, sessionStore: session, runtimeContext: runtime.runtimeContext,
+          provider, appStore: runtime.appStore, sessionStore: session, words: named ? title : undefined, runtimeContext: runtime.runtimeContext,
           services: createToolServices({ askPermission: runtime.services.askPermission, signal }),
           images: runtime.images, contextTokens: runtime.contextTokens, visionModel: runtime.settings.visionModel, toolHooks: runtime.hooks,
           events: { ...events, onToolEnd: (tool, result) => { if (tool === "design_write" && result.status === "completed") drafted = true; events.onToolEnd?.(tool, result); } } satisfies AgentEventSink,

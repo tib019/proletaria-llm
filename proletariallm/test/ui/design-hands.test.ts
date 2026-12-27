@@ -91,15 +91,16 @@ test("Schließen hält Handarbeit als eine Fassung fest, ohne Änderung keine", 
 test("Handgriffe gehen, während der Agent etwas anderes tut, aber nicht während eines Auftrags am Entwurf", async () => {
   let release = () => {};
   const wait = async () => { await new Promise<void>((done) => { release = done; }); return say; };
-  const { hub } = await setup([[write(page("<h1>Eins</h1>"))], say, wait, wait]);
+  const { hub, requests } = await setup([[write(page("<h1>Eins</h1>"))], say, wait, wait]);
+  const asked = async (count: number) => { for (let i = 0; i < 1000 && requests.length < count; i += 1) await Bun.sleep(5); await Bun.sleep(20); };
   await hub.handle(create); await idle(hub);
   await hub.handle({ type: "send", text: "hallo" });
   await hub.handle(text("1", "Zwei"));
   expect(await html(hub)).toContain("Zwei");
-  await Bun.sleep(50); release(); await idle(hub);
+  await asked(3); release(); await idle(hub);
   await hub.handle({ type: "design_send", name: "lesekreis", text: "größer" });
   await expect(hub.handle(text("1", "Drei"))).rejects.toThrow("gerade geändert");
-  await Bun.sleep(50); release(); await idle(hub);
+  await asked(4); release(); await idle(hub);
 });
 
 const poster = { ...create, title: "Plakat", kind: "canvas" as const, purpose: "", size: { width: 1080, height: 1350 }, blank: true };
