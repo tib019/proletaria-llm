@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { runningStep, type ClientMessage, type UiState } from "../state";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { runningStep, type ClientMessage, type UiState, type UiUpload } from "../state";
 import { Composer, type Draft } from "./Composer";
 import { Entry } from "./Entry";
 import { Icon } from "./Icon";
@@ -16,8 +16,13 @@ function activity(state: UiState): string | undefined {
   return last?.kind === "assistant" ? "Schreibt" : "Überlegt den nächsten Schritt";
 }
 
-export function Chat({ state, send, online, draft, vision, onSettings, onSearch, onJob }: {
+export function Chat({ state, send, online, draft, vision, onSettings, onSearch, onJob, onSend, locked, placeholder, intro, above }: {
   state: UiState; send: (message: ClientMessage) => void; online?: boolean; draft?: Draft; vision?: boolean; onSettings?: () => void; onSearch?: () => void; onJob?: (id: string) => void;
+  onSend?: (text: string, images: UiUpload[]) => void; locked?: string; placeholder?: string;
+  /** statt der Begrüßung */
+  intro?: ReactNode;
+  /** über dem Eingabefeld */
+  above?: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
@@ -43,7 +48,8 @@ export function Chat({ state, send, online, draft, vision, onSettings, onSearch,
     <div className="chat">
       <div className="scroller" ref={scroller} onScroll={(e) => { const el = e.currentTarget; setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM); }}>
         <div className="column">
-          {empty && (
+          {empty && intro && <div className="welcome">{intro}</div>}
+          {empty && !intro && (
             <div className="welcome">
               <h1>Was soll ich bauen?</h1>
               <p>{state.status.cwd && <span className="path">{state.status.cwd}</span>}</p>
@@ -58,7 +64,8 @@ export function Chat({ state, send, online, draft, vision, onSettings, onSearch,
         {!following && <button className="round jump" aria-label="Zum Ende" title="Zum Ende" onClick={() => setFollowing(true)}><Icon name="down" /></button>}
         {state.question && <QuestionCard key={state.question.id} question={state.question} edits={asking?.edits ?? []} cwd={state.status.cwd} send={send} />}
         {active.length > 0 && <button className="working" onClick={() => onJob?.(active.at(-1)!.id)}><span className="pulse" />{runningJobsLabel(active)}</button>}
-        <Composer running={state.running} send={send} online={online} draft={draft} vision={vision} status={state.status.model ? state.status : undefined} onSettings={onSettings} onSearch={onSearch} />
+        {above}
+        <Composer running={state.running} send={send} online={online} draft={draft} vision={vision} status={state.status.model ? state.status : undefined} onSettings={onSettings} onSearch={onSearch} onSend={onSend} locked={locked} placeholder={placeholder} />
       </div>
     </div>
   );

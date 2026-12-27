@@ -14,8 +14,13 @@ const hasFiles = (data: DataTransfer | null) => data?.types.includes("Files") ??
 
 const MAX_HEIGHT = 260;
 
-export function Composer({ running, send, online = true, draft, vision, status, onSettings, onSearch }: {
+export function Composer({ running, send, online = true, draft, vision, status, onSettings, onSearch, onSend, locked, placeholder }: {
   running: boolean; send: (message: ClientMessage) => void; online?: boolean; draft?: Draft; vision?: boolean; status?: UiStatus; onSettings?: () => void; onSearch?: () => void;
+  /** eigener Weg statt des Auftrags an den Agenten */
+  onSend?: (text: string, images: UiUpload[]) => void;
+  /** Grund, warum gerade nichts gesendet werden kann */
+  locked?: string;
+  placeholder?: string;
 }) {
   const [text, setText] = useState(draft?.text ?? "");
   const [images, setImages] = useState<UiUpload[]>(draft?.images ?? []);
@@ -63,11 +68,12 @@ export function Composer({ running, send, online = true, draft, vision, status, 
   };
 
   const blind = vision === false && images.length > 0;
-  const canSend = online && !running && !blind && preparing === 0 && (text.trim() !== "" || images.length > 0);
-  const hint = preparing > 0 ? "Bild wird vorbereitet …" : blind ? "Dieses Modell kann keine Bilder sehen." : problem;
+  const canSend = online && !running && !locked && !blind && preparing === 0 && (text.trim() !== "" || images.length > 0);
+  const hint = preparing > 0 ? "Bild wird vorbereitet …" : blind ? "Dieses Modell kann keine Bilder sehen." : problem || (locked ?? "");
   const submit = () => {
     if (!canSend) return;
-    send({ type: "send", text, ...(images.length ? { images } : {}) });
+    if (onSend) onSend(text, images);
+    else send({ type: "send", text, ...(images.length ? { images } : {}) });
     setText("");
     setImages([]);
     setProblem("");
@@ -92,7 +98,7 @@ export function Composer({ running, send, online = true, draft, vision, status, 
       )}
       <p className="hint" role="status">{hint}</p>
       <textarea
-        ref={field} rows={1} value={text} autoFocus aria-label="Nachricht" placeholder={running ? "Der Agent arbeitet. Du kannst schon weiterschreiben." : "Auftrag oder Frage, / für Befehle und Skills"}
+        ref={field} rows={1} value={text} autoFocus aria-label="Nachricht" placeholder={running ? "Der Agent arbeitet. Du kannst schon weiterschreiben." : placeholder ?? "Auftrag oder Frage, / für Befehle und Skills"}
         onChange={(e) => { if (e.target.value === "/" && text === "" && onSearch) onSearch(); else setText(e.target.value); }}
         onPaste={(e) => {
           const files = [...e.clipboardData.files].filter((file) => file.type.startsWith("image/"));

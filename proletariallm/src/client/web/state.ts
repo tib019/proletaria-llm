@@ -208,6 +208,8 @@ export function emptyState(status: UiStatus = EMPTY_STATUS): UiState {
 /** Das Wichtigste eines Werkzeugaufrufs in einer Zeile. */
 export function summarize(input: Record<string, unknown>): string {
   if (Array.isArray(input.todos)) return `${input.todos.filter((todo) => todo?.status === "completed").length} von ${input.todos.length} erledigt`;
+  if (typeof input.html === "string") return "";
+  if (Array.isArray(input.edits) && typeof input.file_path !== "string") return `${input.edits.length} ${input.edits.length === 1 ? "Änderung" : "Änderungen"}`;
   const main = [input.command, input.file_path, input.pattern, input.url, input.query, input.description, input.skill].find((v) => typeof v === "string");
   const text = typeof main === "string" ? main : Object.keys(input).length ? JSON.stringify(input) : "";
   return text.length > MAX_SUMMARY ? `${text.slice(0, MAX_SUMMARY - 1)}…` : text;
@@ -215,10 +217,14 @@ export function summarize(input: Record<string, unknown>): string {
 
 const str = (value: unknown) => (typeof value === "string" ? value : "");
 
+const DESIGN_FILE = "entwurf.html";
+
 function editsOf(name: string, input: Record<string, unknown>): FileEdit[] {
   const tool = name.split(": ").at(-1);
   const path = str(input.file_path);
   if (tool === "write") return [{ path, before: "", after: str(input.content) }];
+  if (tool === "design_write") return [{ path: DESIGN_FILE, before: "", after: str(input.html) }];
+  if (tool === "design_edit") return Array.isArray(input.edits) ? (input.edits as Array<Record<string, unknown>>).map((edit) => ({ path: DESIGN_FILE, before: str(edit?.old_string), after: str(edit?.new_string) })) : [];
   const changes = tool === "edit" ? [input] : tool === "multi_edit" && Array.isArray(input.edits) ? (input.edits as Array<Record<string, unknown>>) : [];
   return changes.map((change) => ({ path, before: str(change?.old_string), after: str(change?.new_string) }));
 }

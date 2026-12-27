@@ -56,7 +56,9 @@ export const CANVAS_SCRIPT = `(() => {
   addEventListener("message", (event) => {
     if (event.source !== parent || event.data?.type !== "restore") return;
     scrollTo({ top: Number(event.data.top) || 0, behavior: "instant" });
-    choose([...document.querySelectorAll("[data-d]")].find((element) => element.getAttribute("data-d") === event.data.id) ?? null, false);
+    const found = [...document.querySelectorAll("[data-d]")].find((element) => element.getAttribute("data-d") === event.data.id) ?? null;
+    // Gibt es das Element nicht mehr, erfährt es die Oberfläche
+    choose(found, event.data.id !== null && !found);
   });
   addEventListener("DOMContentLoaded", () => {
     // Gesperrte Felder melden keinen Klick und wären sonst nicht wählbar

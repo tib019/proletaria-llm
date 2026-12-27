@@ -5,7 +5,8 @@ import type { JobStatus, ToolStatus, UiJob, UiPlanTask } from "../state";
 const TOOLS: Record<string, string> = {
   bash: "Befehl", bash_output: "Ausgabe", kill_shell: "Beenden", read: "Lesen", write: "Schreiben", edit: "Ändern", multi_edit: "Ändern",
   notebook_edit: "Ändern", grep: "Suchen", glob: "Dateien", ls: "Ordner", web_search: "Websuche", web_fetch: "Webseite", github: "GitHub",
-  task: "Subagent", run_plan: "Plan", run_checks: "Prüfungen", skill: "Skill", todo_write: "Aufgaben", ask_user: "Rückfrage", export_document: "Dokument"
+  task: "Subagent", run_plan: "Plan", run_checks: "Prüfungen", skill: "Skill", todo_write: "Aufgaben", ask_user: "Rückfrage", export_document: "Dokument",
+  design_read: "Entwurf lesen", design_write: "Entwurf schreiben", design_edit: "Ändern"
 };
 
 /** „Subagent: read“ → „Subagent · Lesen“, „mcp__anti-ki__rag_stats“ → „anti-ki · rag_stats“ */
