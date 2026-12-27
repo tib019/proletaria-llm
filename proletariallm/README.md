@@ -94,6 +94,8 @@ Bringt ein Ordner eigene Hooks, MCP-Server, Rechte oder einen gespeicherten Stan
 
 - `pluginDirs`: ein Plugin oder ein Ordner voller Plugins. Geladen werden Skills, Agenten und Befehle.
 - `trustedPlugins`: nur für diese starten auch **Hooks und MCP-Server**, denn beide führen Programme aus.
+- Hooks laufen in bash, unter Windows über Git Bash. Fehlt Git, springt PowerShell ein; bash-Hooks scheitern dann.
+  PowerShell-Hooks rufst du mit `powershell -Command …` auf. Scheitert ein Hook, steht das im Verlauf.
 - `pinnedSkills`: stehen immer im System-Prompt. Bei vielen Skills sind die übrigen nicht gelistet, sondern
   per `skill(query=…)` auffindbar und werden passend zur Eingabe vorgeschlagen.
 - `skillDirs`: einzelne Skill-Ordner ohne Plugin.

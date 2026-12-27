@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { normalizeToolName } from "@/policy/permissions/rules";
+import { killTree } from "@/runtime/tools/core/bashTool";
 import { inApp } from "@/runtime/tools/core/util";
+import { findGitBash, hookShell } from "./shell";
 import type { HookCommand, HookEvent, HookMatcher, HookOutcome, HookPayload, HooksConfig, InProcessHook } from "./types";
 
 const DEFAULT_TIMEOUT_S = 60;
@@ -82,11 +84,14 @@ export function interpretHookResult(event: HookEvent, code: number | null, stdou
 
 function runCommand(hook: HookCommand, payload: HookPayload, pluginRoot?: string): Promise<Partial<HookOutcome>> {
   return new Promise((done) => {
-    const command = pluginRoot
-      ? hook.command.replaceAll("${CLAUDE_PLUGIN_ROOT}", pluginRoot).replaceAll("${PLUGIN_ROOT}", pluginRoot)
-      : hook.command;
     const isWindows = process.platform === "win32";
-    const child = spawn(isWindows ? "powershell" : "bash", isWindows ? ["-NoProfile", "-Command", command] : ["-c", command], {
+    // Schrägstriche: bash verschluckt sonst die Backslashes in Windows-Pfaden
+    const root = isWindows ? pluginRoot?.replaceAll("\\", "/") : pluginRoot;
+    const command = root
+      ? hook.command.replaceAll("${CLAUDE_PLUGIN_ROOT}", () => root).replaceAll("${PLUGIN_ROOT}", () => root)
+      : hook.command;
+    const { file, args } = hookShell(command, isWindows ? findGitBash() : "bash");
+    const child = spawn(file, args, {
       cwd: payload.cwd,
       env: {
         ...process.env,
@@ -99,11 +104,21 @@ function runCommand(hook: HookCommand, payload: HookPayload, pluginRoot?: string
     });
     let stdout = "";
     let stderr = "";
-    const timer = setTimeout(() => child.kill("SIGKILL"), (hook.timeout ?? DEFAULT_TIMEOUT_S) * 1000);
+    const seconds = hook.timeout ?? DEFAULT_TIMEOUT_S;
+    const timer = setTimeout(() => {
+      killTree(child, "SIGKILL");
+      // Nicht auf „close“ warten: Git Bash löst Kindprozesse vom Baum, sie halten die Pipes sonst weiter offen
+      child.stdout.destroy();
+      child.stderr.destroy();
+      done({ errors: [`Zeitlimit von ${seconds} s überschritten`] });
+    }, seconds * 1000);
     child.stdout.on("data", (c) => (stdout += c));
     child.stderr.on("data", (c) => (stderr += c));
     child.on("error", (e) => { clearTimeout(timer); done({ errors: [`Hook nicht startbar: ${e.message}`] }); });
-    child.on("close", (code) => { clearTimeout(timer); done(interpretHookResult(payload.hook_event_name, code, stdout, stderr)); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      done(interpretHookResult(payload.hook_event_name, code, stdout, stderr));
+    });
     child.stdin.on("error", () => { /* Hook liest stdin nicht – egal */ });
     child.stdin.end(JSON.stringify(payload));
   });
@@ -113,8 +128,29 @@ export class HookEngine {
   private readonly config: HooksConfig;
   private readonly inProcess: Array<{ event: HookEvent; matcher?: string; fn: InProcessHook }> = [];
 
+  private readonly reported = new Set<string>();
+  private readonly waiting: string[] = [];
+  private notify?: (text: string) => void;
+
   constructor(config: HooksConfig = {}) {
     this.config = config;
+  }
+
+  /** Meldet gescheiterte Hooks. Was vorher anfiel (SessionStart), wird nachgereicht. */
+  set onError(notify: (text: string) => void) {
+    this.notify = notify;
+    for (const text of this.waiting.splice(0)) notify(text);
+  }
+
+  private report(event: HookEvent, errors: string[]): void {
+    for (const error of errors) {
+      const text = `[Hook ${event} gescheitert, blockiert nichts: ${error}]`;
+      // Ein kaputter Hook scheitert bei jedem Aufruf; einmal melden reicht
+      if (this.reported.has(text)) continue;
+      this.reported.add(text);
+      if (this.notify) this.notify(text);
+      else this.waiting.push(text);
+    }
   }
 
   add(event: HookEvent, matchers: HookMatcher[]): void {
@@ -149,6 +185,7 @@ export class HookEngine {
       }
     }
     for (const part of await Promise.all(jobs)) mergeOutcome(outcome, part);
+    this.report(event, outcome.errors);
     return outcome;
   }
 }

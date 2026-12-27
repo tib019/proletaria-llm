@@ -382,6 +382,7 @@ export async function createAppRuntime(
 
 export function createEngineForRuntime(runtime: AppRuntime, events?: AgentEventSink): QueryEngine {
   runtime.eventSink.current = events;
+  if (events) runtime.hooks.onError = (text) => runtime.eventSink.current?.onNotice?.(text);
   return new QueryEngine({
     provider: runtime.providerRegistry.get(runtime.appStore.getState().config.providerId),
     toolRegistry: runtime.toolRegistry,
