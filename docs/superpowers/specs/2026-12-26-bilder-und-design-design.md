@@ -1,6 +1,6 @@
 # Bilder und Bereich „Design“ für ProletariaLLM
 
-Stand: 26.12.2026. Freigegeben am 26.12.2026. Baupläne: Stufe 1 `../plans/2026-12-26-bilder.md` (fertig), Stufe 2 `../plans/2026-12-26-design-grundlage.md`. Ergänzt `2026-12-26-oberflaeche-design.md`.
+Stand: 26.12.2026. Freigegeben am 26.12.2026. Baupläne: Stufe 1 `../plans/2026-12-26-bilder.md` (fertig), Stufe 2 `../plans/2026-12-26-design-grundlage.md` (fertig), Stufe 3 `../plans/2026-12-27-design-canvas.md` (fertig), Stufe 4 `../plans/2026-12-27-design-feinschliff.md`. Ergänzt `2026-12-26-oberflaeche-design.md`.
 
 ## Auftrag
 Worte des Nutzers:
