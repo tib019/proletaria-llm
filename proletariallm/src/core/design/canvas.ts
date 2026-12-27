@@ -388,8 +388,8 @@ export const CANVAS_SCRIPT = String.raw`(() => {
     // Gesperrte Felder melden keinen Klick und wären sonst nicht wählbar
     for (const element of document.querySelectorAll(":disabled")) element.disabled = false;
     document.documentElement.append(host);
-    // Ein frisch angelegter Rahmen hat anfangs keine Größe: Maße und Rollstelle wären falsch
-    const ready = () => { if (innerWidth > 0) post({ event: "ready", views: [...new Set(views().map((view) => view.dataset.ansicht.slice(0, 60)).filter(Boolean))].slice(0, 30) }); else addEventListener("resize", ready, { once: true }); };
+    // Ein frisch angelegter Rahmen hat anfangs keine Größe: Maße und Rollstelle wären falsch. Auf resize ist dabei kein Verlass
+    const ready = () => { if (innerWidth > 0) post({ event: "ready", views: [...new Set(views().map((view) => view.dataset.ansicht.slice(0, 60)).filter(Boolean))].slice(0, 30) }); else setTimeout(ready, 20); };
     ready();
   });
 })();`;

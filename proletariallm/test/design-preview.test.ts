@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { join } from "node:path";
-import { buildPreview, capturePng, exportHtml, openPage } from "@/core/design";
+import { buildPreview, capturePng, exportHtml, openPage, type BrowserPage } from "@/core/design";
 import { normalizeImage } from "@/core/images";
 import { findBrowser } from "@/runtime/documents/render";
 
@@ -35,11 +35,18 @@ async function shell(path: string, inner: string, guarded: boolean): Promise<str
 }
 const seen = (tag: string) => hits.filter((h) => h.startsWith(`/${tag}/`)).map((h) => h.split("/")[2]);
 
+/** Wartet auf die erste Nachricht aus dem Rahmen; unter Last dauert das länger als eine feste Pause */
+async function answered(page: BrowserPage): Promise<void> {
+  for (let i = 0; i < 200 && !(await page.evaluate<number>("(window.post ?? []).length")); i += 1) await Bun.sleep(50);
+}
+
 test.skipIf(!browser)("aus dem Entwurf erreicht nichts das Netz oder die Oberfläche; ohne Schutz schon", async () => {
   const run = async (tag: string, inner: string, guarded: boolean) => {
     const page = await openPage(800, 600);
     try {
       await page.goto(await shell(`/${tag}`, inner, guarded));
+      // Unter Last braucht der Rahmen länger; erst danach zählt die Zeit für Fluchtversuche
+      if (guarded) await answered(page);
       await Bun.sleep(1200);
       return { post: await page.evaluate<Array<Record<string, unknown>>>("window.post ?? []"), title: await page.evaluate<string>("document.title") };
     } finally { await page.close(); }
@@ -69,6 +76,7 @@ test.skipIf(!browser)("Auswählen mit Maus und Tastatur, Links tun nichts", asyn
   try {
     const inner = `<!doctype html><html><body style="margin:0"><main data-d="1"><a href="#x" data-d="2" style="display:block;height:60px">Zum <b>Kreis</b></a><button data-d="3" disabled style="display:block;height:60px">Anmelden</button></main></body></html>`;
     await page.goto(await shell("/wahl", buildPreview(inner, "bearbeiten", "abc"), true));
+    await answered(page);
     await Bun.sleep(400);
     await page.click(10, 20);
     await page.click(10, 90);
@@ -110,6 +118,7 @@ test.skipIf(!browser)("Tastatur: die Auswahl bleibt im Bild, auch bei weichem Ro
   try {
     const blocks = Array.from({ length: 12 }, (_, i) => `<p data-d="${i + 1}" style="height:200px;margin:0">Block ${i + 1}</p>`).join("");
     await page.goto(await shell("/tasten", buildPreview(`<!doctype html><html style="scroll-behavior:smooth"><body style="margin:0">${blocks}</body></html>`, "bearbeiten", "abc"), true));
+    await answered(page);
     await Bun.sleep(300);
     await page.click(10, 20);
     // Die Oberfläche bestätigt jede Auswahl
@@ -129,6 +138,7 @@ test.skipIf(!browser)("App: jede Ansicht lässt sich beim Bearbeiten zeigen", as
   try {
     const inner = `<!doctype html><html><body style="margin:0"><section data-ansicht="start" data-d="1"><p data-d="2" style="margin:0;height:100px">Eins</p></section><section data-ansicht="profil" data-d="3" hidden><p data-d="4" style="margin:0;height:100px">Zwei</p></section></body></html>`;
     await page.goto(await shell("/ansichten", buildPreview(inner, "bearbeiten", "abc"), true));
+    await answered(page);
     await Bun.sleep(300);
     expect(await page.evaluate<unknown[]>("post")).toContainEqual({ type: "canvas", event: "ready", views: ["start", "profil"] });
     await page.evaluate(`document.querySelector("iframe").contentWindow.postMessage({type:"view",view:"profil"},"*")`);
