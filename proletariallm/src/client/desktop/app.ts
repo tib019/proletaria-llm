@@ -21,6 +21,8 @@ export interface FolderDeps {
   changed?(cwd: string): void | Promise<void>;
   /** Ordner, die schon einmal offen waren; nur sie darf das Fenster ohne Auswahl öffnen */
   projects?(): Promise<string[]>;
+  /** Anspruch auf einen Ordner; eine Adresse heißt, ein anderes Programm hat ihn offen */
+  hold?(folder: string): Promise<Claim | { url: string }>;
   /** Ablage der Erweiterungen; Tests geben ihre eigene */
   extensions?: ExtensionStore;
 }
@@ -151,7 +153,11 @@ export class FolderSwitch implements UiBackend {
     const folder = (await this.deps.projects?.())?.find((known) => folderKey(known) === folderKey(wanted));
     if (!folder) throw new Error("Dieses Projekt ist nicht bekannt. Öffne es zuerst über die Ordnerauswahl.");
     if (message.type === "rename_session" || message.type === "delete_session") {
-      await (message.type === "rename_session" ? renameStoredSession(folder, message.id, cleanTitle(message.title)) : deleteStoredSession(folder, message.id));
+      // Ein anderes Programm schriebe seinen Stand sonst zurück, und Gelöschtes wäre wieder da
+      const claim = await this.deps.hold?.(folder);
+      if (claim && "url" in claim) throw new Error("Dieses Projekt ist in einem anderen Fenster offen. Ändere den Chat dort.");
+      try { await (message.type === "rename_session" ? renameStoredSession(folder, message.id, cleanTitle(message.title)) : deleteStoredSession(folder, message.id)); }
+      finally { await claim?.release(); }
       this.emit({ type: "sessions_changed" });
       return;
     }

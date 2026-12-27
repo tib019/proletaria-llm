@@ -40,7 +40,7 @@ export async function runDesktop(args: string[]): Promise<void> {
   }
   if (!runtime) return;
   await rememberFolder(runtime.runtimeContext.cwd);
-  const app = new FolderSwitch(runtime, { open, close, pick: pickFolder, changed: (folder) => rememberFolder(folder), projects: () => knownProjects() });
+  const app = new FolderSwitch(runtime, { open, close, pick: pickFolder, changed: (folder) => rememberFolder(folder), projects: () => knownProjects(), hold: claimFolder });
   const windows = untilClosed();
   const ui = startOnFreePort((port) => startUiServer(app, { port, onWindows: windows.count }));
   address = ui.url;
