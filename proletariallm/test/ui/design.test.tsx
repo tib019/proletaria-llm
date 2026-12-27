@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { applyEvent, emptyState, summarize, type UiDesign, type UiState } from "@/client/web/state";
-import { Composer } from "@/client/web/ui/Composer";
-import { Design, exportChoices } from "@/client/web/ui/Design";
+import { Composer, draftText } from "@/client/web/ui/Composer";
+import { Design, exportChoices, handover } from "@/client/web/ui/Design";
 import { DesignForm, designRequest } from "@/client/web/ui/DesignForm";
 import { canvasMessage, DesignPreview, fitFrame } from "@/client/web/ui/DesignPreview";
 import { DesignProps } from "@/client/web/ui/DesignProps";
@@ -173,4 +173,14 @@ test("im Logo gibt es Füllung und Linie statt Abständen, bei einer Gruppe kein
   expect(props({ svg: "gruppe" })).not.toContain("Füllung");
   expect(props({ svg: "logo", fixed: true })).not.toContain("Löschen");
   for (const change of [{ svg: "x" }, { fill: "red" }, { stroke: 1 }]) expect(canvasMessage({ type: "canvas", event: "select", id: "8", label: "", inspect: { ...inspect, ...change } })).toBeUndefined();
+});
+
+test("An Agent übergeben: Auftrag je Art, und was schon im Eingabefeld steht bleibt", () => {
+  const page = handover({ ...design, kind: "webseite" }, '<img src="data:image/png;base64,x">');
+  for (const text of ["design/kreis/entwurf.html", "data-d", "design/kreis/bilder/"]) expect(page).toContain(text);
+  expect(handover({ ...design, kind: "webseite" }, "<p>x</p>")).not.toContain("bilder/");
+  expect(handover({ ...design, kind: "logo" }, "<svg></svg>")).toStartWith("Verwende das Logo aus `design/kreis/entwurf.html`");
+  expect(draftText("", { text: "neu", n: 1, below: true })).toBe("neu");
+  expect(draftText("schon da\n", { text: "neu", n: 1, below: true })).toBe("schon da\n\nneu");
+  expect(draftText("schon da", { text: "neu", n: 1 })).toBe("neu");
 });

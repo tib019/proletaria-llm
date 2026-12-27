@@ -5,7 +5,9 @@ import { IMAGE_TYPES, pickImages, toUpload } from "./images";
 import { modeLabel } from "./labels";
 
 /** Von außen eingesetzter Text, z. B. „/pdf “ aus der Suche; n steigt, damit derselbe Text zweimal wirkt */
-export interface Draft { text: string; images?: UiUpload[]; n: number }
+/** below: unter das, was schon im Feld steht */
+export interface Draft { text: string; images?: UiUpload[]; n: number; below?: true }
+export const draftText = (current: string, { text, below }: Draft): string => (below && current.trim() ? `${current.trimEnd()}\n\n${text}` : text);
 
 /** Ein Befehl aus der Suche bringt keine Bilder mit und lässt angehängte stehen. */
 export const draftImages = (current: UiUpload[], draft: Draft): UiUpload[] => draft.images ?? current;
@@ -33,7 +35,7 @@ export function Composer({ running, send, online = true, draft, vision, status, 
 
   useEffect(() => {
     if (!draft) return;
-    setText(draft.text);
+    setText((current) => draftText(current, draft));
     setImages((current) => draftImages(current, draft));
     field.current?.focus();
   }, [draft]);

@@ -131,9 +131,9 @@ Mit der Oberfläche (`--ui`) stehen die Pläne des Ordners im Bereich „Pläne�
 
 Unterbrechen geht jederzeit mit `Strg+C`. Derselbe Befehl überspringt Fertiges und setzt eine angefangene Aufgabe fort.
 
-## Webseiten, Apps und Canvas entwerfen
+## Webseiten, Apps, Canvas und Logos entwerfen
 
-Im Bereich „Design“ entwirft das Modell eine Webseite, eine klickbare App-Oberfläche oder eine Canvas (Plakat, Kachel, Folie in fester Größe), und du siehst sie daneben:
+Im Bereich „Design“ entwirft das Modell eine Webseite, eine klickbare App-Oberfläche, eine Canvas (Plakat, Kachel, Folie in fester Größe) oder ein Logo, und du siehst sie daneben:
 
 1. Art, Titel und Zweck angeben, auf Wunsch ein Bild als Vorlage. Der erste Entwurf dauert zwei bis vier Minuten.
    Fehlen Angaben wie Ort oder Termin, setzt das Modell Beispiele ein und nennt sie: vor dem Veröffentlichen ersetzen.
@@ -149,11 +149,24 @@ Unter „Bearbeiten“ geht vieles auch ohne Modell, sofort und auch während de
 - Rechts daneben: Text, Farben, Schrift, Abstände, Ecken. Bei Webseiten und Apps gelten sie für alle Breiten.
 - `Strg+D` dupliziert, `Entf` löscht, `Alt+Pfeil` verschiebt, `Strg+Z` und `Strg+Y` nehmen zurück und wiederholen.
 
-Eine Canvas lässt sich auch leer beginnen und mit Text, Rechteck und Kreis selbst füllen. Ihr PNG hat genau die gewählte Größe. Überdecken sich Texte, misst das Programm nach und das Modell bessert nach.
+Eine Canvas lässt sich auch leer beginnen und mit Text, Rechteck und Kreis selbst füllen. Ihr PNG hat genau die gewählte Größe.
+
+**Logos** entstehen in drei Richtungen nacheinander: Bildzeichen mit Namen, Wortmarke, Monogramm. Du nimmst eine, die anderen bleiben als Fassungen. Drei Varianten gehen auf Wunsch auch bei den anderen Arten.
+Ein Klick wählt die ganze Gruppe, ein Doppelklick ein Teil daraus. Teile lassen sich ziehen, an der Ecke im Verhältnis vergrößern und umfärben. Daneben siehst du das Logo in 32 Pixeln und auf dunklem Grund.
+
+**Selbstprüfung:** Nach jedem Schreiben misst das Programm im Browser nach: überdeckte und abgeschnittene Texte, seitliches Rollen am Handy, zu wenig Kontrast, doppelte Kennungen. Die Befunde gehen an das Modell zurück.
+Den ersten ganzen Entwurf sieht es sich außerdem einmal selbst an und bessert nach. Das braucht ein Modell, das Bilder versteht, und lässt sich im Formular abschalten. Es findet grobe Fehler, keine schlechten Ideen.
+
+**Eigene Bilder** kommen über den Knopf „Bild“, durch Ziehen auf die Vorschau oder mit `Strg+V` hinein: hinter das gewählte Element oder an die Stelle des gewählten Bildes. Sie liegen unter `design/<name>/bilder/`, zusammen höchstens 20 MB.
+
+**Eigener Stil:** Unter „Stil dieses Ordners“ legst du Farben, Schriften, Ecken und Logo fest, die jeder neue Entwurf übernimmt. „Speichern“ → „Als Stil übernehmen“ liest sie aus einem fertigen Entwurf ab. Abgelegt in `design/stil.json`; bestehende Entwürfe ändern sich dadurch nicht.
+
 Handänderungen werden zur Fassung, sobald das Modell den nächsten Auftrag bekommt oder du den Entwurf schließt. Zurücknehmen geht bis dahin; ältere Stände holst du über die Fassungen.
 
-Jeder Auftrag ergibt eine Fassung. Eine alte zurückzuholen legt eine neue an und löscht nichts. Gespeichert wird als HTML oder als PNG
-in voller Höhe; für das PNG braucht es Chrome, Edge oder Chromium.
+Jeder Auftrag ergibt eine Fassung. Eine alte zurückzuholen legt eine neue an und löscht nichts. Gespeichert wird als HTML, PNG in voller Höhe oder PDF,
+ein Logo als SVG, als PNG mit durchsichtigem Grund (512 und 1024) und als ICO. Bis auf HTML braucht es dafür Chrome, Edge oder Chromium.
+Schrift im Logo bleibt im SVG Schrift: Fehlt sie auf einem anderen Rechner, sieht es dort anders aus. PNG und ICO sind davon nicht betroffen.
+„An Agent übergeben“ legt im Bereich „Agent“ einen fertigen Auftrag ins Eingabefeld, um den Entwurf ins Projekt einzubauen.
 
 Entwürfe liegen als eine HTML-Datei im Projekt unter `design/<name>/entwurf.html` und lassen sich dort auch von Hand ändern.
 Das Gespräch dazu steht in `.proletaria/design/`. Im Bereich „Design“ hat das Modell keine Shell und schreibt nur an diesem Entwurf.

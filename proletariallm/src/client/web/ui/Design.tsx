@@ -102,6 +102,13 @@ export function exportChoices(kind: UiDesign["kind"], width: number, hasText: bo
   });
 }
 
+/** Der Auftrag, mit dem der Agent den Entwurf ins Projekt einbaut; page: Quelltext mit eingebetteten Bildern */
+export function handover({ kind, name }: Pick<UiDesign, "kind" | "name">, page: string): string {
+  const file = `\`design/${name}/entwurf.html\``;
+  if (kind === "logo") return `Verwende das Logo aus ${file} in diesem Projekt. Es ist das <svg data-logo>; die Attribute data-d und data-logo gehören zum Programm und kommen nicht mit.`;
+  return `Bau den Entwurf ${file} in dieses Projekt ein. Die Attribute data-d, data-stil und data-flaeche gehören zum Programm und kommen nicht mit.${page.includes("data:image/") ? ` Bilder liegen in \`design/${name}/bilder/\`.` : ""}`;
+}
+
 async function download(design: UiDesign, { format, width = 1280 }: ExportChoice): Promise<void> {
   const response = await fetch(`/api/design/export?${new URLSearchParams({ name: design.name, format, width: String(width) })}`);
   if (!response.ok) throw new Error(await response.text());
@@ -111,7 +118,7 @@ async function download(design: UiDesign, { format, width = 1280 }: ExportChoice
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-function Workspace({ onStyle, state, design, send, online, vision, refusal, locked }: { /** ein abgelesener Stil, zum Prüfen und Speichern */ onStyle: (style: UiDesignStyle) => void; state: UiState; design: UiDesign; send: Send; online?: boolean; vision?: boolean; refusal?: Refusal; locked?: string }) {
+function Workspace({ onStyle, onHandover, state, design, send, online, vision, refusal, locked }: { /** ein abgelesener Stil, zum Prüfen und Speichern */ onStyle: (style: UiDesignStyle) => void; onHandover?: (text: string) => void; state: UiState; design: UiDesign; send: Send; online?: boolean; vision?: boolean; refusal?: Refusal; locked?: string }) {
   const [tab, setTab] = useState<"talk" | "preview">("preview");
   const [mode, setMode] = useState<Mode>("bearbeiten");
   const [width, setWidth] = useState<number>(design.size?.width ?? (design.kind === "app" ? 390 : 1280));
@@ -272,7 +279,7 @@ function Workspace({ onStyle, state, design, send, online, vision, refusal, lock
           )}
           {old
             ? <button className="primary" disabled={state.running} onClick={() => send({ type: "design_restore", name: design.name, version: version! })}>Zurückholen</button>
-            : <ExportMenu choices={exportChoices(design.kind, width, /<text[\s>]/i.test(page.html))} busy={exporting ? "Entsteht …" : undefined} disabled={!page.html} onChoose={(choice) => void save(choice)} more={[{ label: "Als Stil übernehmen", hint: "Farben und Schriften für neue Entwürfe", run: () => void takeStyle() }]} />}
+            : <ExportMenu choices={exportChoices(design.kind, width, /<text[\s>]/i.test(page.html))} busy={exporting ? "Entsteht …" : undefined} disabled={!page.html} onChoose={(choice) => void save(choice)} more={[{ label: "Als Stil übernehmen", hint: "Farben und Schriften für neue Entwürfe", run: () => void takeStyle() }, ...(onHandover ? [{ label: "An Agent übergeben", hint: "Legt einen Auftrag ins Eingabefeld", run: () => onHandover(handover(design, page.html)) }] : [])]} />}
         </div>
         {(problem || failed) && <p className="notice error design-problem" role="alert">{problem || failed}</p>}
         <div className="design-canvas" data-dark={(logo && dark) || undefined}>
@@ -314,7 +321,7 @@ function WidthField({ width, onChange }: { width: number; onChange: (width: numb
   return <label className="width"><input inputMode="numeric" aria-label="Breite in Pixeln" value={text} onChange={(e) => setText(e.target.value)} onBlur={apply} onKeyDown={(e) => { if (e.key === "Enter") apply(); }} /> px</label>;
 }
 
-export function Design({ state, send, online, vision, refusal }: { state: UiState; send: Send; online?: boolean; vision?: boolean; refusal?: Refusal }) {
+export function Design({ onHandover, state, send, online, vision, refusal }: { /** öffnet den Bereich „Agent“ mit diesem Entwurf einer Nachricht */ onHandover?: (text: string) => void; state: UiState; send: Send; online?: boolean; vision?: boolean; refusal?: Refusal }) {
   const { design } = state;
   const [proposal, setProposal] = useState<UiDesignStyle>();
   const opened = design?.name;
@@ -322,5 +329,5 @@ export function Design({ state, send, online, vision, refusal }: { state: UiStat
   useEffect(() => { if (opened) setProposal(undefined); }, [opened]);
   const locked = (state.running && !design?.running) || state.analysis?.running ? BUSY : undefined;
   if (!design) return <div className="design-scroll"><Start state={state} send={send} locked={locked} vision={vision} problem={refusal?.message} proposal={proposal} /></div>;
-  return <Workspace onStyle={setProposal} key={design.name} state={state} design={design} send={send} online={online} vision={vision} refusal={refusal} locked={locked} />;
+  return <Workspace onStyle={setProposal} onHandover={onHandover} key={design.name} state={state} design={design} send={send} online={online} vision={vision} refusal={refusal} locked={locked} />;
 }

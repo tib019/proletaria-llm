@@ -110,7 +110,7 @@ export function App() {
         </header>
         <div className="view" hidden={view !== "agent"}><Chat state={agent} locked={designing ? "Im Bereich „Design“ läuft gerade ein Auftrag." : undefined} send={send} online={online} draft={draft} vision={info?.vision} onSettings={() => show("settings")} onSearch={() => setSearching(true)} onJob={openJob} /></div>
         {view === "plans" && <div className="view scroll"><Plans key={status.cwd} state={state} send={send} online={online} onAgent={() => show("agent")} /></div>}
-        {designSeen && <div className="view" hidden={view !== "design"}><Design key={status.cwd} state={state} send={send} online={online} vision={info?.vision} refusal={refusal} /></div>}
+        {designSeen && <div className="view" hidden={view !== "design"}><Design onHandover={(text) => { show("agent"); setDraft((old) => ({ text, below: true, n: (old?.n ?? 0) + 1 })); }} key={status.cwd} state={state} send={send} online={online} vision={info?.vision} refusal={refusal} /></div>}
         {analysisSeen && <div className="view scroll" hidden={view !== "analysis"}><Analysis key={status.cwd} state={state} send={send} online={online} /></div>}
         {view === "settings" && <div className="view scroll">{info ? <Settings info={info} status={status} send={send} /> : <p className="hint settings">Lädt …</p>}</div>}
       </main>
