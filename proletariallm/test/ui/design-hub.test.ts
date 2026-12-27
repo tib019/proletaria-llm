@@ -296,3 +296,12 @@ test("Canvas leer beginnen: ohne Modell, auch während der Agent arbeitet; Neues
   const head = Buffer.from(bytes as Uint8Array);
   expect([head.readUInt32BE(16), head.readUInt32BE(20)]).toEqual([1080, 1350]);
 }, 30_000);
+test("ein langsames Bild reißt die Verbindung nicht ab", async () => {
+  const { hub } = await setup([say]);
+  hub.design.export = async () => { await Bun.sleep(12_500); return { bytes: "x", type: "image/png", file: "x.png" }; };
+  const ui = startUiServer(hub, { port: 0, key: "k" });
+  stop = () => ui.stop();
+  const at = `http://127.0.0.1:${ui.port}`;
+  const cookie = (await fetch(`${at}/auth?key=k`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
+  expect(await (await fetch(`${at}/api/design/export?name=x&format=png`, { headers: { cookie } })).text()).toBe("x");
+}, 30_000);

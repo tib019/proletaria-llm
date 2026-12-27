@@ -52,6 +52,8 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
     routes: { "/": page },
     async fetch(request, self) {
       const url = new URL(request.url);
+      // Für das Bild startet erst ein Browser; nach 10 s Stille trennte der Server sonst die Verbindung
+      if (url.pathname === "/api/design/export") self.timeout(request, 90);
       const host = request.headers.get("host") ?? "";
       const cookieName = `plm_${self.port}`;
       if (host !== `127.0.0.1:${self.port}` && host !== `localhost:${self.port}`) return new Response("Falscher Host", { status: 403 });
