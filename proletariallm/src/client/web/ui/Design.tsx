@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { CanvasCommand } from "@/core/design/canvas";
 import type { ClientMessage, DesignEntry, UiDesign, UiState, UiUpload } from "../state";
 import { Chat } from "./Chat";
 import type { Draft } from "./Composer";
 import { DesignForm } from "./DesignForm";
-import { DesignPreview, type Mode, type Selection } from "./DesignPreview";
+import { DesignPreview, type Mode, type Page, type Selection } from "./DesignPreview";
+import { DesignProps } from "./DesignProps";
 import { Icon } from "./Icon";
 import { formatDate } from "./labels";
 
@@ -52,17 +54,18 @@ function Start({ state, send, locked, vision, problem }: { state: UiState; send:
   );
 }
 
-function usePreview(design: UiDesign, mode: Mode, version: number | null): { html: string; problem: string } {
-  const [result, setResult] = useState({ html: "", problem: "" });
+/** again steigt, wenn der Rahmen etwas zeigt, das abgelehnt wurde */
+function usePreview(design: UiDesign, mode: Mode, version: number | null, again: number): { page: Page; problem: string } {
+  const [result, setResult] = useState<{ page: Page; problem: string }>({ page: { html: "", mode }, problem: "" });
   const { name, revision } = design;
   useEffect(() => {
     const stop = new AbortController();
     const query = new URLSearchParams({ name, mode, ...(version === null ? {} : { version: String(version) }) });
     fetch(`/api/design/preview?${query}`, { signal: stop.signal })
-      .then(async (r) => { if (!r.ok) throw new Error(await r.text()); setResult({ html: ((await r.json()) as { html: string }).html, problem: "" }); })
-      .catch((error: Error) => { if (!stop.signal.aborted) setResult({ html: "", problem: error.message }); });
+      .then(async (r) => { if (!r.ok) throw new Error(await r.text()); setResult({ page: { html: ((await r.json()) as { html: string }).html, mode }, problem: "" }); })
+      .catch((error: Error) => { if (!stop.signal.aborted) setResult({ page: { html: "", mode }, problem: error.message }); });
     return () => stop.abort();
-  }, [name, revision, mode, version]);
+  }, [name, revision, mode, version, again]);
   return result;
 }
 
@@ -91,7 +94,12 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
   const old = version !== null && version !== latest;
   // Eine alte Fassung lässt sich ansehen, aber nichts daran wählen: Geändert würde ja die neueste
   const shown: Mode = old ? "ansehen" : mode;
-  const preview = usePreview(design, shown, old ? version : null);
+  const [again, setAgain] = useState(0);
+  const { page, problem: failed } = usePreview(design, shown, old ? version : null, again);
+  const control = useRef<((command: CanvasCommand) => void) | null>(null);
+  const byHand = (op: unknown) => { setProblem(""); send({ type: "design_edit_by_hand", name: design.name, op }); };
+  const step = (direction: "undo" | "redo") => { if (design.history[direction] && !design.running) send({ type: "design_step_by_hand", name: design.name, direction }); };
+  const free = false;
 
   useEffect(() => { setVersion(null); }, [design.revision]);
   const revision = useRef(design.revision);
@@ -99,7 +107,7 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
   useEffect(() => {
     if (!refusal) return;
     // Schmale Fenster zeigen nur eine Hälfte: Der Grund steht dort, wo geklickt wurde
-    if (refusal.text === undefined) { setProblem(refusal.message); return; }
+    if (refusal.text === undefined) { setProblem(refusal.message); setAgain((n) => n + 1); return; }
     setRefused(refusal.message);
     setDraft({ text: refusal.text, images: refusal.images, n: refusal.n });
   }, [refusal]);
@@ -118,10 +126,23 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
   );
 
   return (
-    <div className="design" data-tab={tab}>
+    <div
+      className="design" data-tab={tab}
+      onKeyDown={(e) => {
+        const typing = e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && e.target.type !== "color");
+        const key = e.key.toLowerCase();
+        if (typing || !(e.ctrlKey || e.metaKey) || e.altKey || (key !== "z" && key !== "y")) return;
+        e.preventDefault();
+        step(key === "y" || e.shiftKey ? "redo" : "undo");
+      }}
+    >
       <header className="design-bar">
         <button className="quiet" onClick={() => send({ type: "design_close" })} disabled={design.running} title="Alle Entwürfe"><Icon name="chevron" className="back" /><span>Entwürfe</span></button>
         <h1 title={design.title}>{design.title}</h1>
+        <div className="design-steps">
+          <button className="round quiet" aria-label="Rückgängig" title="Rückgängig (Strg + Z)" disabled={!design.history.undo || design.running} onClick={() => step("undo")}><Icon name="undo" /></button>
+          <button className="round quiet" aria-label="Wiederholen" title="Wiederholen (Strg + Y)" disabled={!design.history.redo || design.running} onClick={() => step("redo")}><Icon name="redo" /></button>
+        </div>
         <div className="segments design-tabs" role="group" aria-label="Anzeigen">
           <button aria-pressed={tab === "talk"} onClick={() => setTab("talk")}>Gespräch</button>
           <button aria-pressed={tab === "preview"} onClick={() => setTab("preview")}>Vorschau</button>
@@ -159,17 +180,24 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
           {old
             ? <button className="primary" disabled={state.running} onClick={() => send({ type: "design_restore", name: design.name, version: version! })}>Zurückholen</button>
             : <>
-              <button disabled={!preview.html || exporting !== undefined} onClick={() => void save("html")} title="Als HTML-Datei speichern">HTML</button>
-              <button disabled={!preview.html || exporting !== undefined} onClick={() => void save("png")} title={`Als Bild mit ${width} Pixel Breite speichern`}>{exporting === "png" ? "Bild entsteht …" : "PNG"}</button>
+              <button disabled={!page.html || exporting !== undefined} onClick={() => void save("html")} title="Als HTML-Datei speichern">HTML</button>
+              <button disabled={!page.html || exporting !== undefined} onClick={() => void save("png")} title={`Als Bild mit ${width} Pixel Breite speichern`}>{exporting === "png" ? "Bild entsteht …" : "PNG"}</button>
             </>}
         </div>
-        {(problem || preview.problem) && <p className="notice error design-problem" role="alert">{problem || preview.problem}</p>}
+        {(problem || failed) && <p className="notice error design-problem" role="alert">{problem || failed}</p>}
         <div className="design-canvas">
-          {preview.html || design.versions.length > 0
-            ? <DesignPreview design={design} html={preview.html} mode={shown} width={width} selected={selected} onSelect={select} view={part} onViews={setViews} />
+          {page.html || design.versions.length > 0
+            ? <DesignPreview design={design} page={page} width={width} free={free} selected={selected} onSelect={select} view={part} onViews={setViews} onOp={byHand} onStep={step} control={control} />
             : <p className="hint blank">{design.running ? "Der erste Entwurf dauert zwei bis vier Minuten." : "Noch leer. Beschreibe im Gespräch, was entstehen soll."}</p>}
           {design.running && <p className="cover" role="status"><span><span className="pulse" />Wird geändert …</span></p>}
         </div>
+        {shown === "bearbeiten" && (
+          <aside className="design-props" aria-label="Eigenschaften" data-empty={!selected || undefined}>
+            {selected
+              ? <DesignProps key={selected.id} id={selected.id} label={selected.label} inspect={selected.inspect} free={free} disabled={design.running} onOp={byHand} onTry={(set) => control.current?.({ type: "try", id: selected.id, set })} />
+              : <p className="hint">Klick etwas an, um es zu ändern. Doppelklick auf Text zum Tippen, Ziehen zum Verschieben.</p>}
+          </aside>
+        )}
       </section>
     </div>
   );

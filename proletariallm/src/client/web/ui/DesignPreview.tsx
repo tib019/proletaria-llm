@@ -1,26 +1,59 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CanvasCommand, CanvasMessage } from "@/core/design/canvas";
+import type { CanvasCommand, CanvasMessage, Inspect } from "@/core/design/canvas";
 import type { UiDesign } from "../state";
 
 export type Mode = "bearbeiten" | "ansehen";
-export interface Selection { id: string; label: string }
+export interface Selection { id: string; label: string; inspect: Inspect }
+/** Was aus dem Rahmen kommt; den Inhalt von op prüft erst der Hub */
+export type FrameMessage = Exclude<CanvasMessage, { event: "op" }> | { type: "canvas"; event: "op"; op: unknown };
+export interface Page { html: string; mode: Mode }
 
 const MAX_LABEL = 60;
 const MAX_VIEWS = 30;
+const MAX_PARTS = 40;
+const MAX_TEXT = 5000;
+const MAX_NUMBER = 100_000;
+/** Bleibt der neue Stand stumm, wird trotzdem gewechselt */
+const SWAP_MS = 1000;
+
+const ID = /^\d{1,9}$/;
+const COLOR = /^#[0-9a-f]{6}$/;
+const neighbour = (value: unknown): value is string | null => value === null || (typeof value === "string" && ID.test(value));
+
+function readInspect(data: unknown): Inspect | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { color, background, align, parts, before, after, sizable, picture, fixed, ...rest } = data as Record<string, unknown>;
+  const numbers = ["fontSize", "fontWeight", "radius", "paddingBlock", "paddingInline", "marginStart", "marginEnd", "width", "height", "left", "top"] as const;
+  if (!numbers.every((name) => typeof rest[name] === "number" && Number.isFinite(rest[name]) && Math.abs(rest[name]) <= MAX_NUMBER)) return undefined;
+  if (typeof color !== "string" || !COLOR.test(color) || !(background === null || (typeof background === "string" && COLOR.test(background)))) return undefined;
+  if (align !== "left" && align !== "center" && align !== "right") return undefined;
+  if (!Array.isArray(parts) || parts.length > MAX_PARTS || !parts.every((part): part is string => typeof part === "string" && part.length <= MAX_TEXT)) return undefined;
+  if (!neighbour(before) || !neighbour(after) || typeof sizable !== "boolean" || typeof picture !== "boolean" || typeof fixed !== "boolean") return undefined;
+  const sizes = Object.fromEntries(numbers.map((name) => [name, rest[name]])) as Pick<Inspect, (typeof numbers)[number]>;
+  return { ...sizes, color, background, align, parts, before, after, sizable, picture, fixed };
+}
 
 /** Der Rahmen zeigt fremden Code: Nur genau diese Formen zählen, alles andere bleibt ohne Wirkung. */
-export function canvasMessage(data: unknown): CanvasMessage | undefined {
+export function canvasMessage(data: unknown): FrameMessage | undefined {
   if (typeof data !== "object" || data === null) return undefined;
-  const { type, event, id, label, top, views } = data as Record<string, unknown>;
+  const { type, event, id, label, top, views, inspect, op, direction } = data as Record<string, unknown>;
   if (type !== "canvas") return undefined;
-  if (event === "ready") {
-    if (!Array.isArray(views) || views.length > MAX_VIEWS || !views.every((v): v is string => typeof v === "string")) return undefined;
-    return { type, event, views: views.map((v) => v.slice(0, MAX_LABEL)) };
+  switch (event) {
+    case "ready":
+      if (!Array.isArray(views) || views.length > MAX_VIEWS || !views.every((v): v is string => typeof v === "string")) return undefined;
+      return { type, event, views: views.map((v) => v.slice(0, MAX_LABEL)) };
+    case "settled": return { type, event };
+    case "scroll": return typeof top === "number" && Number.isFinite(top) ? { type, event, top: Math.max(0, Math.round(top)) } : undefined;
+    case "op": return typeof op === "object" && op !== null ? { type, event, op } : undefined;
+    case "step": return direction === "undo" || direction === "redo" ? { type, event, direction } : undefined;
+    case "select": {
+      if (typeof label !== "string") return undefined;
+      if (id === null) return { type, event, id, label: "", inspect: null };
+      const values = readInspect(inspect);
+      return typeof id === "string" && ID.test(id) && values ? { type, event, id, label: label.slice(0, MAX_LABEL), inspect: values } : undefined;
+    }
+    default: return undefined;
   }
-  if (event === "scroll") return typeof top === "number" && Number.isFinite(top) ? { type, event, top: Math.max(0, Math.round(top)) } : undefined;
-  if (event !== "select" || typeof label !== "string") return undefined;
-  if (id !== null && !(typeof id === "string" && /^\d{1,9}$/.test(id))) return undefined;
-  return { type, event, id, label: label.slice(0, MAX_LABEL) };
 }
 
 /** Passt die gewählte Breite nicht hin, wird verkleinert gezeigt statt umgebrochen. */
@@ -29,16 +62,52 @@ export function fitFrame(space: { width: number; height: number }, width: number
   return { scale, height: Math.round(space.height / scale) };
 }
 
-export function DesignPreview({ design, html, mode, width, selected, onSelect, view = null, onViews }: {
-  design: Pick<UiDesign, "title" | "running">; html: string; mode: Mode; width: number; selected: Selection | null; onSelect: (selection: Selection | null) => void;
+interface Frame extends Page { key: number }
+
+export function DesignPreview({ design, page, width, free = false, selected, onSelect, view = null, onViews, onOp, onStep, control }: {
+  design: Pick<UiDesign, "title" | "running">; page: Page; width: number; free?: boolean; selected: Selection | null; onSelect: (selection: Selection | null) => void;
   /** Ansicht einer App, die beim Bearbeiten zu sehen ist */
   view?: string | null; onViews?: (views: string[]) => void;
+  onOp?: (op: unknown) => void; onStep?: (direction: "undo" | "redo") => void;
+  /** Hierüber zeigt das Eigenschaftenfeld eine Änderung schon vor dem Schreiben */
+  control?: React.RefObject<((command: CanvasCommand) => void) | null>;
 }) {
   const stage = useRef<HTMLDivElement>(null);
-  const frame = useRef<HTMLIFrameElement>(null);
+  const elements = useRef(new Map<number, HTMLIFrameElement>());
   const [space, setSpace] = useState({ width: 0, height: 0 });
-  const last = useRef({ top: 0, selected, onSelect, view, onViews });
-  last.current = { top: last.current.top, selected, onSelect, view, onViews };
+  // Der neue Stand lädt verdeckt darunter, sonst flackert es nach jedem Handgriff
+  const [frames, setFrames] = useState<Frame[]>([{ ...page, key: 0 }]);
+  const count = useRef(0);
+  const refocus = useRef(false);
+  const { scale, height } = fitFrame(space, width);
+  const last = useRef({ top: 0, selected, onSelect, view, onViews, onOp, onStep, scale, free, frames, running: design.running });
+  last.current = { top: last.current.top, selected, onSelect, view, onViews, onOp, onStep, scale, free, frames, running: design.running };
+
+  useEffect(() => {
+    if (page.html === last.current.frames.at(-1)!.html) return;
+    const key = count.current += 1;
+    setFrames(([shown]) => (shown.html ? [shown, { ...page, key }] : [{ ...page, key }]));
+  }, [page]);
+
+  const swap = (key: number) => setFrames((old) => {
+    if (old.length < 2 || old[1].key !== key) return old;
+    refocus.current = document.activeElement === elements.current.get(old[0].key);
+    return [old[1]];
+  });
+  const [shown, loading] = frames;
+  useEffect(() => {
+    if (!loading) return;
+    const timer = setTimeout(() => swap(loading.key), SWAP_MS);
+    return () => clearTimeout(timer);
+  }, [loading]);
+  useLayoutEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    // Sonst gingen die nächsten Tasten ins Leere
+    const frame = elements.current.get(shown.key);
+    frame?.focus();
+    frame?.contentWindow?.focus();
+  }, [shown.key]);
 
   useLayoutEffect(() => {
     const el = stage.current!;
@@ -50,34 +119,47 @@ export function DesignPreview({ design, html, mode, width, selected, onSelect, v
   }, []);
 
   useEffect(() => {
-    if (mode !== "bearbeiten") return;
     const listen = (event: MessageEvent) => {
-      const target = frame.current?.contentWindow;
-      if (!target || event.source !== target) return;
+      const now = last.current;
+      const from = now.frames.find((frame) => { const target = elements.current.get(frame.key)?.contentWindow; return target && target === event.source; });
+      // Beim Ansehen laufen die Skripte des Entwurfs; was sie schicken, zählt nie
+      if (!from || from.mode !== "bearbeiten") return;
       const message = canvasMessage(event.data);
-      if (message?.event === "select") last.current.onSelect(message.id === null ? null : { id: message.id, label: message.label });
-      else if (message?.event === "scroll") last.current.top = message.top;
-      else if (message) {
-        last.current.onViews?.(message.views);
-        target.postMessage({ type: "restore", id: last.current.selected?.id ?? null, top: last.current.top, view: last.current.view } satisfies CanvasCommand, "*");
-      }
+      if (!message) return;
+      const visible = from === now.frames[0];
+      if (message.event === "ready") {
+        now.onViews?.(message.views);
+        (event.source as Window).postMessage({ type: "restore", id: now.selected?.id ?? null, top: now.top, view: now.view, scale: now.scale, free: now.free } satisfies CanvasCommand, "*");
+      } else if (message.event === "settled") swap(from.key);
+      else if (message.event === "select") now.onSelect(message.id === null || !message.inspect ? null : { id: message.id, label: message.label, inspect: message.inspect });
+      else if (!visible) return;
+      else if (message.event === "scroll") now.top = message.top;
+      else if (now.running) return;
+      else if (message.event === "op") now.onOp?.(message.op);
+      else now.onStep?.(message.direction);
     };
     addEventListener("message", listen);
     return () => removeEventListener("message", listen);
-  }, [mode]);
+  }, []);
 
+  const tell = (command: CanvasCommand) => { const [frame] = last.current.frames; if (frame.mode === "bearbeiten") elements.current.get(frame.key)?.contentWindow?.postMessage(command, "*"); };
+  useEffect(() => { if (control) control.current = tell; return () => { if (control) control.current = null; }; }, [control]);
   // Wird die Auswahl hier aufgehoben, soll auch der Rand im Entwurf verschwinden
   const chosen = selected?.id ?? null;
-  useEffect(() => { if (mode === "bearbeiten") frame.current?.contentWindow?.postMessage({ type: "select", id: chosen } satisfies CanvasCommand, "*"); }, [chosen, mode]);
-  useEffect(() => { if (mode === "bearbeiten" && view !== null) frame.current?.contentWindow?.postMessage({ type: "view", view } satisfies CanvasCommand, "*"); }, [view, mode]);
+  useEffect(() => tell({ type: "select", id: chosen }), [chosen]);
+  useEffect(() => { if (view !== null) tell({ type: "view", view }); }, [view]);
+  useEffect(() => tell({ type: "scale", scale }), [scale]);
 
-  const { scale, height } = fitFrame(space, width);
   return (
     <div className="stage" ref={stage}>
-      <iframe
-        ref={frame} title={`Vorschau: ${design.title}`} sandbox="allow-scripts" srcDoc={html} inert={design.running}
-        style={{ width, height, scale: scale < 1 ? String(scale) : undefined, marginLeft: Math.max(0, (space.width - width * scale) / 2) }}
-      />
+      {frames.map((frame) => (
+        <iframe
+          key={frame.key} ref={(el) => { if (el) elements.current.set(frame.key, el); else elements.current.delete(frame.key); }}
+          title={frame === shown ? `Vorschau: ${design.title}` : "Vorschau lädt"} aria-hidden={frame !== shown || undefined} sandbox="allow-scripts" srcDoc={frame.html} inert={design.running || frame !== shown}
+          onLoad={() => { if (frame.mode === "ansehen") swap(frame.key); }}
+          style={{ width, height, scale: scale < 1 ? String(scale) : undefined, left: Math.max(0, (space.width - width * scale) / 2), zIndex: frame === shown ? 1 : 0 }}
+        />
+      ))}
     </div>
   );
 }

@@ -14,6 +14,9 @@ export interface Inspect {
   before: string | null; after: string | null;
   /** Bei Elementen im Fließtext wirkt eine Breite nicht */
   sizable: boolean;
+  picture: boolean;
+  /** Ansicht oder Fläche: bleibt an ihrem Platz */
+  fixed: boolean;
 }
 
 /** Nachrichten aus der Vorschau. Sie gelten als nicht vertrauenswürdig und werden beim Empfänger geprüft. */
@@ -41,7 +44,7 @@ export const CANVAS_STYLE = "[data-canvas-wahl]{outline:2px solid #b3261e!import
 export const CANVAS_SCRIPT = String.raw`(() => {
   const names = { a: "Link", button: "Knopf", h1: "Überschrift", h2: "Überschrift", h3: "Überschrift", h4: "Überschrift", p: "Absatz", img: "Bild", svg: "Grafik", input: "Eingabefeld", textarea: "Eingabefeld", select: "Auswahlfeld", label: "Beschriftung", ul: "Liste", ol: "Liste", li: "Listenpunkt", nav: "Navigation", header: "Kopfbereich", footer: "Fußbereich", main: "Hauptbereich", section: "Abschnitt", article: "Beitrag", form: "Formular", table: "Tabelle" };
   const groups = new Set(["ul", "ol", "nav", "header", "footer", "main", "section", "article", "form", "table", "div", "svg"]);
-  const tryable = new Set(["color", "background", "font-size", "font-weight", "text-align", "border-radius", "padding-block", "padding-inline", "margin-block-start", "margin-block-end", "width", "height"]);
+  const tryable = new Set(["color", "background", "font-size", "font-weight", "text-align", "border-radius", "padding-block", "padding-inline", "margin-block-start", "margin-block-end", "width", "height", "left", "top"]);
   const post = (message) => parent.postMessage({ type: "canvas", ...message }, "*");
   const idOf = (element) => element?.getAttribute("data-d") ?? null;
   const byId = (id) => [...document.querySelectorAll("[data-d]")].find((element) => idOf(element) === id) ?? null;
@@ -86,7 +89,7 @@ export const CANVAS_SCRIPT = String.raw`(() => {
       width: px(style.width) || Math.round(box.width), height: px(style.height) || Math.round(box.height),
       left: px(style.left), top: px(style.top),
       parts: texts(element).slice(0, 40).map((node) => node.data.replace(/\s+/g, " ").trim().slice(0, 5000)),
-      before: idOf(near[at - 1]), after: at < 0 ? null : idOf(near[at + 1]), sizable: sizable(element)
+      before: idOf(near[at - 1]), after: at < 0 ? null : idOf(near[at + 1]), sizable: sizable(element), picture: picture(element), fixed: fixed(element)
     };
   };
   const report = () => post({ event: "select", id: idOf(chosen), label: chosen ? label(chosen) : "", inspect: chosen ? inspect(chosen) : null });
@@ -164,7 +167,15 @@ export const CANVAS_SCRIPT = String.raw`(() => {
     place();
   };
   const overlap = (a, b, c, d) => Math.min(b, d) - Math.max(a, c);
+  // Aus der Karte hinausgezogen ist die Karte gemeint, nicht ihre Überschrift
+  const carried = (x, y) => {
+    const holds = (box) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+    for (let element = drag.from; element && !fixed(element); element = element.parentElement?.closest("[data-d]")) if (siblings(element).length > 1 && element.parentElement && holds(element.parentElement.getBoundingClientRect())) return element;
+    return drag.from;
+  };
   const slot = (x, y) => {
+    const element = carried(x, y);
+    if (element !== drag.element) { drag.element = element; choose(element); }
     const all = siblings(drag.element);
     const boxes = all.map((element) => ({ element, box: element.getBoundingClientRect() }));
     const others = boxes.filter(({ element }) => element !== drag.element);
@@ -205,14 +216,15 @@ export const CANVAS_SCRIPT = String.raw`(() => {
   const begin = (event, element, grip) => {
     const style = getComputedStyle(element);
     drag = {
-      element, grip, x: event.clientX, y: event.clientY, atX: event.clientX, atY: event.clientY, moving: false, result: null, box: element.getBoundingClientRect(),
+      element, from: element, grip, x: event.clientX, y: event.clientY, atX: event.clientX, atY: event.clientY, moving: false, result: null, box: element.getBoundingClientRect(),
       ...(grip || free ? { style: element.getAttribute("style") } : {}),
       width: parseFloat(style.width) || element.getBoundingClientRect().width, height: parseFloat(style.height) || element.getBoundingClientRect().height, left: parseFloat(style.left) || 0, top: parseFloat(style.top) || 0
     };
   };
   const follow = (off) => {
     const [dx, dy] = [drag.atX - drag.x, drag.atY - drag.y];
-    const { element, grip } = drag;
+    const { grip } = drag;
+    let { element } = drag;
     if (grip) {
       const set = {};
       if (grip.x) set.width = within(drag.width + dx, 1);
@@ -225,6 +237,7 @@ export const CANVAS_SCRIPT = String.raw`(() => {
       drag.result = { op: "style", id: idOf(element), set: { left: within(drag.left + x), top: within(drag.top + y) } };
     } else {
       const found = slot(drag.atX, drag.atY);
+      element = drag.element;
       drag.result = found && { op: "move", id: idOf(element), ...found };
     }
     if (drag.result?.set) { for (const [name, value] of Object.entries(drag.result.set)) element.style.setProperty(name, value + "px"); place(); }
@@ -351,7 +364,7 @@ export const CANVAS_SCRIPT = String.raw`(() => {
     waiting = true;
     requestAnimationFrame(() => { waiting = false; post({ event: "scroll", top: Math.round(scrollY) }); });
   }, { passive: true, capture: true });
-  addEventListener("resize", () => place());
+  addEventListener("resize", () => { place(); if (chosen && !editing && !drag) report(); });
   addEventListener("message", (event) => {
     if (event.source !== parent || !event.data) return;
     const { type, id, top, view, set } = event.data;
@@ -375,6 +388,8 @@ export const CANVAS_SCRIPT = String.raw`(() => {
     // Gesperrte Felder melden keinen Klick und wären sonst nicht wählbar
     for (const element of document.querySelectorAll(":disabled")) element.disabled = false;
     document.documentElement.append(host);
-    post({ event: "ready", views: [...new Set(views().map((view) => view.dataset.ansicht.slice(0, 60)).filter(Boolean))].slice(0, 30) });
+    // Ein frisch angelegter Rahmen hat anfangs keine Größe: Maße und Rollstelle wären falsch
+    const ready = () => { if (innerWidth > 0) post({ event: "ready", views: [...new Set(views().map((view) => view.dataset.ansicht.slice(0, 60)).filter(Boolean))].slice(0, 30) }); else addEventListener("resize", ready, { once: true }); };
+    ready();
   });
 })();`;

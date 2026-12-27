@@ -5,27 +5,31 @@ import { Composer } from "@/client/web/ui/Composer";
 import { Design } from "@/client/web/ui/Design";
 import { DesignForm, designRequest } from "@/client/web/ui/DesignForm";
 import { canvasMessage, DesignPreview, fitFrame } from "@/client/web/ui/DesignPreview";
+import { DesignProps } from "@/client/web/ui/DesignProps";
 import { Sidebar } from "@/client/web/ui/Sidebar";
 
 const none = () => undefined;
+const inspect = { color: "#111111", background: null, fontSize: 16, fontWeight: 400, align: "left" as const, radius: 4, paddingBlock: 0, paddingInline: 0, marginStart: 0, marginEnd: 0, width: 200, height: 40, left: 0, top: 0, parts: ["Anmelden"], before: null, after: "9", sizable: true, picture: false, fixed: false };
 const design: UiDesign = { name: "kreis", title: "Lesekreis", kind: "webseite", items: [{ id: "1", kind: "user", text: "größer" }], running: false, versions: [1, 2, 3], revision: 4, history: { undo: false, redo: false } };
 const state = (extra: Partial<UiState> = {}): UiState => ({ ...emptyState(), design, ...extra });
 const view = (s: UiState) => renderToStaticMarkup(<Design state={s} send={none} />);
 
 test("der Rahmen darf Skripte, sonst nichts", () => {
-  const html = renderToStaticMarkup(<DesignPreview design={design} html="<p>x</p>" mode="bearbeiten" width={390} selected={null} onSelect={none} />);
+  const html = renderToStaticMarkup(<DesignPreview design={design} page={{ html: "<p>x</p>", mode: "bearbeiten" }} width={390} selected={null} onSelect={none} />);
   expect(html.match(/sandbox="([^"]*)"/)?.[1]).toBe("allow-scripts");
   expect(html).toContain('title="Vorschau: Lesekreis"');
   expect(html).not.toContain("allow-same-origin");
 });
 test("aus der Vorschau gilt nur, was genau der Form entspricht", () => {
-  expect(canvasMessage({ type: "canvas", event: "select", id: "8", label: "Knopf" })).toEqual({ type: "canvas", event: "select", id: "8", label: "Knopf" });
+  expect(canvasMessage({ type: "canvas", event: "select", id: "8", label: "Knopf", inspect: { ...inspect, fremd: 1 } })).toEqual({ type: "canvas", event: "select", id: "8", label: "Knopf", inspect });
   expect(canvasMessage({ type: "canvas", event: "select", id: null, label: "" })).toMatchObject({ id: null });
-  expect(canvasMessage({ type: "canvas", event: "select", id: "8", label: "x".repeat(200) })).toMatchObject({ label: "x".repeat(60) });
+  expect(canvasMessage({ type: "canvas", event: "select", id: "8", label: "x".repeat(200), inspect })).toMatchObject({ label: "x".repeat(60) });
   expect(canvasMessage({ type: "canvas", event: "ready", views: ["a", "x".repeat(99)] })).toEqual({ type: "canvas", event: "ready", views: ["a", "x".repeat(60)] });
   for (const views of [undefined, "a", [1], Array(99).fill("a")]) expect(canvasMessage({ type: "canvas", event: "ready", views })).toBeUndefined();
   expect(canvasMessage({ type: "canvas", event: "scroll", top: 12.6 })).toEqual({ type: "canvas", event: "scroll", top: 13 });
-  for (const bad of [null, "x", { type: "design_send", text: "x" }, { type: "canvas", event: "select", id: "8<", label: "" }, { type: "canvas", event: "select", id: 8, label: "" }, { type: "canvas", event: "select", id: "8" }, { type: "canvas", event: "scroll", top: "1" }, { type: "canvas", event: "scroll", top: Number.NaN }, { type: "canvas", event: "x" }]) expect(canvasMessage(bad)).toBeUndefined();
+  expect(canvasMessage({ type: "canvas", event: "step", direction: "undo" })).toBeDefined();
+  const values = (change: object) => ({ type: "canvas", event: "select", id: "8", label: "", inspect: { ...inspect, ...change } });
+  for (const bad of [null, "x", { type: "design_send", text: "x" }, { type: "canvas", event: "select", id: "8<", label: "", inspect }, { type: "canvas", event: "select", id: 8, label: "", inspect }, { type: "canvas", event: "select", id: "8", inspect }, { type: "canvas", event: "select", id: "8", label: "" }, values({ width: Number.NaN }), values({ width: 1e9 }), values({ color: "red" }), values({ parts: [1] }), values({ parts: ["x".repeat(5001)] }), values({ before: "a" }), values({ align: "x" }), { type: "canvas", event: "step", direction: "weg" }, { type: "canvas", event: "op", op: "x" }, { type: "canvas", event: "scroll", top: "1" }, { type: "canvas", event: "scroll", top: Number.NaN }, { type: "canvas", event: "x" }]) expect(canvasMessage(bad)).toBeUndefined();
 });
 test("zu breit wird verkleinert gezeigt, nie vergrößert", () => {
   expect(fitFrame({ width: 640, height: 500 }, 1280)).toEqual({ scale: 0.5, height: 1000 });
@@ -91,4 +95,25 @@ test("eine App öffnet in Handybreite, eine Webseite am Desktop", () => {
     return /<button aria-pressed="true" title="(\d+) Pixel"/.exec(renderToStaticMarkup(<Design state={{ ...s, design: { ...s.design!, kind } }} send={none} />))?.[1];
   };
   expect([width("app"), width("webseite")]).toEqual(["390", "1280"]);
+});
+
+test("das Eigenschaftenfeld zeigt die Werte, jedes Feld hat eine Beschriftung, und es lässt sich sperren", () => {
+  const props = (change: object = {}, extra: object = {}) => renderToStaticMarkup(<DesignProps id="8" label="Knopf Anmelden" inspect={{ ...inspect, ...change }} free={false} disabled={false} onOp={none} onTry={none} {...extra} />);
+  const html = props();
+  for (const text of ["Knopf Anmelden", ">Anmelden</textarea>", 'value="#111111"', "Schriftgröße", "Gilt für alle Breiten"]) expect(html).toContain(text);
+  for (const field of html.matchAll(/<(?:input|select|textarea)/g)) { const before = html.slice(0, field.index); expect(before.lastIndexOf("<label")).toBeGreaterThan(before.lastIndexOf("</label>")); }
+  // Kein Nachbar davor
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Eins vor</);
+  expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Eins zurück</);
+  expect(props({}, { disabled: true })).toMatch(/<fieldset[^>]*disabled/);
+  expect(props({ sizable: false })).not.toContain("Breite<");
+  const area = props({ fixed: true, parts: [] }, { free: true });
+  expect(area).toContain("Hintergrund");
+  expect(area).not.toContain("Löschen");
+});
+test("Rückgängig und Wiederholen gehen nur, wenn es etwas gibt", () => {
+  const off = (html: string, name: string) => new RegExp(`aria-label="${name}"[^>]*disabled`).test(html);
+  const html = view(state({ design: { ...design, history: { undo: true, redo: false } } }));
+  expect([off(html, "Rückgängig"), off(html, "Wiederholen")]).toEqual([false, true]);
+  expect(off(view(state({ running: true, design: { ...design, running: true, history: { undo: true, redo: true } } })), "Rückgängig")).toBe(true);
 });

@@ -118,9 +118,9 @@ test.skipIf(!browser)("Tastatur: die Auswahl bleibt im Bild, auch bei weichem Ro
     await Bun.sleep(300);
     const post = await page.evaluate<Array<{ event: string; top?: number; id?: string }>>("post");
     expect(post.findLast((m) => m.event === "scroll")?.top).toBe(900);
-    await page.evaluate(`post.length=0;document.querySelector("iframe").contentWindow.postMessage({type:"restore",id:"3",top:100,view:null},"*")`);
+    await page.evaluate(`post.length=0;document.querySelector("iframe").contentWindow.postMessage({type:"restore",id:"3",top:100,view:null,scale:1,free:false},"*")`);
     await Bun.sleep(200);
-    expect(await page.evaluate<unknown[]>("post")).toContainEqual({ type: "canvas", event: "select", id: "3", label: "Absatz Block 3" });
+    expect(await page.evaluate<unknown[]>("post")).toContainEqual(expect.objectContaining({ type: "canvas", event: "select", id: "3", label: "Absatz Block 3" }));
   } finally { await page.close(); }
 }, 30_000);
 

@@ -143,6 +143,24 @@ test.skipIf(!browser)("freie Fläche: Lage, Einrasten in der Mitte, Größe, Fei
   expect(await ops()).toHaveLength(3);
 }, 30_000);
 
+test.skipIf(!browser)("an der Überschrift gezogen kommt die Karte mit, sobald es aus ihr hinausgeht", async () => {
+  const card = (n: number) => `<div data-d="${n}" style="height:100px"><h2 data-d="${n + 1}" style="margin:0;height:40px">K${n}</h2><p data-d="${n + 2}" style="margin:0;height:40px">x</p></div>`;
+  await show(`<main data-d="1">${card(10)}${card(20)}${card(30)}</main>`);
+  await page.drag([100, 220], [100, 20]);
+  expect(await ops()).toEqual([{ op: "move", id: "30", next: "10", side: "before" }]);
+  // Innerhalb der Karte bleibt es bei der Überschrift
+  await page.drag([100, 20], [100, 75]);
+  expect((await ops())[1]).toEqual({ op: "move", id: "11", next: "12", side: "after" });
+}, 20_000);
+test.skipIf(!browser)("ein Rahmen ohne Größe meldet sich erst, wenn er gemessen werden kann", async () => {
+  await show(`<p data-d="1" style="margin:0">x</p>`, { id: "1", frame: "width:0;height:0" });
+  expect(await messages()).toEqual([]);
+  await page.evaluate(`f.style.width="300px";f.style.height="200px"`);
+  expect((await messages()).find((m) => m.event === "select")).toMatchObject({ inspect: { width: 300 } });
+  await page.evaluate(`f.style.width="400px"`);
+  expect((await messages()).findLast((m) => m.event === "select")).toMatchObject({ inspect: { width: 400 } });
+}, 20_000);
+
 test("beim Ansehen gibt es nichts zum Anfassen", () => {
   expect(buildPreview("<html></html>", "ansehen", "abc")).not.toContain("attachShadow");
 });
