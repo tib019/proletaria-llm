@@ -131,15 +131,26 @@ Mit der Oberfläche (`--ui`) stehen die Pläne des Ordners im Bereich „Pläne�
 
 Unterbrechen geht jederzeit mit `Strg+C`. Derselbe Befehl überspringt Fertiges und setzt eine angefangene Aufgabe fort.
 
-## Webseiten und Apps entwerfen
+## Webseiten, Apps und Canvas entwerfen
 
-Im Bereich „Design“ entwirft das Modell eine Webseite oder eine klickbare App-Oberfläche, und du siehst sie daneben:
+Im Bereich „Design“ entwirft das Modell eine Webseite, eine klickbare App-Oberfläche oder eine Canvas (Plakat, Kachel, Folie in fester Größe), und du siehst sie daneben:
 
 1. Art, Titel und Zweck angeben, auf Wunsch ein Bild als Vorlage. Der erste Entwurf dauert zwei bis vier Minuten.
    Fehlen Angaben wie Ort oder Termin, setzt das Modell Beispiele ein und nennt sie: vor dem Veröffentlichen ersetzen.
 2. Unter „Bearbeiten“ ein Element anklicken und schreiben, was sich daran ändern soll. Der Rest bleibt, wie er ist.
    Mit den Pfeiltasten wechselst du das Element, `Esc` wählt das umgebende.
 3. Unter „Ansehen“ reagieren Knöpfe und Navigation, dazu Handy, Tablet, Desktop oder eine eigene Breite.
+
+Unter „Bearbeiten“ geht vieles auch ohne Modell, sofort und auch während der Agent an etwas anderem arbeitet:
+
+- Doppelklick auf Text: direkt tippen. `Enter` übernimmt, `Esc` verwirft.
+- Ziehen: Element zwischen seine Nachbarn schieben, auf einer Canvas frei legen (rastet an Kanten und Mitten ein, `Alt` schaltet das ab).
+- Griffe am Rand: Breite ändern, bei Bildern und auf einer Canvas auch die Höhe.
+- Rechts daneben: Text, Farben, Schrift, Abstände, Ecken. Bei Webseiten und Apps gelten sie für alle Breiten.
+- `Strg+D` dupliziert, `Entf` löscht, `Alt+Pfeil` verschiebt, `Strg+Z` und `Strg+Y` nehmen zurück und wiederholen.
+
+Eine Canvas lässt sich auch leer beginnen und mit Text, Rechteck und Kreis selbst füllen. Ihr PNG hat genau die gewählte Größe.
+Handänderungen werden zur Fassung, sobald das Modell den nächsten Auftrag bekommt oder du den Entwurf schließt. Zurücknehmen geht nur, solange er offen ist.
 
 Jeder Auftrag ergibt eine Fassung. Eine alte zurückzuholen legt eine neue an und löscht nichts. Gespeichert wird als HTML oder als PNG
 in voller Höhe; für das PNG braucht es Chrome, Edge oder Chromium.

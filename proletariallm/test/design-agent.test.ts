@@ -117,3 +117,21 @@ test("Erfundene Angaben soll das Modell nennen, Kontakte nur mit Beispieladresse
   expect(prompt).toContain("example.org");
   expect(prompt).toContain("zu ersetzen");
 });
+
+test("Canvas: Regeln nennen die Größe, und ohne die feste Fläche wird nichts geschrieben", async () => {
+  const cwd = await tempDir();
+  const store = createDesignStore(cwd);
+  const size = { width: 1080, height: 1080 };
+  const { name } = await store.create({ title: "Kachel", kind: "canvas", purpose: "x", size });
+  const prompt = designSystemPrompt("canvas", "27.12.2026", size);
+  for (const text of ["1080", "data-flaeche", "position:absolute", "Canvas"]) expect(prompt).toContain(text);
+  expect(prompt).not.toContain("Ab 390 px");
+  const tools = new Map(designTools(store, name, size).map((t) => [t.name, t]));
+  const write = (html: string) => tools.get("design_write")!.execute({ html }, ctx(cwd));
+  expect(await write(page("<main>x</main>"))).toMatchObject({ status: "failed", content: expect.stringContaining("data-flaeche") });
+  expect((await write(page(`<main data-flaeche style="width:500px;height:1080px">x</main>`))).status).toBe("failed");
+  expect(await store.read(name)).toBe("");
+  expect((await write(page(`<main data-flaeche style="position: relative; width: 1080px; height: 1080px">x</main>`))).status).toBe("completed");
+  const edit = await tools.get("design_edit")!.execute({ edits: [{ old_string: "width: 1080px", new_string: "width: 90px" }] }, ctx(cwd));
+  expect(edit.status).toBe("failed");
+});

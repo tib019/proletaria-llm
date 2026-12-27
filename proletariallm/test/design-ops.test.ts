@@ -78,3 +78,10 @@ test("aus dem Rahmen gilt nur, was genau der Form entspricht", () => {
   for (const bad of [style({ color: "red;background:url(//x)" }), style({ color: "red" }), style({ position: "fixed" }), style({ width: 1e9 }), style({ width: "5px" }), style({ width: 1.5 }), style({ width: Number.NaN }), style({}), style(null), style({ "font-size": 2 }), style({ "text-align": "expression(1)" }), style({ __proto__: null, constructor: 1 }),
     { op: "delete", id: "1 2" }, { op: "delete", id: 1 }, { op: "text", id: "1", part: -1, text: "x" }, { op: "text", id: "1", part: 0, text: "x".repeat(5001) }, { op: "move", id: "1", next: "2", side: "in" }, { op: "add", shape: "script", left: 0, top: 0 }, { op: "run" }, null, "x"]) expect(parseOp(bad)).toBeUndefined();
 });
+
+test("auf der Fläche liegt nichts genau übereinander: Kopien und Neues rücken weiter", () => {
+  const area = page(`<main data-flaeche data-d="1" style="position:relative;width:900px;height:900px"><p data-d="2" style="position:absolute;left:10px;top:30px">x</p></main>`);
+  expect(applyOp(area, { op: "duplicate", id: "2" })).toMatch(/<p style="position:absolute;left:30px;top:50px">x<\/p>/);
+  const once = applyOp(area, { op: "add", shape: "rechteck", left: 100, top: 100 });
+  expect(applyOp(once, { op: "add", shape: "kreis", left: 100, top: 100 })).toContain("left:120px;top:120px");
+});

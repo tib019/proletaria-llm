@@ -329,21 +329,25 @@ export class UiHub {
     this.emit({ type: "design", design: { ...design, running: false, revision: (this.revision += 1), history: this.deps.design.history() } });
   }
 
-  private async createDesign({ title, kind, purpose, audience, tone, images: uploads = [] }: Extract<ClientMessage, { type: "design_create" }>): Promise<void> {
-    this.assertDesignTurn();
+  private async createDesign({ title, kind, purpose, audience, tone, size, blank = false, images: uploads = [] }: Extract<ClientMessage, { type: "design_create" }>): Promise<void> {
+    await this.handsDone();
+    const empty = blank === true && kind === "canvas";
+    // Leer beginnen braucht kein Modell
+    if (empty) this.assertDesignFree(); else this.assertDesignTurn();
     const [name, goal] = [title.trim(), purpose.trim()];
-    if (kind !== "webseite" && kind !== "app") throw new Error("Unbekannte Art.");
-    if (!name || !goal) throw new Error("Titel und Zweck werden gebraucht.");
+    if (kind !== "webseite" && kind !== "app" && kind !== "canvas") throw new Error("Unbekannte Art.");
+    if (!name || (!goal && !empty)) throw new Error("Titel und Zweck werden gebraucht.");
     if (name.length > MAX_DESIGN_TITLE || goal.length > MAX_DESIGN_PURPOSE) throw new Error(`Höchstens ${MAX_DESIGN_TITLE} Zeichen für den Titel und ${MAX_DESIGN_PURPOSE} für den Zweck.`);
     // Erst die Bilder: Scheitert eines, soll kein leerer Entwurf zurückbleiben
-    const images = await this.saveImages("", uploads);
-    this.assertIdle();
+    const images = empty ? [] : await this.saveImages("", uploads);
+    if (empty) this.assertDesignFree(); else this.assertIdle();
     this.switching = true;
     let created: string;
-    try { created = await this.deps.design.create({ title: name, kind, purpose: goal }); await this.loadDesign(created); }
+    try { created = await this.deps.design.create({ title: name, kind, purpose: goal, size, blank: empty }); await this.loadDesign(created); }
     finally { this.switching = false; }
+    if (empty) return;
     const text = [
-      `Entwirf ${kind === "app" ? "die App" : "die Webseite"} „${name}“.`, `Zweck: ${goal}`,
+      `Entwirf ${{ app: "die App", webseite: "die Webseite", canvas: "die Canvas" }[kind]} „${name}“.`, `Zweck: ${goal}`,
       audience.trim() && `Für wen: ${audience.trim()}`, tone.trim() && `Ton: ${tone.trim()}`, images.length > 0 && "Vorlage: siehe Bild."
     ].filter(Boolean).join("\n");
     void this.runDesign(created, { text, images });

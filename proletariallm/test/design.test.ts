@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import { assignIds, createDesignStore, elementSource, slug, stripIds } from "@/core/design";
+import { assignIds, blankCanvas, createDesignStore, elementSource, slug, stripIds } from "@/core/design";
 import { tempDir } from "./helpers";
 
 const page = (body: string) => `<!doctype html><html lang="de"><head><title>T</title></head><body>${body}</body></html>`;
@@ -116,4 +116,19 @@ test("zwei Programme am selben Ordner überschreiben sich keine Fassung", async 
   }
   const all = (await Promise.all((await store.versions("mein-kreis")).map((v) => store.read("mein-kreis", v)))).join();
   for (let i = 0; i < 5; i += 1) expect(all).toContain(`>${i} später<`);
+});
+
+test("Canvas: Größe gehört dazu und wird geprüft, alte Entwürfe bleiben lesbar", async () => {
+  const { cwd, store } = await setup();
+  const size = { width: 1080, height: 1350 };
+  const { name } = await store.create({ title: "Plakat", kind: "canvas", purpose: "", size });
+  expect(await store.meta(name)).toMatchObject({ kind: "canvas", size });
+  for (const bad of [undefined, { width: 63, height: 100 }, { width: 100, height: 4001 }, { width: 100.5, height: 100 }]) await expect(store.create({ title: "x", kind: "canvas", purpose: "", size: bad })).rejects.toThrow("Größe");
+  await store.write(name, blankCanvas("Tom & <b>", size));
+  expect(await store.read(name)).toMatch(/<title>Tom &amp; &lt;b&gt;<\/title>[\s\S]*<main data-flaeche style="position:relative;width:1080px;height:1350px;[^"]*" data-d="1">\s*<\/main>/);
+  await store.create(input);
+  expect((await store.meta("mein-kreis"))).not.toHaveProperty("size");
+  // Unbekannte Art oder fehlende Größe: erscheint nicht in der Liste
+  await Bun.write(join(cwd, "design", "plakat", "design.json"), JSON.stringify({ title: "Plakat", kind: "canvas" }));
+  expect((await store.list()).map((d) => d.name)).toEqual(["mein-kreis"]);
 });

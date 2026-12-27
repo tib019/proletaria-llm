@@ -3,9 +3,10 @@ import { createToolRegistry } from "@/runtime/tools";
 import type { HookEngine } from "@/runtime/hooks";
 import type { ImageRef } from "@/shared/types";
 import { elementSource } from "./ids";
-import type { DesignKind, DesignStore } from "./store";
+import type { CanvasSize, DesignKind, DesignStore } from "./store";
 import { designTools } from "./tools";
 
+const RESPONSIVE = "- Ab 390 px Breite ohne seitliches Rollen, Bedienflächen mindestens 44 px hoch.\n";
 const RULES = `Du bist Gestalter und entwirfst im Gespräch genau einen Entwurf. Antworte auf Deutsch in ein bis drei kurzen Sätzen; den Quelltext nie in die Antwort schreiben.
 
 Arbeitsweise
@@ -24,8 +25,7 @@ Gestaltung
 - Höchstens zwei Schriftfamilien, Schriftgrößen nur aus 14, 16, 20, 28, 40, 56 px. Fließtext mindestens 16 px, Zeilen höchstens 70 Zeichen.
 - Abstände in Vielfachen von 4 px, zusammengehörende Dinge enger als fremde.
 - Eine Akzentfarbe, sparsam eingesetzt. Kontrast von Text mindestens 4,5:1. Keine beliebigen Verläufe, keine Emojis als Symbole.
-- Ab 390 px Breite ohne seitliches Rollen, Bedienflächen mindestens 44 px hoch.
-- Konkrete, glaubwürdige Inhalte zum Zweck statt Platzhalter. Erfinde keine Zitate, Kundenstimmen oder Zahlen als Tatsache.
+${RESPONSIVE}- Konkrete, glaubwürdige Inhalte zum Zweck statt Platzhalter. Erfinde keine Zitate, Kundenstimmen oder Zahlen als Tatsache.
 - Fehlen Ort, Termin, Namen oder Kontakt, setze Beispiele ein, bei E-Mail und Web immer unter example.org. Nenne in der Antwort jedes erfundene Beispiel: „Noch zu ersetzen: …“.`;
 
 const APP = `
@@ -34,8 +34,18 @@ App
 - Alle Ansichten in dieser einen Datei als <section data-ansicht="name">, genau eine sichtbar, die übrigen mit hidden.
 - Umschalten mit einem kleinen Skript und echten Knöpfen; der aktive Punkt der Navigation trägt aria-current="page".`;
 
-export function designSystemPrompt(kind: DesignKind, today: string): string {
-  return `${RULES}${kind === "app" ? APP : ""}\n\nHeute ist der ${today}. Art des Entwurfs: ${kind === "app" ? "App-Oberfläche" : "Webseite"}.`;
+const canvasRules = ({ width, height }: CanvasSize) => `
+
+Canvas
+- Eine feste Fläche von ${width} × ${height} px, zum Beispiel ein Plakat oder eine Kachel. Keine Skripte, body ohne Außenabstand.
+- Alles liegt in genau einem <main data-flaeche style="position:relative;width:${width}px;height:${height}px;overflow:hidden">.
+- Jedes Element ist ein direktes Kind davon mit style="position:absolute;left:…px;top:…px", Texte zusätzlich mit width in px. Keine Hüllen um mehrere Elemente.
+- Nichts ragt über den Rand, Texte überdecken sich nicht. Rand rundum mindestens ${Math.round(Math.min(width, height) / 20)} px.
+- Schriftgrößen passend zur Fläche: Hauptaussage etwa ${Math.round(Math.min(width, height) / 9)} px, kleinster Text mindestens ${Math.max(14, Math.round(Math.min(width, height) / 45))} px. Die feste Reihe oben gilt hier nicht.`;
+
+export function designSystemPrompt(kind: DesignKind, today: string, size?: CanvasSize): string {
+  const rules = size ? RULES.replace(RESPONSIVE, "") : RULES;
+  return `${rules}${kind === "app" ? APP : size ? canvasRules(size) : ""}\n\nHeute ist der ${today}. Art des Entwurfs: ${{ app: "App-Oberfläche", webseite: "Webseite", canvas: "Canvas" }[kind]}.`;
 }
 
 export function designPrompt(text: string, selected?: { id: string; source: string }): string {
@@ -64,13 +74,13 @@ export interface DesignTurn extends Pick<AgentExecutionContext, "provider" | "ap
 
 /** Ein Auftrag am Entwurf. Das Gespräch steht in sessionStore, getrennt von den Sitzungen des Agenten. */
 export async function runDesignTurn({ store, name, text, selected, attached, toolHooks, today, ...context }: DesignTurn): Promise<AgentTurnResult> {
-  const { kind } = await store.meta(name);
+  const { kind, size } = await store.meta(name);
   const source = selected === undefined ? undefined : elementSource(await store.read(name), selected);
   if (selected !== undefined && source === undefined) throw new Error("Das gewählte Element gibt es nicht mehr.");
   const engine = new QueryEngine({
     ...context,
-    toolRegistry: createToolRegistry(designTools(store, name), { hooks: toolHooks }),
-    systemPrompt: designSystemPrompt(kind, today ?? new Date().toLocaleDateString("de-DE")),
+    toolRegistry: createToolRegistry(designTools(store, name, size), { hooks: toolHooks }),
+    systemPrompt: designSystemPrompt(kind, today ?? new Date().toLocaleDateString("de-DE"), size),
     maxTurns: 20,
     // Ohne die Erinnerungen des Hauptagenten, die auf Dateiwerkzeuge zielen
     isSubagent: true,

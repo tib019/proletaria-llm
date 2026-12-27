@@ -13,6 +13,7 @@ type Send = (message: ClientMessage) => void;
 /** Vom Server abgelehnt; n steigt, damit dieselbe Ablehnung zweimal wirkt */
 export interface Refusal { message: string; text?: string; images?: UiUpload[]; n: number }
 
+const SHAPES = [["text", "Text", 80, 46], ["rechteck", "Rechteck", 240, 240], ["kreis", "Kreis", 240, 240]] as const;
 const WIDTHS = [["Handy", 390], ["Tablet", 768], ["Desktop", 1280]] as const;
 const MIN_WIDTH = 320;
 const MAX_WIDTH = 1920;
@@ -44,7 +45,7 @@ function Start({ state, send, locked, vision, problem }: { state: UiState; send:
         <div className="plan-list">
           {designs?.map((d) => (
             <button key={d.name} onClick={() => send({ type: "design_open", name: d.name })}>
-              <span className="name">{d.title}<small>{d.kind === "app" ? "App" : "Webseite"} · {formatDate(d.updatedAt)}</small></span>
+              <span className="name">{d.title}<small>{{ app: "App", webseite: "Webseite", canvas: "Canvas" }[d.kind]} · {formatDate(d.updatedAt)}</small></span>
               <span className="value">{d.versions === 1 ? "1 Fassung" : `${d.versions} Fassungen`}</span>
             </button>
           ))}
@@ -81,7 +82,7 @@ async function download(design: UiDesign, format: "html" | "png", width: number)
 function Workspace({ state, design, send, online, vision, refusal, locked }: { state: UiState; design: UiDesign; send: Send; online?: boolean; vision?: boolean; refusal?: Refusal; locked?: string }) {
   const [tab, setTab] = useState<"talk" | "preview">("preview");
   const [mode, setMode] = useState<Mode>("bearbeiten");
-  const [width, setWidth] = useState<number>(design.kind === "app" ? 390 : 1280);
+  const [width, setWidth] = useState<number>(design.size?.width ?? (design.kind === "app" ? 390 : 1280));
   const [version, setVersion] = useState<number | null>(null);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [exporting, setExporting] = useState<"html" | "png">();
@@ -99,7 +100,8 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
   const control = useRef<((command: CanvasCommand) => void) | null>(null);
   const byHand = (op: unknown) => { setProblem(""); send({ type: "design_edit_by_hand", name: design.name, op }); };
   const step = (direction: "undo" | "redo") => { if (design.history[direction] && !design.running) send({ type: "design_step_by_hand", name: design.name, direction }); };
-  const free = false;
+  const { size } = design;
+  const free = size !== undefined;
 
   useEffect(() => { setVersion(null); }, [design.revision]);
   const revision = useRef(design.revision);
@@ -162,10 +164,17 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
             <button aria-pressed={shown === "bearbeiten"} disabled={old} onClick={() => setMode("bearbeiten")} title="Elemente anklicken und ändern lassen">Bearbeiten</button>
             <button aria-pressed={shown === "ansehen"} onClick={() => setMode("ansehen")} title="Knöpfe und Navigation reagieren">Ansehen</button>
           </div>
+          {size ? <>
+            <span className="hint size">{size.width} × {size.height}</span>
+            {shown === "bearbeiten" && <div className="segments" role="group" aria-label="Einfügen">
+              {SHAPES.map(([shape, name, w, h]) => <button key={shape} disabled={design.running || !page.html} title={`${name} einfügen`} onClick={() => byHand({ op: "add", shape, left: Math.max(0, Math.round((size.width - w) / 2)), top: Math.max(0, Math.round((size.height - h) / 2)) })}>{name}</button>)}
+            </div>}
+          </> : <>
           <div className="segments" role="group" aria-label="Breite">
             {WIDTHS.map(([name, value]) => <button key={name} aria-pressed={width === value} onClick={() => setWidth(value)} title={`${value} Pixel`}>{name}</button>)}
           </div>
           <WidthField width={width} onChange={setWidth} />
+          </>}
           {shown === "bearbeiten" && views.length > 1 && (
             <select className="part" aria-label="Ansicht" title="Welche Ansicht der App du bearbeitest" value={part !== null && views.includes(part) ? part : views[0]} onChange={(e) => setPart(e.target.value)}>
               {views.map((name) => <option key={name}>{name}</option>)}
@@ -187,7 +196,7 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
         {(problem || failed) && <p className="notice error design-problem" role="alert">{problem || failed}</p>}
         <div className="design-canvas">
           {page.html || design.versions.length > 0
-            ? <DesignPreview design={design} page={page} width={width} free={free} selected={selected} onSelect={select} view={part} onViews={setViews} onOp={byHand} onStep={step} control={control} />
+            ? <DesignPreview design={design} page={page} width={width} fixed={size?.height} free={free} selected={selected} onSelect={select} view={part} onViews={setViews} onOp={byHand} onStep={step} control={control} />
             : <p className="hint blank">{design.running ? "Der erste Entwurf dauert zwei bis vier Minuten." : "Noch leer. Beschreibe im Gespräch, was entstehen soll."}</p>}
           {design.running && <p className="cover" role="status"><span><span className="pulse" />Wird geändert …</span></p>}
         </div>

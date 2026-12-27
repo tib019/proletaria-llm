@@ -2,12 +2,14 @@ import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "nod
 import { join, sep } from "node:path";
 import { assignIds, lastId } from "./ids";
 
-export type DesignKind = "webseite" | "app";
-export interface DesignMeta { name: string; title: string; kind: DesignKind; purpose: string; createdAt: string }
+/** canvas: eine feste Fläche, auf der alles frei liegt */
+export type DesignKind = "webseite" | "app" | "canvas";
+export interface CanvasSize { width: number; height: number }
+export interface DesignMeta { name: string; title: string; kind: DesignKind; purpose: string; createdAt: string; size?: CanvasSize }
 export interface DesignSummary extends DesignMeta { updatedAt: string; versions: number }
 
 export interface DesignStore {
-  create(input: { title: string; kind: DesignKind; purpose: string }): Promise<DesignMeta>;
+  create(input: { title: string; kind: DesignKind; purpose: string; size?: CanvasSize }): Promise<DesignMeta>;
   /** neueste zuerst, unlesbare fehlen */
   list(): Promise<DesignSummary[]>;
   meta(name: string): Promise<DesignMeta>;
@@ -33,6 +35,27 @@ export function slug(title: string): string {
     .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, MAX_SLUG).replace(/-+$/, "");
   return DEVICE.test(plain) ? `entwurf-${plain}` : plain || "entwurf";
+}
+
+const side = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 64 && value <= 4000;
+const isSize = (size: unknown): size is CanvasSize => typeof size === "object" && size !== null && side((size as CanvasSize).width) && side((size as CanvasSize).height);
+
+export function blankCanvas(title: string, { width, height }: CanvasSize): string {
+  const text = title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return `<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${text}</title>
+<style>body{margin:0;font-family:system-ui,sans-serif}</style>
+</head>
+<body>
+<main data-flaeche style="position:relative;width:${width}px;height:${height}px;overflow:hidden;background:#ffffff">
+</main>
+</body>
+</html>
+`;
 }
 
 const versionFile = (version: number) => `${String(version).padStart(3, "0")}.html`;
@@ -86,13 +109,14 @@ export function createDesignStore(cwd: string): DesignStore {
   }
 
   async function readMeta(dir: string, name: string): Promise<DesignMeta> {
-    const { title, kind, purpose, createdAt } = JSON.parse(await readInside(dir, "design.json")) as Partial<DesignMeta>;
-    if (typeof title !== "string" || (kind !== "webseite" && kind !== "app")) throw new Error("design.json ist unlesbar.");
-    return { name, title, kind, purpose: typeof purpose === "string" ? purpose : "", createdAt: typeof createdAt === "string" ? createdAt : "" };
+    const { title, kind, purpose, createdAt, size } = JSON.parse(await readInside(dir, "design.json")) as Partial<DesignMeta>;
+    if (typeof title !== "string" || (kind !== "webseite" && kind !== "app" && !(kind === "canvas" && isSize(size)))) throw new Error("design.json ist unlesbar.");
+    return { name, title, kind, purpose: typeof purpose === "string" ? purpose : "", createdAt: typeof createdAt === "string" ? createdAt : "", ...(kind === "canvas" && size ? { size: { width: size.width, height: size.height } } : {}) };
   }
 
   const store: DesignStore = {
-    async create({ title, kind, purpose }) {
+    async create({ title, kind, purpose, size }) {
+      if (kind === "canvas" && !isSize(size)) throw new Error("Die Größe braucht 64 bis 4000 Pixel je Seite.");
       await mkdir(root, { recursive: true });
       const parent = await realRoot();
       const base = slug(title);
@@ -100,7 +124,7 @@ export function createDesignStore(cwd: string): DesignStore {
         const name = i === 1 ? base : `${base}-${i}`;
         try { await mkdir(join(parent, name)); }
         catch (error) { if (code(error) === "EEXIST") continue; throw error; }
-        const meta: DesignMeta = { name, title, kind, purpose, createdAt: new Date().toISOString() };
+        const meta: DesignMeta = { name, title, kind, purpose, createdAt: new Date().toISOString(), ...(kind === "canvas" ? { size } : {}) };
         await replaceFile(join(parent, name, "design.json"), `${JSON.stringify(meta, null, 2)}\n`);
         return meta;
       }

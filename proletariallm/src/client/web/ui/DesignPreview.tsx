@@ -56,16 +56,17 @@ export function canvasMessage(data: unknown): FrameMessage | undefined {
   }
 }
 
-/** Passt die gewählte Breite nicht hin, wird verkleinert gezeigt statt umgebrochen. */
-export function fitFrame(space: { width: number; height: number }, width: number): { scale: number; height: number } {
-  const scale = space.width > 0 ? Math.min(1, space.width / width) : 1;
-  return { scale, height: Math.round(space.height / scale) };
+/** Passt die gewählte Breite nicht hin, wird verkleinert gezeigt statt umgebrochen. fixed: feste Höhe, die ganz zu sehen sein soll */
+export function fitFrame(space: { width: number; height: number }, width: number, fixed?: number): { scale: number; height: number } {
+  const across = space.width > 0 ? Math.min(1, space.width / width) : 1;
+  if (fixed === undefined) return { scale: across, height: Math.round(space.height / across) };
+  return { scale: space.height > 0 ? Math.min(across, space.height / fixed) : across, height: fixed };
 }
 
 interface Frame extends Page { key: number }
 
-export function DesignPreview({ design, page, width, free = false, selected, onSelect, view = null, onViews, onOp, onStep, control }: {
-  design: Pick<UiDesign, "title" | "running">; page: Page; width: number; free?: boolean; selected: Selection | null; onSelect: (selection: Selection | null) => void;
+export function DesignPreview({ design, page, width, fixed, free = false, selected, onSelect, view = null, onViews, onOp, onStep, control }: {
+  design: Pick<UiDesign, "title" | "running">; page: Page; width: number; /** feste Höhe einer Canvas */ fixed?: number; free?: boolean; selected: Selection | null; onSelect: (selection: Selection | null) => void;
   /** Ansicht einer App, die beim Bearbeiten zu sehen ist */
   view?: string | null; onViews?: (views: string[]) => void;
   onOp?: (op: unknown) => void; onStep?: (direction: "undo" | "redo") => void;
@@ -79,7 +80,7 @@ export function DesignPreview({ design, page, width, free = false, selected, onS
   const [frames, setFrames] = useState<Frame[]>([{ ...page, key: 0 }]);
   const count = useRef(0);
   const refocus = useRef(false);
-  const { scale, height } = fitFrame(space, width);
+  const { scale, height } = fitFrame(space, width, fixed);
   const last = useRef({ top: 0, selected, onSelect, view, onViews, onOp, onStep, scale, free, frames, running: design.running });
   last.current = { top: last.current.top, selected, onSelect, view, onViews, onOp, onStep, scale, free, frames, running: design.running };
 
@@ -157,7 +158,7 @@ export function DesignPreview({ design, page, width, free = false, selected, onS
           key={frame.key} ref={(el) => { if (el) elements.current.set(frame.key, el); else elements.current.delete(frame.key); }}
           title={frame === shown ? `Vorschau: ${design.title}` : "Vorschau lädt"} aria-hidden={frame !== shown || undefined} sandbox="allow-scripts" srcDoc={frame.html} inert={design.running || frame !== shown}
           onLoad={() => { if (frame.mode === "ansehen") swap(frame.key); }}
-          style={{ width, height, scale: scale < 1 ? String(scale) : undefined, left: Math.max(0, (space.width - width * scale) / 2), zIndex: frame === shown ? 1 : 0 }}
+          style={{ width, height, scale: scale < 1 ? String(scale) : undefined, left: Math.max(0, (space.width - width * scale) / 2), top: fixed === undefined ? 0 : Math.max(0, (space.height - height * scale) / 2), zIndex: frame === shown ? 1 : 0 }}
         />
       ))}
     </div>

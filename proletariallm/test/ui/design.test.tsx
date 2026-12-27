@@ -117,3 +117,16 @@ test("Rückgängig und Wiederholen gehen nur, wenn es etwas gibt", () => {
   expect([off(html, "Rückgängig"), off(html, "Wiederholen")]).toEqual([false, true]);
   expect(off(view(state({ running: true, design: { ...design, running: true, history: { undo: true, redo: true } } })), "Rückgängig")).toBe(true);
 });
+
+test("Canvas: feste Größe statt Breiten, Elemente zum Einfügen, leer beginnen geht auch gesperrt", () => {
+  const canvas = view(state({ design: { ...design, kind: "canvas", size: { width: 1080, height: 1350 } } }));
+  for (const text of ["Rechteck", "Kreis", "1080 × 1350"]) expect(canvas).toContain(text);
+  for (const text of ["Handy", "Breite in Pixeln"]) expect(canvas).not.toContain(text);
+  expect(view(state())).not.toContain("Rechteck");
+  expect(fitFrame({ width: 540, height: 500 }, 1080, 2000)).toEqual({ scale: 0.25, height: 2000 });
+  const input = { kind: "canvas" as const, title: "P", purpose: "", audience: "", tone: "", size: { width: 1080, height: 1080 } };
+  expect(designRequest(input, [])).toBeUndefined();
+  expect(designRequest(input, [], true)).toMatchObject({ type: "design_create", kind: "canvas", blank: true, size: { width: 1080, height: 1080 } });
+  expect(designRequest({ ...input, size: { width: 10, height: 1080 } }, [], true)).toBeUndefined();
+  expect(designRequest({ ...input, kind: "webseite" }, [], true)).toBeUndefined();
+});

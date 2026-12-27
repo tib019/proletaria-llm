@@ -7,8 +7,8 @@ const VIEW_HEIGHT = 844;
 const SETTLE_MS = 400;
 const ADDRESS = "http://entwurf.invalid/";
 
-/** Der ganze Entwurf als Bild. Die Seite kommt aus dem Speicher, jede andere Anfrage wird abgebrochen. */
-export async function capturePng(html: string, width: number): Promise<Buffer> {
+/** Der ganze Entwurf als Bild; bei einer Canvas genau ihre Fläche. Die Seite kommt aus dem Speicher, jede andere Anfrage wird abgebrochen. */
+export async function capturePng(html: string, width: number, fixed?: number): Promise<Buffer> {
   const page = await openPage(width, VIEW_HEIGHT, { offline: true });
   try {
     let served = false;
@@ -27,7 +27,7 @@ export async function capturePng(html: string, width: number): Promise<Buffer> {
     await page.goto(ADDRESS);
     await Bun.sleep(SETTLE_MS);
     const { cssContentSize } = await page.send<{ cssContentSize: { height: number } }>("Page.getLayoutMetrics");
-    const height = Math.max(1, Math.ceil(cssContentSize.height));
+    const height = fixed ?? Math.max(1, Math.ceil(cssContentSize.height));
     if (height > MAX_HEIGHT) throw new Error("Der Entwurf ist zu lang für ein Bild.");
     const { data } = await page.send<{ data: string }>("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } });
     return Buffer.from(data, "base64");

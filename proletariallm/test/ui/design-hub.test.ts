@@ -7,6 +7,7 @@ import { startUiServer } from "@/client/web/server";
 import type { UiEvent } from "@/client/web/state";
 import { createAppRuntime, shutdownRuntime, type AppRuntime } from "@/core/app/runtime";
 import type { ProviderAdapter, ProviderRequest, ProviderStreamEvent } from "@/provider/core/contracts";
+import { findBrowser } from "@/runtime/documents/render";
 import { tempDir } from "../helpers";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
@@ -274,3 +275,24 @@ test("Handgriffe gehen, während der Agent etwas anderes tut, aber nicht währen
   await expect(hub.handle(text("1", "Drei"))).rejects.toThrow("gerade geändert");
   await Bun.sleep(50); release(); await idle(hub);
 });
+
+const poster = { ...create, title: "Plakat", kind: "canvas" as const, purpose: "", size: { width: 1080, height: 1350 }, blank: true };
+test("Canvas leer beginnen: ohne Modell, auch während der Agent arbeitet; Neues, Kopie, PNG in genauer Größe", async () => {
+  let release = () => {};
+  const { cwd, hub, requests } = await setup([async () => { await new Promise<void>((done) => { release = done; }); return say; }]);
+  await hub.handle({ type: "send", text: "hallo" });
+  for (let i = 0; i < 100 && requests.length === 0; i += 1) await Bun.sleep(5);
+  await hub.handle(poster);
+  expect(hub.snapshot().design).toMatchObject({ name: "plakat", kind: "canvas", size: { width: 1080, height: 1350 }, running: false, versions: [1] });
+  await hub.handle({ type: "design_edit_by_hand", name: "plakat", op: { op: "add", shape: "kreis", left: 420, top: 555 } });
+  expect(await Bun.file(join(cwd, "design", "plakat", "entwurf.html")).text()).toContain("border-radius:50%");
+  expect(requests).toHaveLength(1);
+  release(); await idle(hub);
+  await expect(hub.handle({ ...poster, size: undefined })).rejects.toThrow("Größe");
+  await expect(hub.handle({ ...poster, title: " " })).rejects.toThrow("Titel");
+  await expect(hub.handle({ ...poster, kind: "webseite", blank: true })).rejects.toThrow("Zweck");
+  if (!findBrowser()) return;
+  const { bytes } = await hub.design.export("plakat", "png", 390);
+  const head = Buffer.from(bytes as Uint8Array);
+  expect([head.readUInt32BE(16), head.readUInt32BE(20)]).toEqual([1080, 1350]);
+}, 30_000);

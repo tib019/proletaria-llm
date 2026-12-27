@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { AgentEventSink } from "@/core/agent/types";
 import type { AppRuntime } from "@/core/app/runtime";
-import { applyOp, buildPreview, capturePng, createDesignStore, exportHtml, elementSource, runDesignTurn, typedDesignText, type CanvasOp, type DesignKind, type DesignSummary, type PreviewMode } from "@/core/design";
+import { applyOp, blankCanvas, buildPreview, capturePng, createDesignStore, exportHtml, elementSource, runDesignTurn, typedDesignText, type CanvasOp, type CanvasSize, type DesignKind, type DesignSummary, type PreviewMode } from "@/core/design";
 import { createToolServices } from "@/runtime/tools";
 import { asSessionId, type ImageRef } from "@/shared/types";
 import { createSessionState, type SessionState } from "@/state/session";
@@ -10,7 +10,7 @@ import { createStore } from "@/state/store";
 import { itemsFromMessages } from "./history";
 import type { DesignHistory, UiItem } from "./state";
 
-export interface OpenDesign { name: string; title: string; kind: DesignKind; items: UiItem[]; versions: number[] }
+export interface OpenDesign { name: string; title: string; kind: DesignKind; size?: CanvasSize; items: UiItem[]; versions: number[] }
 export interface DesignExport { bytes: Uint8Array | string; type: string; file: string }
 
 const MAX_STEPS = 50;
@@ -22,7 +22,8 @@ interface Steps { undo: string[]; redo: string[]; now?: string; last?: { key: st
 /** Alles, was die Oberfläche mit Entwürfen tut. Das Gespräch zu jedem Entwurf liegt getrennt von den Sitzungen des Agenten. */
 export interface DesignDesk {
   list(): Promise<DesignSummary[]>;
-  create(input: { title: string; kind: DesignKind; purpose: string }): Promise<string>;
+  /** blank: gleich mit leerer Fläche */
+  create(input: { title: string; kind: DesignKind; purpose: string; size?: CanvasSize; blank?: boolean }): Promise<string>;
   open(name: string): Promise<OpenDesign>;
   has(name: string, id: string): Promise<boolean>;
   run(name: string, turn: { text: string; selected?: string; images: ImageRef[] }, events: AgentEventSink, signal: AbortSignal): Promise<void>;
@@ -58,17 +59,18 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
 
   return {
     list: () => store.list(),
-    async create(input) {
-      const { name } = await store.create(input);
+    async create({ blank, ...input }) {
+      const { name, size } = await store.create(input);
       // Wurde ein Entwurf gleichen Namens gelöscht, gehört sein Gespräch nicht zum neuen
       await rename(talkFile(name), `${talkFile(name)}.alt-${Date.now()}`).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+      if (blank && size) { await store.write(name, blankCanvas(input.title, size)); await store.saveVersion(name); }
       return name;
     },
     has: async (name, id) => elementSource(await store.read(name), id) !== undefined,
     async open(name) {
-      const { title, kind } = await store.meta(name);
+      const { title, kind, size } = await store.meta(name);
       const items = itemsFromMessages((await talk(name)).messages).map((item) => (item.kind === "user" ? { ...item, text: typedDesignText(item.text) } : item));
-      return { name, title, kind, items, versions: await store.versions(name) };
+      return { name, title, kind, ...(size ? { size } : {}), items, versions: await store.versions(name) };
     },
     async run(name, { text, selected, images }, events, signal) {
       await store.meta(name);
@@ -126,9 +128,10 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
     async export(name, format, width) {
       const html = await store.read(name);
       if (!html) throw new Error("Der Entwurf ist noch leer.");
+      const { size } = await store.meta(name);
       return format === "html"
         ? { bytes: exportHtml(html), type: "text/html; charset=utf-8", file: `${name}.html` }
-        : { bytes: await capturePng(html, width), type: "image/png", file: `${name}-${width}.png` };
+        : { bytes: await capturePng(html, size?.width ?? width, size?.height), type: "image/png", file: `${name}-${size?.width ?? width}.png` };
     }
   };
 }

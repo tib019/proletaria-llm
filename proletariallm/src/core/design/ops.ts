@@ -17,6 +17,7 @@ export type CanvasOp =
 const ID = /^[1-9]\d{0,8}$/;
 const MAX_TEXT = 5000;
 const MAX_PX = 4000;
+const SHIFT = 20;
 const px = (min: number, max = MAX_PX) => (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
 const oneOf = (...allowed: unknown[]) => (value: unknown) => allowed.includes(value);
 const color = (value: unknown) => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
@@ -165,13 +166,25 @@ function setStyle(html: string, id: string, set: StyleSet): string {
   }).transform(html);
 }
 
+/** Eine Kopie auf der Fläche liegt sonst unsichtbar genau auf dem Original */
+function shifted(source: string, id: string): string {
+  let style = "";
+  new HTMLRewriter().on(`[data-d="${id}"]`, { element(element) { style ||= element.getAttribute("style") ?? ""; } }).transform(source);
+  const now = new Map(declarations(decode(style)).map(([name, value]) => [name.toLowerCase(), /^-?[\d.]+px$/.test(value) ? Math.round(Number.parseFloat(value)) : undefined]));
+  const [left, top] = [now.get("left"), now.get("top")];
+  return left === undefined || top === undefined ? source : setStyle(source, id, { left: left + SHIFT, top: top + SHIFT });
+}
+
 /** Alles außerhalb der betroffenen Stelle bleibt Zeichen für Zeichen. Geht es nicht, kommt ein Error mit dem Grund. */
 export function applyOp(html: string, op: CanvasOp): string {
   const all = outline(html);
   if (op.op === "add") {
     const area = [...all.values()].find((range) => range.area);
     if (area?.to === undefined) throw new Error("Neue Elemente gibt es nur auf einer Canvas.");
-    return splice(html, area.to, area.to, `${SHAPES[op.shape].replace("Xpx", `${op.left}px`).replace("Ypx", `${op.top}px`)}\n`);
+    let { left, top } = op;
+    // Genau übereinander sähe man das Neue nicht
+    while (html.includes(`left:${left}px;top:${top}px`)) { left += SHIFT; top += SHIFT; }
+    return splice(html, area.to, area.to, `${SHAPES[op.shape].replace("Xpx", `${left}px`).replace("Ypx", `${top}px`)}\n`);
   }
   const whole = (id: string): Required<Range> => {
     const range = all.get(id);
@@ -210,6 +223,6 @@ export function applyOp(html: string, op: CanvasOp): string {
   const space = html.slice(0, target.start).match(/\s*$/)![0];
   if (op.op === "delete") return splice(html, target.start - (/^\s/.test(html.slice(target.end)) ? space.length : 0), target.end, "");
   // Kennungen vergibt die Ablage neu; doppelte id-Namen wären ungültig
-  const copy = new HTMLRewriter().on("*", { element(element) { for (const name of ["data-d", "id"]) if (element.hasAttribute(name)) element.removeAttribute(name); } }).transform(html.slice(target.start, target.end));
+  const copy = new HTMLRewriter().on("*", { element(element) { for (const name of ["data-d", "id"]) if (element.hasAttribute(name)) element.removeAttribute(name); } }).transform(target.parent !== null && all.get(target.parent)?.area ? shifted(html.slice(target.start, target.end), op.id) : html.slice(target.start, target.end));
   return splice(html, target.end, target.end, space + copy);
 }

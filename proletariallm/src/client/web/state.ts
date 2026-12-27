@@ -100,11 +100,14 @@ export interface UiJob {
 /** Was im Verlauf eines Agenten passieren kann */
 export type JobStep = Extract<UiEvent, { type: "text" | "reasoning" | "notice" | "tool_start" | "tool_end" }>;
 
+export type UiDesignKind = "webseite" | "app" | "canvas";
 /** Der offene Entwurf im Bereich Design */
 export interface UiDesign {
   name: string;
   title: string;
-  kind: "webseite" | "app";
+  kind: UiDesignKind;
+  /** nur bei canvas */
+  size?: { width: number; height: number };
   /** eigenes Gespräch, getrennt von der Sitzung */
   items: UiItem[];
   running: boolean;
@@ -115,7 +118,7 @@ export interface UiDesign {
   history: DesignHistory;
 }
 export interface DesignHistory { undo: boolean; redo: boolean }
-export interface DesignEntry { name: string; title: string; kind: "webseite" | "app"; purpose: string; updatedAt: string; versions: number }
+export interface DesignEntry { name: string; title: string; kind: UiDesignKind; purpose: string; updatedAt: string; versions: number }
 
 export interface UiState {
   items: UiItem[];
@@ -168,7 +171,8 @@ export type ClientMessage =
   /** digest: gestartet wird nur, was der Nutzer angesehen hat */
   | { type: "start_plan"; file: string; digest: string; range?: string }
   | { type: "analyze"; text: string; counter: boolean }
-  | { type: "design_create"; title: string; kind: "webseite" | "app"; purpose: string; audience: string; tone: string; images?: UiUpload[] }
+  /** blank: ohne Modell mit leerer Fläche beginnen, nur bei canvas */
+  | { type: "design_create"; title: string; kind: UiDesignKind; purpose: string; audience: string; tone: string; size?: { width: number; height: number }; blank?: boolean; images?: UiUpload[] }
   | { type: "design_open"; name: string }
   | { type: "design_close" }
   /** selected: Kennung des gewählten Elements */

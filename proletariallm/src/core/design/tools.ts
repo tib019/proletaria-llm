@@ -1,20 +1,26 @@
 import type { ToolDefinition } from "@/runtime/tools";
 import { fail, ok } from "@/runtime/tools/core/util";
-import type { DesignStore } from "./store";
+import type { CanvasSize, DesignStore } from "./store";
 
 const MAX_EDITS = 12;
 const MAX_HTML = 1_000_000;
 
-function incomplete(html: string): string | undefined {
+function incomplete(html: string, size?: CanvasSize): string | undefined {
   if (html.length > MAX_HTML) return "Der Entwurf ist größer als 1 MB.";
   if (!/<html[\s>]/i.test(html)) return "Es fehlt <html>. Gebraucht wird die vollständige Datei.";
   // Fehlt das Ende, wurde die Antwort meist am Token-Limit abgeschnitten
   if (!/<\/html\s*>/i.test(html)) return "Es fehlt </html>, die Datei ist unvollständig. Kürzer fassen und noch einmal ganz schreiben.";
+  if (size) {
+    let style: string | undefined;
+    new HTMLRewriter().on("[data-flaeche]", { element(element) { style ??= (element.getAttribute("style") ?? "").replace(/\s/g, ""); } }).transform(html);
+    const has = (name: string, value: number) => new RegExp(`(^|;)${name}:${value}px(;|$)`).test(style ?? "");
+    if (!has("width", size.width) || !has("height", size.height)) return `Gebraucht wird genau eine Fläche: <main data-flaeche style="position:relative;width:${size.width}px;height:${size.height}px;overflow:hidden">.`;
+  }
   return undefined;
 }
 
 /** Werkzeuge für genau einen Entwurf. Der Name steht fest, das Modell kann keine andere Datei nennen. */
-export function designTools(store: DesignStore, name: string): ToolDefinition[] {
+export function designTools(store: DesignStore, name: string, size?: CanvasSize): ToolDefinition[] {
   return [
     {
       name: "design_read",
@@ -37,7 +43,7 @@ export function designTools(store: DesignStore, name: string): ToolDefinition[] 
       },
       async execute(input) {
         if (typeof input.html !== "string") return fail("Parameter html fehlt.");
-        const problem = incomplete(input.html);
+        const problem = incomplete(input.html, size);
         if (problem) return fail(`${problem} Nichts geschrieben.`);
         if (input.replace_all_content !== true && (await store.read(name))) return fail("Es gibt schon einen Entwurf. Für Änderungen design_edit verwenden; nur für einen ganz neuen replace_all_content=true.");
         await store.write(name, input.html);
@@ -74,7 +80,7 @@ export function designTools(store: DesignStore, name: string): ToolDefinition[] 
           if (count > 1) return refuse(`passt ${count}-mal. Mehr Umgebung angeben.`);
           html = html.replace(search, () => replacement);
         }
-        const problem = incomplete(html);
+        const problem = incomplete(html, size);
         if (problem) return fail(`${problem} Nichts geändert.`);
         await store.write(name, html);
         return ok(`${edits.length} ${edits.length === 1 ? "Änderung" : "Änderungen"} geschrieben.`);
