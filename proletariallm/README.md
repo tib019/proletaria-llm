@@ -131,6 +131,22 @@ Mit der Oberfläche (`--ui`) stehen die Pläne des Ordners im Bereich „Pläne�
 
 Unterbrechen geht jederzeit mit `Strg+C`. Derselbe Befehl überspringt Fertiges und setzt eine angefangene Aufgabe fort.
 
+## Webseiten und Apps entwerfen
+
+Im Bereich „Design“ entwirft das Modell eine Webseite oder eine klickbare App-Oberfläche, und du siehst sie daneben:
+
+1. Art, Titel und Zweck angeben, auf Wunsch ein Bild als Vorlage. Der erste Entwurf dauert ein bis zwei Minuten.
+2. Unter „Bearbeiten“ ein Element anklicken und schreiben, was sich daran ändern soll. Der Rest bleibt, wie er ist.
+   Mit den Pfeiltasten wechselst du das Element, `Esc` wählt das umgebende.
+3. Unter „Ansehen“ reagieren Knöpfe und Navigation, dazu Handy, Tablet, Desktop oder eine eigene Breite.
+
+Jeder Auftrag ergibt eine Fassung. Eine alte zurückzuholen legt eine neue an und löscht nichts. Gespeichert wird als HTML oder als PNG
+in voller Höhe; für das PNG braucht es Chrome, Edge oder Chromium.
+
+Entwürfe liegen als eine HTML-Datei im Projekt unter `design/<name>/entwurf.html` und lassen sich dort auch von Hand ändern.
+Das Gespräch dazu steht in `.proletaria/design/`. Im Bereich „Design“ hat das Modell keine Shell und schreibt nur an diesem Entwurf.
+Entwürfe laufen abgeschottet: kein Netz, kein Zugriff auf die Oberfläche.
+
 ## Analyse mit anti-ki
 
 Ist [anti-ki](https://github.com/tib019/anti-ki) als MCP-Server eingetragen, prüft der Bereich „Analyse“ der Oberfläche Texte auf Narrative und zeigt Themen, Netzwerk, zeitnahe Cluster und Quellen des Archivs.
