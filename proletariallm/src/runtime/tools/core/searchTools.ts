@@ -5,6 +5,8 @@ import { fail, globToRegExp, ok, requireString, resolvePath, runProcess, truncat
 
 const SKIP_DIRS = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", ".proletaria", "dist", "build", ".next", ".cache"]);
 const MAX_RESULTS = 200;
+/** Eine Suche über die ganze Platte soll den Agenten nicht minutenlang aufhalten */
+const GLOB_LIMIT_MS = 20_000;
 
 let ripgrepAvailable: boolean | undefined;
 async function hasRipgrep(): Promise<boolean> {
@@ -15,7 +17,8 @@ async function hasRipgrep(): Promise<boolean> {
   return ripgrepAvailable;
 }
 
-async function* walk(root: string): AsyncGenerator<string> {
+/** Mit dirs kommen auch Ordner, erkennbar am Schrägstrich am Ende */
+async function* walk(root: string, dirs = false): AsyncGenerator<string> {
   // Auch eine einzelne Datei ist ein gültiger Suchort
   if ((await stat(root).catch(() => undefined))?.isFile()) { yield root; return; }
   let entries;
@@ -23,7 +26,9 @@ async function* walk(root: string): AsyncGenerator<string> {
   for (const entry of entries) {
     const full = join(root, entry.name);
     if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name)) yield* walk(full);
+      if (SKIP_DIRS.has(entry.name)) continue;
+      if (dirs) yield `${full}/`;
+      yield* walk(full, dirs);
     } else if (entry.isFile()) yield full;
   }
 }
@@ -35,7 +40,7 @@ function searchRoot(input: Record<string, unknown>, context: ToolInvocationConte
 
 export const globTool: ToolDefinition = {
   name: "glob",
-  description: "Findet Dateien per Glob-Muster (z. B. \"**/*.ts\", \"src/**/*.{py,md}\"). Ergebnis nach Änderungszeit sortiert, neueste zuerst.",
+  description: "Findet Dateien und Ordner per Glob-Muster (z. B. \"**/*.ts\", \"src/**/*.{py,md}\", \"*projektname*\"), auch in Unterordnern. Ordner stehen zuerst und enden auf /, Dateien nach Änderungszeit sortiert.",
   dangerLevel: "low",
   readOnly: true,
   inputSchema: {
@@ -48,18 +53,29 @@ export const globTool: ToolDefinition = {
     const pattern = requireString(input, "pattern");
     if (!pattern) return fail("Parameter pattern fehlt.");
     const root = searchRoot(input, context);
-    const re = globToRegExp(pattern.includes("/") || pattern.startsWith("**") ? pattern : `**/${pattern}`);
+    const exact = globToRegExp(pattern.includes("/") || pattern.startsWith("**") ? pattern : `**/${pattern}`);
+    // Windows unterscheidet bei Namen keine Groß- und Kleinschreibung
+    const re = process.platform === "win32" ? new RegExp(exact.source, "i") : exact;
+    if (!(await stat(root).catch(() => undefined))) return fail(`Pfad nicht gefunden: ${root}`);
+    // Bei „**/*“ und „src/*“ sind Dateien gemeint, bei einem Namen auch Ordner
+    const named = !/^\*+$/.test(pattern.split("/").at(-1) ?? "");
     const hits: Array<{ path: string; m: number }> = [];
-    for await (const file of walk(root)) {
-      if (re.test(relative(root, file).split("\\").join("/"))) {
+    const folders: string[] = [];
+    const end = Date.now() + GLOB_LIMIT_MS;
+    let partial = "";
+    for await (const file of walk(root, named)) {
+      if (Date.now() > end) { partial = `\n[Nach ${GLOB_LIMIT_MS / 1000} s abgebrochen, nicht alles durchsucht. Engeren path wählen]`; break; }
+      if (!re.test(relative(root, file).split("\\").join("/"))) continue;
+      if (file.endsWith("/")) folders.push(file);
+      else {
         hits.push({ path: file, m: (await stat(file)).mtimeMs });
         if (hits.length > 5000) break;
       }
     }
     hits.sort((a, b) => b.m - a.m);
-    if (hits.length === 0) return ok("Keine Treffer.");
-    const shown = hits.slice(0, MAX_RESULTS).map((h) => h.path);
-    return ok(shown.join("\n") + (hits.length > MAX_RESULTS ? `\n[${hits.length - MAX_RESULTS} weitere]` : ""));
+    const all = [...folders.sort((a, b) => a.length - b.length), ...hits.map((h) => h.path)];
+    if (all.length === 0) return ok(`Keine Treffer für ${pattern} unter ${root}.${partial}`);
+    return ok(all.slice(0, MAX_RESULTS).join("\n") + (all.length > MAX_RESULTS ? `\n[${all.length - MAX_RESULTS} weitere]` : "") + partial);
   }
 };
 
@@ -114,7 +130,7 @@ export const grepTool: ToolDefinition = {
       if (typeof input.type === "string") args.push("--type", input.type);
       args.push("--", pattern, root);
       const r = await runProcess("rg", args, { timeoutMs: 60_000 });
-      if (r.code === 1) return ok("Keine Treffer.");
+      if (r.code === 1) return ok(`Keine Treffer in den Dateien unter ${root}. Datei- und Ordnernamen findet glob.`);
       if (r.code !== 0) return fail(r.stderr || `rg Exit-Code ${r.code}`);
       const lines = r.stdout.trimEnd().split("\n");
       return ok(truncate(lines.slice(0, head).join("\n")) + (lines.length > head ? `\n[${lines.length - head} weitere Zeilen]` : ""));
@@ -141,7 +157,7 @@ export const grepTool: ToolDefinition = {
       }
       if (out.length >= head) break;
     }
-    return ok(out.length ? truncate(out.join("\n")) : "Keine Treffer.");
+    return ok(out.length ? truncate(out.join("\n")) : `Keine Treffer in den Dateien unter ${root}. Datei- und Ordnernamen findet glob.`);
   }
 };
 

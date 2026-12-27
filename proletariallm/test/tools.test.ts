@@ -101,6 +101,19 @@ describe("glob / grep / ls", () => {
     expect(r.content).not.toContain("b.ts");
   });
 
+  test("glob findet auch Ordner, sagt den Suchort und meldet falsche Pfade", async () => {
+    const dir = await tempDir();
+    await mkdir(join(dir, "tief/mein-projekt"), { recursive: true });
+    await writeFile(join(dir, "tief/mein-projekt/a.ts"), "");
+    const find = (input: Record<string, unknown>) => globTool.execute(input, ctx(dir));
+    expect((await find({ pattern: "mein-projekt" })).content).toBe(`${join(dir, "tief", "mein-projekt")}/`);
+    expect((await find({ pattern: "**/mein*" })).content).toContain("mein-projekt/");
+    expect((await find({ pattern: "**/*" })).content).toBe(join(dir, "tief", "mein-projekt", "a.ts"));
+    expect((await find({ pattern: "fehlt" })).content).toContain(dir);
+    expect((await find({ pattern: "*", path: "gibtsnicht" })).status).toBe("failed");
+    if (process.platform === "win32") expect((await find({ pattern: "Mein-Projekt" })).content).toContain("mein-projekt/");
+  });
+
   test("globToRegExp", () => {
     expect(globToRegExp("src/**/*.{ts,tsx}").test("src/a/b/c.tsx")).toBe(true);
     expect(globToRegExp("src/**/*.ts").test("src/c.ts")).toBe(true);
@@ -113,7 +126,7 @@ describe("glob / grep / ls", () => {
     const r = await grepTool.execute({ pattern: "def \\w+", output_mode: "content" }, ctx(dir));
     expect(r.content).toMatch(/2:def foo/);
     const none = await grepTool.execute({ pattern: "gibtsnicht" }, ctx(dir));
-    expect(none.content).toBe("Keine Treffer.");
+    expect(none.content).toContain("Keine Treffer");
   });
 
   test("ls zeigt Ordner mit /", async () => {

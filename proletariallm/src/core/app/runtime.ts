@@ -17,6 +17,7 @@ import {
   type ToolServices
 } from "@/runtime/tools";
 import { HookEngine, destructiveActionGuard } from "@/runtime/hooks";
+import { describeSelf } from "./self";
 import { killTree } from "@/runtime/tools/core/bashTool";
 import {
   createSkillLookup,
@@ -220,6 +221,7 @@ export async function createAppRuntime(
     agents: [{ name: "general-purpose", description: "Allgemeiner Agent für Recherche und Umsetzung" }, ...agents],
     isGitRepository: runtimeContext.isGitRepository,
     append: settings.appendSystemPrompt,
+    self: describeSelf(),
     voice: overrides?.voice
   });
 
