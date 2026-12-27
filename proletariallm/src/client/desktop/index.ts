@@ -2,14 +2,15 @@ import { startOnFreePort } from "@/client/web";
 import { startUiServer } from "@/client/web/server";
 import { closeRuntime, openRuntime } from "@/core/app/lifecycle";
 import type { AppRuntime } from "@/core/app/runtime";
-import { chooseStart, FolderSwitch, openFirst, untilClosed } from "./app";
-import { AlreadyOpen, claimFolder, type Claim } from "./instance";
-import { askTrust, ensureOllama, isLocalOllama, openWindow, pickFolder, rememberedFolder, rememberFolder, showError } from "./system";
+import { chooseStart, FolderSwitch, keepClaims, openFirst, untilClosed } from "./app";
+import { AlreadyOpen, type Claim } from "./instance";
+import { askTrust, ensureOllama, isLocalOllama, knownProjects, openWindow, pickFolder, rememberedFolder, rememberFolder, showError } from "./system";
 import { ensureTrust } from "./trust";
 
 /** Startet Modellserver, Agent und Fenster zusammen und beendet sich mit dem letzten Fenster. */
 export async function runDesktop(args: string[]): Promise<void> {
   const claims = new Map<AppRuntime, Claim>();
+  const claimFolder = keepClaims();
   let address: string | undefined;
   const open = async (cwd: string) => {
     if (!(await ensureTrust(cwd, askTrust))) throw new Error("Der Ordner wurde nicht geöffnet, weil du ihm nicht vertraust.");
@@ -39,7 +40,7 @@ export async function runDesktop(args: string[]): Promise<void> {
   }
   if (!runtime) return;
   await rememberFolder(runtime.runtimeContext.cwd);
-  const app = new FolderSwitch(runtime, { open, close, pick: pickFolder, changed: rememberFolder });
+  const app = new FolderSwitch(runtime, { open, close, pick: pickFolder, changed: (folder) => rememberFolder(folder), projects: () => knownProjects() });
   const windows = untilClosed();
   const ui = startOnFreePort((port) => startUiServer(app, { port, onWindows: windows.count }));
   address = ui.url;

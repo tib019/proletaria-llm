@@ -1,21 +1,11 @@
-import type { ClientMessage, SessionSummary } from "../state";
+import type { ClientMessage, ProjectSummary } from "../state";
 import { Icon } from "./Icon";
+import { folderName, Sessions } from "./Sessions";
 
 export type View = "agent" | "plans" | "design" | "analysis" | "settings";
 
-const dayOf = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-
-/** Heute, Gestern, Früher; leere Gruppen fehlen */
-function groups(sessions: SessionSummary[], now = new Date()): Array<[string, SessionSummary[]]> {
-  const age = (s: SessionSummary) => Math.round((dayOf(now) - dayOf(new Date(s.updatedAt))) / 86_400_000);
-  const all: Array<[string, SessionSummary[]]> = [
-    ["Heute", sessions.filter((s) => age(s) <= 0)], ["Gestern", sessions.filter((s) => age(s) === 1)], ["Früher", sessions.filter((s) => age(s) > 1)]
-  ];
-  return all.filter(([, list]) => list.length > 0);
-}
-
-export function Sidebar({ view, current, sessions, running, plan, folder, onView, send, onSearch }: {
-  view: View; current: string; sessions: SessionSummary[]; running: boolean;
+export function Sidebar({ view, current, projects, open, running, plan, folder, onView, send, onSearch }: {
+  view: View; current: string; projects: ProjectSummary[]; /** offener Projektordner */ open: string; running: boolean;
   /** Fortschritt des laufenden Plans */
   plan?: { done: number; total: number };
   /** nur im Programm: der offene Projektordner */
@@ -28,7 +18,7 @@ export function Sidebar({ view, current, sessions, running, plan, folder, onView
       <p className="brand">ProletariaLLM</p>
       {folder !== undefined && (
         <button className="nav folder" disabled={running} title={`${folder} – ${locked ?? "anderen Ordner öffnen"}`} onClick={() => send({ type: "choose_folder" })}>
-          <Icon name="folder" /><span>{folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder}</span>
+          <Icon name="folder" /><span>{folderName(folder)}</span>
         </button>
       )}
       <div className="group">
@@ -42,17 +32,7 @@ export function Sidebar({ view, current, sessions, running, plan, folder, onView
         <button className="nav" aria-current={view === "analysis" ? "page" : undefined} onClick={() => onView("analysis")}><Icon name="analysis" />Analyse</button>
         <button className="nav" aria-current={view === "settings" ? "page" : undefined} onClick={() => onView("settings")}><Icon name="settings" />Einstellungen</button>
       </div>
-      <div className="sessions">
-        {groups(sessions).map(([label, list]) => (
-          <section key={label}>
-            <h2>{label}</h2>
-            {list.map((s) => (
-              <button key={s.id} className="nav session" aria-current={s.id === current ? "true" : undefined} disabled={running && s.id !== current}
-                onClick={() => { if (s.id !== current) send({ type: "open_session", id: s.id }); onView("agent"); }}>{s.title}</button>
-            ))}
-          </section>
-        ))}
-      </div>
+      <Sessions projects={projects} open={open} current={current} running={running} send={send} onOpen={() => onView("agent")} />
     </nav>
   );
 }

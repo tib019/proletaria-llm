@@ -1,6 +1,9 @@
+import { stat } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { resolvePrompt, runPlanCommand } from "@/core/app/commands";
 import { createEngineForRuntime, type AppRuntime } from "@/core/app/runtime";
+import { createExtensionStore, type ExtensionStore } from "@/runtime/extensions/install";
+import { currentBranch } from "@/core/context/git";
 import { normalizeImage } from "@/core/images";
 import { inspectPlan, listPlans } from "@/core/plan/overview";
 import { checkpointRuntime } from "@/persistence/session";
@@ -9,8 +12,10 @@ import { resolvePath, runProcess } from "@/runtime/tools/core/util";
 import { asSessionId } from "@/shared/types";
 import { createSessionState, type SessionState } from "@/state/session";
 import { AntiKi } from "./anti-ki";
+import { onGithub, openIssues, saveAttachment } from "./attachments";
 import { createDesignDesk } from "./design";
 import { itemsFromMessages, listSessions } from "./history";
+import { deleteStoredSession, loadStoredSession, renameStoredSession } from "./sessions";
 import { PLAN_MODE_REFUSAL, UiHub } from "./hub";
 import { startUiServer } from "./server";
 
@@ -36,7 +41,33 @@ async function startDatabase(): Promise<void> {
   if (result.code !== 0) throw new Error(`Docker Desktop startet nicht: ${clip(result.stderr || result.stdout, 300)}`);
 }
 
-export function createUiHub(runtime: AppRuntime): UiHub {
+/** Kennung des Ordners; nach einem Austausch ist sie eine andere, nach dem Entfernen fehlt sie. */
+const stamp = (folder: string) => stat(folder).then((s) => `${s.ino}-${s.birthtimeMs}`, () => "");
+
+/**
+ * Die laufende Sitzung kennt noch die alten Hooks. Liegt in ihrem Ordner jetzt anderes, liefen sie mit Dateien,
+ * die so niemand erlaubt hat; bis zum Neuladen schweigen sie deshalb.
+ */
+function muting(runtime: AppRuntime, store: ExtensionStore): ExtensionStore {
+  const guarded = async <T>(change: () => Promise<T>): Promise<T> => {
+    const before = await Promise.all(runtime.plugins.map(async (plugin) => ({ plugin, id: await stamp(plugin.root) })));
+    try { return await change(); }
+    finally {
+      for (const { plugin, id } of before) {
+        if ((await stamp(plugin.root)) === id) continue;
+        // Dieselben Objekte stehen in der HookEngine
+        for (const matcher of Object.values(plugin.hooks).flat()) matcher.hooks = [];
+      }
+    }
+  };
+  return {
+    ...store,
+    install: (token, programs) => guarded(() => store.install(token, programs)),
+    remove: (kind, name) => guarded(() => store.remove(kind, name))
+  };
+}
+
+export function createUiHub(runtime: AppRuntime, extensions: ExtensionStore = createExtensionStore()): UiHub {
   const { services, appStore, sessionStore, runtimeContext } = runtime;
   const use = async (session: SessionState) => {
     sessionStore.setState(session);
@@ -47,8 +78,11 @@ export function createUiHub(runtime: AppRuntime): UiHub {
     await checkpointRuntime(runtime);
   };
 
+  const newSession = () => use(createSessionState(asSessionId(crypto.randomUUID()), runtimeContext.cwd, runtimeContext.projectRoot));
+
   const antiKi = runtime.mcpClients.find((c) => c.name === ANTI_KI);
   const hub: UiHub = new UiHub({
+    extensions: muting(runtime, extensions),
     antiKi: new AntiKi(antiKi && (() => antiKi.clone())),
     startDatabase,
     design: createDesignDesk(runtime),
@@ -60,6 +94,8 @@ export function createUiHub(runtime: AppRuntime): UiHub {
     },
     image: (id) => runtime.images.load(id),
     async runTurn(text, images) {
+      const branch = await currentBranch(runtimeContext.cwd);
+      sessionStore.updateState((s) => ({ ...s, context: { ...s.context, branch } }));
       try {
         const engine = createEngineForRuntime(runtime, hub.events);
         const plan = /^\/plan(?:\s+(.*))?$/s.exec(text);
@@ -85,14 +121,23 @@ export function createUiHub(runtime: AppRuntime): UiHub {
         contextPercent: used ? Math.min(100, Math.round((used / (runtime.contextTokens ?? DEFAULT_CONTEXT_TOKENS)) * 100)) : null
       };
     },
-    newSession: () => use(createSessionState(asSessionId(crypto.randomUUID()), runtimeContext.cwd, runtimeContext.projectRoot)),
+    newSession,
     async openSession(id) {
-      // Nur bekannte Sitzungen: Die Kennung kommt aus dem Browser und wird Teil eines Dateinamens
-      const known = (await listSessions(runtimeContext.cwd)).some((s) => s.id === id);
-      const session = known ? await runtime.stateRepository.loadSessionState(id) : null;
-      if (!session) throw new Error("Sitzung nicht gefunden.");
-      await use(session);
+      await use(await loadStoredSession(runtimeContext.cwd, id));
     },
+    async renameSession(id, title) {
+      if (id !== sessionStore.getState().id) return renameStoredSession(runtimeContext.cwd, id, title);
+      // Die offene steht im Speicher und überschriebe die Datei sonst wieder
+      sessionStore.updateState((s) => ({ ...s, context: { ...s.context, title } }));
+      await checkpointRuntime(runtime);
+    },
+    async deleteSession(id) {
+      if (id === sessionStore.getState().id) await newSession();
+      await deleteStoredSession(runtimeContext.cwd, id);
+    },
+    saveFile: (name, bytes) => saveAttachment(runtimeContext.cwd, name, bytes),
+    issues: () => openIssues(runtimeContext.cwd),
+    projects: async () => [{ folder: runtimeContext.cwd, branch: await currentBranch(runtimeContext.cwd), sessions: await listSessions(runtimeContext.cwd) }],
     setMode: (mode) => appStore.updateState((s) => ({ ...s, config: { ...s.config, permissionMode: mode }, permissionContext: { ...s.permissionContext, mode } })),
     setReasoning: (reasoning) => appStore.updateState((s) => ({ ...s, config: { ...s.config, reasoning } })),
     sessions: () => listSessions(runtimeContext.cwd),
@@ -108,6 +153,9 @@ export function createUiHub(runtime: AppRuntime): UiHub {
         plugins: runtime.plugins.map((p) => ({ name: p.name, detail: [p.version, p.description && clip(p.description, 140)].filter(Boolean).join(" · ") })),
         mcp: runtime.mcpClients.map((c) => (c.error ? { name: c.name, detail: c.error, error: true } : { name: c.name, detail: c.tools.map((t) => t.name).join(", ") })),
         hooks: runtime.hooks.count(),
+        // Unlesbar: Den Fehler nennt der nächste Versuch hochzuladen
+        installed: await extensions.list().catch(() => []),
+        github: await onGithub(runtimeContext.cwd),
         guard: runtime.settings.guard?.enabled !== false,
         ...(vision === undefined ? {} : { vision })
       };

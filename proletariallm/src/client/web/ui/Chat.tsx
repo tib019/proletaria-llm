@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { runningStep, type ClientMessage, type UiState, type UiUpload } from "../state";
+import { runningStep, type ClientMessage, type UiInfo, type UiState, type UiUpload } from "../state";
 import { Activity } from "./Activity";
 import { Composer, type Draft } from "./Composer";
 import { Entry } from "./Entry";
@@ -9,8 +9,8 @@ import { QuestionCard } from "./QuestionCard";
 
 const NEAR_BOTTOM = 80;
 
-export function Chat({ state, send, online, draft, vision, onSettings, onSearch, onJob, onSend, locked, placeholder, intro, above }: {
-  state: UiState; send: (message: ClientMessage) => void; online?: boolean; draft?: Draft; vision?: boolean; onSettings?: () => void; onSearch?: () => void; onJob?: (id: string) => void;
+export function Chat({ state, send, online, draft, vision, info, onSettings, onSearch, onJob, onSend, locked, placeholder, intro, above }: {
+  state: UiState; send: (message: ClientMessage) => void; online?: boolean; draft?: Draft; vision?: boolean; info?: UiInfo | null; onSettings?: () => void; onSearch?: (initial?: string) => void; onJob?: (id: string) => void;
   onSend?: (text: string, images: UiUpload[]) => void; locked?: string; placeholder?: string;
   /** statt der Begrüßung */
   intro?: ReactNode;
@@ -58,7 +58,7 @@ export function Chat({ state, send, online, draft, vision, onSettings, onSearch,
         {state.question && <QuestionCard key={state.question.id} question={state.question} edits={asking?.edits ?? []} cwd={state.status.cwd} send={send} />}
         {active.length > 0 && <button className="working" onClick={() => onJob?.(active.at(-1)!.id)}><span className="pulse" />{runningJobsLabel(active)}</button>}
         {above}
-        <Composer running={state.running} send={send} online={online} draft={draft} vision={vision} status={state.status.model && !onSend ? state.status : undefined} onSettings={onSettings} onSearch={onSearch} onSend={onSend} locked={locked} placeholder={placeholder} />
+        <Composer running={state.running} send={send} online={online} draft={draft} vision={vision} status={state.status.model && !onSend ? state.status : undefined} info={info} onSettings={onSettings} onSearch={onSearch} onSend={onSend} locked={locked} placeholder={placeholder} />
       </div>
     </div>
   );

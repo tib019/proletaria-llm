@@ -2,9 +2,10 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { findBrowser } from "@/runtime/documents/render";
 import { runProcess } from "@/runtime/tools/core/util";
+import { folderKey } from "./instance";
 
 const HOME = join(homedir(), ".proletaria");
 const MEMORY = join(HOME, "app.json");
@@ -15,9 +16,22 @@ export async function rememberedFolder(): Promise<string | undefined> {
     return typeof folder === "string" ? folder : undefined;
   } catch { return undefined; }
 }
-export async function rememberFolder(folder: string): Promise<void> {
-  await mkdir(HOME, { recursive: true });
-  await writeFile(MEMORY, JSON.stringify({ folder }, null, 2));
+const MAX_PROJECTS = 30;
+
+/** Ordner, die hier schon einmal offen waren, zuletzt geöffnete zuerst; gelöschte und nicht erreichbare fehlen. */
+export async function knownProjects(file = MEMORY): Promise<string[]> {
+  try {
+    const { folder, projects } = JSON.parse(await readFile(file, "utf8")) as { folder?: unknown; projects?: unknown };
+    const all = [folder, ...(Array.isArray(projects) ? projects : [])].filter((path): path is string => typeof path === "string");
+    const keys = all.map(folderKey);
+    // Bei doppelten gilt die erste Nennung: Sie ist die zuletzt geöffnete
+    return all.filter((path, i) => keys.indexOf(keys[i]) === i && existsSync(path));
+  } catch { return []; }
+}
+export async function rememberFolder(folder: string, file = MEMORY): Promise<void> {
+  const others = (await knownProjects(file)).filter((path) => folderKey(path) !== folderKey(folder));
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify({ folder, projects: [folder, ...others].slice(0, MAX_PROJECTS) }, null, 2));
 }
 
 /** Werte kommen über die Umgebung, nie als Teil des Skripts. */
@@ -31,12 +45,12 @@ async function dialog(script: string, env: Record<string, string>): Promise<stri
   throw new Error("Das Auswahlfenster ließ sich nicht öffnen.");
 }
 
-export async function pickFolder(current?: string): Promise<string | undefined> {
+export async function pickFolder(current?: string, title = "Projektordner für ProletariaLLM wählen"): Promise<string | undefined> {
   const folder = await dialog(
     "$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0; StartPosition = 'CenterScreen' }; $owner.Show(); $owner.Activate(); " +
-    "$d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Projektordner für ProletariaLLM wählen'; try { $d.UseDescriptionForTitle = $true } catch {}; $d.SelectedPath = $env:PLM_FOLDER; " +
+    "$d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = $env:PLM_TITLE; try { $d.UseDescriptionForTitle = $true } catch {}; $d.SelectedPath = $env:PLM_FOLDER; " +
     "if ($d.ShowDialog($owner) -eq 'OK') { [Console]::Write($d.SelectedPath) }; $owner.Dispose()",
-    { PLM_FOLDER: current ?? homedir() }
+    { PLM_FOLDER: current ?? homedir(), PLM_TITLE: title }
   );
   return folder ? resolve(folder) : undefined;
 }

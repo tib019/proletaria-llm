@@ -13,11 +13,11 @@ const info: UiInfo = {
 };
 
 test("Seitenleiste: Bereiche und Sitzungen, die offene ist markiert", () => {
-  const sessions = [{ id: "a", title: "Einheit u25", updatedAt: new Date().toISOString(), messages: 3 }];
-  const page = renderToStaticMarkup(<Sidebar view="agent" current="a" sessions={sessions} running={false} onView={() => undefined} send={() => undefined} />);
+  const projects = [{ folder: "/arbeit/einheit", sessions: [{ id: "a", title: "Einheit u25", updatedAt: new Date().toISOString(), messages: 3 }] }];
+  const page = renderToStaticMarkup(<Sidebar view="agent" current="a" projects={projects} open="/arbeit/einheit" running={false} onView={() => undefined} send={() => undefined} />);
   expect(page).toContain("Neue Sitzung");
   expect(page).toContain("Einstellungen");
-  expect(page).toContain("Heute");
+  expect(page).toContain("einheit");
   expect(page).toMatch(/aria-current="true"[^>]*>[^<]*Einheit u25/);
 });
 test("rechte Spalte: jede Datei einmal, fehlgeschlagene Änderungen zählen nicht", () => {

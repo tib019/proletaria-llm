@@ -3,10 +3,10 @@ import { join } from "node:path";
 import { createPersistencePaths } from "@/persistence/storage";
 import type { ImageRef, RuntimeMessage } from "@/shared/types";
 import type { SessionState } from "@/state/session";
-import { applyEvent, emptyState, type SessionSummary, type UiEvent, type UiItem } from "./state";
+import { applyEvent, ATTACHED, emptyState, type SessionSummary, type UiEvent, type UiItem } from "./state";
 
 const MAX_SESSIONS = 50;
-const MAX_TITLE = 80;
+export const MAX_TITLE = 80;
 const PROVIDER_ERROR = "[Provider-Fehler] ";
 
 const textOf = (message: RuntimeMessage) => message.parts.map((part) => (part.type === "text" ? part.text : "")).join("");
@@ -47,18 +47,22 @@ export function itemsFromMessages(messages: RuntimeMessage[]): UiItem[] {
   return events.reduce(applyEvent, emptyState()).items;
 }
 
+/** Der Auftrag ohne die Liste der Anhänge; besteht er nur daraus, bleibt sie. */
+const titleText = (message: RuntimeMessage) => { const typed = typedText(message); return typed.replace(ATTACHED, "").trim() || typed; };
+
 /** Sitzungen dieses Ordners, neueste zuerst. Leere und unlesbare Dateien fehlen. */
-export async function listSessions(cwd: string): Promise<SessionSummary[]> {
+export async function listSessions(cwd: string, max = MAX_SESSIONS): Promise<SessionSummary[]> {
   const { sessionsDir } = createPersistencePaths(cwd);
   const files = (await readdir(sessionsDir).catch(() => [])).filter((name) => name.endsWith(".json"));
   const sessions = await Promise.all(files.map(async (file): Promise<SessionSummary | undefined> => {
     try {
       const session = JSON.parse(await readFile(join(sessionsDir, file), "utf8")) as SessionState;
-      const title = session.messages.map((m) => typedText(m) || attachedImages(m).map((image) => `Bild: ${image.name}`)[0]).find(Boolean)?.replace(/\s+/g, " ");
+      const typed = session.messages.map((m) => titleText(m) || attachedImages(m).map((image) => `Bild: ${image.name}`)[0]).find(Boolean)?.replace(/\s+/g, " ");
+      const title = typed && (typeof session.context.title === "string" && session.context.title.trim() || typed);
       // Die Kennung wird später zum Dateinamen: Sie muss zur Datei passen, sonst könnte eine präparierte Datei nach draußen zeigen
       if (!title || `${session.id}.json` !== file || typeof session.context.lastUpdatedAt !== "string") return undefined;
-      return { id: session.id, title: title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1)}…` : title, updatedAt: session.context.lastUpdatedAt, messages: session.messages.length };
+      return { id: session.id, title: title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1)}…` : title, updatedAt: session.context.lastUpdatedAt, messages: session.messages.length, ...(typeof session.context.branch === "string" ? { branch: session.context.branch } : {}) };
     } catch { return undefined; }
   }));
-  return sessions.filter((s) => s !== undefined).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, MAX_SESSIONS);
+  return sessions.filter((s) => s !== undefined).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, max);
 }

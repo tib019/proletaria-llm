@@ -6,6 +6,7 @@ import { IMAGE_TYPES, pickImages, toUpload } from "./images";
 export interface DesignInput { kind: UiDesignKind; title: string; purpose: string; audience: string; tone: string; size?: { width: number; height: number }; variants?: 1 | 3; check?: boolean; style?: boolean }
 type Create = Extract<ClientMessage, { type: "design_create" }>;
 
+export const MAX_PURPOSE = 6000;
 const MIN_SIDE = 64;
 const MAX_SIDE = 4000;
 const isSide = (value: number) => Number.isInteger(value) && value >= MIN_SIDE && value <= MAX_SIDE;
@@ -61,7 +62,7 @@ export function DesignForm({ send, locked, vision, styled = false }: { /** Es gi
         </div>
       )}
       <label className="field">Titel<input value={input.title} maxLength={80} required onChange={(e) => set({ title: e.target.value })} placeholder="Lesekreis Harburg" /></label>
-      <label className="field">Zweck<textarea rows={3} value={input.purpose} maxLength={2000} required onChange={(e) => set({ purpose: e.target.value })} placeholder={input.kind === "logo" ? "Wofür steht es, und was soll es ausdrücken?" : "Was soll man dort erfahren oder tun können?"} /></label>
+      <label className="field">Zweck<textarea rows={3} value={input.purpose} maxLength={MAX_PURPOSE} required onChange={(e) => set({ purpose: e.target.value })} placeholder={input.kind === "logo" ? "Wofür steht es, und was soll es ausdrücken?" : "Was soll man dort erfahren oder tun können?"} /></label>
       <div className="pair">
         <label className="field"><span>Für wen <small>freiwillig</small></span><input value={input.audience} maxLength={200} onChange={(e) => set({ audience: e.target.value })} /></label>
         <label className="field"><span>Ton <small>freiwillig</small></span><input value={input.tone} maxLength={200} onChange={(e) => set({ tone: e.target.value })} placeholder="ruhig, sachlich" /></label>

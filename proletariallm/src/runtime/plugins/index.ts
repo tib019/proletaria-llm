@@ -21,16 +21,14 @@ async function readJson<T>(path: string): Promise<T | undefined> {
 }
 
 function substitute<T>(value: T, root: string): T {
-  return JSON.parse(JSON.stringify(value).replaceAll("${CLAUDE_PLUGIN_ROOT}", root).replaceAll("${PLUGIN_ROOT}", root)) as T;
+  // Als JSON-Text maskiert: Die Backslashes eines Windows-Pfads machten das Ergebnis sonst unlesbar
+  const escaped = JSON.stringify(root).slice(1, -1);
+  return JSON.parse(JSON.stringify(value).replaceAll("${CLAUDE_PLUGIN_ROOT}", () => escaped).replaceAll("${PLUGIN_ROOT}", () => escaped)) as T;
 }
 
-export async function loadPlugin(root: string): Promise<LoadedPlugin | undefined> {
-  const manifest =
-    (await readJson<{ name?: string; version?: string; description?: string; hooks?: string | HooksConfig; mcpServers?: string | Record<string, McpServerConfig> }>(join(root, ".claude-plugin", "plugin.json"))) ??
-    (await readJson(join(root, "plugin.json")));
-  if (!manifest) return undefined;
-  const name = manifest.name ?? root.split(/[\\/]/).pop()!;
+interface Manifest { name?: string; version?: string; description?: string; hooks?: string | HooksConfig; mcpServers?: string | Record<string, McpServerConfig> }
 
+async function loadPrograms(root: string, manifest: Manifest): Promise<Pick<LoadedPlugin, "hooks" | "mcpServers">> {
   let hooks: HooksConfig = {};
   const hooksFile = typeof manifest.hooks === "string" ? join(root, manifest.hooks) : join(root, "hooks", "hooks.json");
   const hooksJson = typeof manifest.hooks === "object" ? { hooks: manifest.hooks } : await readJson<{ hooks?: HooksConfig }>(hooksFile);
@@ -43,6 +41,19 @@ export async function loadPlugin(root: string): Promise<LoadedPlugin | undefined
   const mcpFile = typeof manifest.mcpServers === "string" ? join(root, manifest.mcpServers) : join(root, ".mcp.json");
   const mcpJson = typeof manifest.mcpServers === "object" ? { mcpServers: manifest.mcpServers } : await readJson<{ mcpServers?: Record<string, McpServerConfig> }>(mcpFile);
   const mcpServers = substitute(mcpJson?.mcpServers ?? {}, root);
+
+  return { hooks, mcpServers };
+}
+
+/** programs false: Hooks und MCP-Server werden nicht einmal gelesen */
+export async function loadPlugin(root: string, programs = true): Promise<LoadedPlugin | undefined> {
+  const manifest =
+    (await readJson<Manifest>(join(root, ".claude-plugin", "plugin.json"))) ??
+    (await readJson<Manifest>(join(root, "plugin.json")));
+  if (!manifest) return undefined;
+  const name = manifest.name ?? root.split(/[\\/]/).pop()!;
+
+  const { hooks, mcpServers } = programs ? await loadPrograms(root, manifest) : { hooks: {}, mcpServers: {} };
 
   return {
     name,
@@ -58,10 +69,10 @@ export async function loadPlugin(root: string): Promise<LoadedPlugin | undefined
 }
 
 /** Lädt alle Plugins aus den Plugin-Verzeichnissen; enabledPlugins[name] === false schaltet eines ab. */
-export async function discoverPlugins(dirs: string[], enabled: Record<string, boolean> = {}): Promise<LoadedPlugin[]> {
+export async function discoverPlugins(dirs: string[], enabled: Record<string, boolean> = {}, programs: (root: string) => boolean = () => true): Promise<LoadedPlugin[]> {
   const plugins: LoadedPlugin[] = [];
   for (const dir of dirs) {
-    const self = await loadPlugin(dir);
+    const self = await loadPlugin(dir, programs(dir));
     if (self) {
       if (enabled[self.name] !== false) plugins.push(self);
       continue;
@@ -71,7 +82,7 @@ export async function discoverPlugins(dirs: string[], enabled: Record<string, bo
     for (const entry of entries) {
       const root = join(dir, entry);
       try { if (!(await stat(root)).isDirectory()) continue; } catch { continue; }
-      const plugin = await loadPlugin(root);
+      const plugin = await loadPlugin(root, programs(root));
       if (plugin && enabled[plugin.name] !== false) plugins.push(plugin);
     }
   }

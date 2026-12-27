@@ -46,7 +46,12 @@ test("das Formular braucht Titel und Zweck", () => {
   expect(renderToStaticMarkup(<DesignForm send={none} locked="Der Agent arbeitet noch." />)).toContain("Der Agent arbeitet noch.");
 });
 test("ohne offenen Entwurf stehen Formular und Liste da, mit offenem Gespräch, Fassungen und Export", () => {
-  expect(view(state({ design: null }))).toContain("Neuer Entwurf");
+  const start = view(state({ design: null }));
+  const order = ["Was soll ich entwerfen?", "Beschreibe, was du willst", "Automatisch", "Genauer festlegen", "Neuer Entwurf", "design-form"].map((text) => start.indexOf(text));
+  expect(order.every((at) => at >= 0)).toBe(true);
+  expect(order).toEqual(order.toSorted((a, b) => a - b));
+  expect(start).toMatch(/<button[^>]*aria-pressed="true"[^>]*>Automatisch/);
+  expect(start).toContain('maxLength="6000"');
   const open = view(state());
   for (const text of ["größer", "Lesekreis", "Fassung 3", "Bearbeiten", "Ansehen", "Handy", "HTML", "PNG"]) expect(open).toContain(text);
   expect(open).not.toContain("Neuer Entwurf");
@@ -76,7 +81,7 @@ test("Schritte am Entwurf zeigen Vorher und Nachher", () => {
   expect(summarize({ html: "<html>" })).toContain("<html>");
 });
 test("Design steht zwischen Pläne und Analyse", () => {
-  const html = renderToStaticMarkup(<Sidebar view="design" current="" sessions={[]} running={false} onView={none} send={none} />);
+  const html = renderToStaticMarkup(<Sidebar view="design" current="" projects={[]} open="" running={false} onView={none} send={none} />);
   expect(html.indexOf("Pläne")).toBeLessThan(html.indexOf("Design"));
   expect(html.indexOf("Design")).toBeLessThan(html.indexOf("Analyse"));
   expect(html).toMatch(/aria-current="page"[^>]*>(?:(?!<\/button>).)*Design/);

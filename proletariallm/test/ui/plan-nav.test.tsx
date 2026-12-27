@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Sidebar } from "@/client/web/ui/Sidebar";
 
 const page = (plan?: { done: number; total: number }) => renderToStaticMarkup(
-  <Sidebar view="plans" current="" sessions={[]} running={plan !== undefined} plan={plan} onView={() => undefined} send={() => undefined} />);
+  <Sidebar view="plans" current="" projects={[]} open="" running={plan !== undefined} plan={plan} onView={() => undefined} send={() => undefined} />);
 
 test("Pläne steht zwischen Agent und Einstellungen und ist als offen markiert", () => {
   const html = page();
@@ -17,7 +17,7 @@ test("während eines Laufs steht der Fortschritt in der Navigation", () => {
 });
 test("im Programm steht der Projektordner mit Wechsel in der Navigation, im Browser nicht", () => {
   const bar = (folder?: string) => renderToStaticMarkup(
-    <Sidebar view="agent" current="" sessions={[]} running={false} folder={folder} onView={() => undefined} send={() => undefined} />);
+    <Sidebar view="agent" current="" projects={[]} open="" running={false} folder={folder} onView={() => undefined} send={() => undefined} />);
   expect(bar("C:\\Projekte\\stellen")).toMatch(/title="C:\\Projekte\\stellen[^"]*"[^>]*>.*stellen/);
   expect(bar()).not.toContain("Ordner");
 });

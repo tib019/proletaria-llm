@@ -168,6 +168,8 @@ export type UiEvent =
   /** abgelehnt; text und images kommen zurück ins Eingabefeld des Entwurfs */
   | { type: "design_refused"; message: string; text?: string; images?: UiUpload[] }
   | { type: "status"; status: UiStatus }
+  /** Chat umbenannt oder gelöscht: Liste neu laden */
+  | { type: "sessions_changed" }
   | { type: "turn_start" }
   | { type: "turn_end" };
 
@@ -180,7 +182,11 @@ export type ClientMessage =
   /** nur im Programm: anderes Projekt öffnen */
   | { type: "choose_folder" }
   | { type: "new_session" }
-  | { type: "open_session"; id: string }
+  /** folder: Projekt des Chats, wenn es nicht das offene ist; nur im Programm */
+  | { type: "open_session"; id: string; folder?: string }
+  | { type: "rename_session"; id: string; title: string; folder?: string }
+  | { type: "delete_session"; id: string; folder?: string }
+  | { type: "open_project"; folder: string }
   /** digest: gestartet wird nur, was der Nutzer angesehen hat */
   | { type: "start_plan"; file: string; digest: string; range?: string }
   | { type: "analyze"; text: string; counter: boolean }
@@ -202,7 +208,32 @@ export type ClientMessage =
   | { type: "set_mode"; mode: PermissionMode }
   | { type: "set_reasoning"; value: "on" | "off" };
 
-export interface SessionSummary { id: string; title: string; updatedAt: string; messages: number }
+/** Pfade, die das Eingabefeld unter den Auftrag setzt */
+export const ATTACHED = /(^|\n\n)Angehängt:(\n- (Datei|Ordner): [^\n]+)+$/;
+
+export interface SessionSummary { id: string; title: string; updatedAt: string; messages: number; /** Git-Branch beim letzten Auftrag */ branch?: string }
+/** Ein bekannter Projektordner mit seinen Chats; branch: der gerade ausgecheckte */
+export interface ProjectSummary { folder: string; branch?: string; sessions: SessionSummary[] }
+export interface IssueList { repo: string; issues: Array<{ number: number; title: string }> }
+/** Ein Programm, das eine Erweiterung selbst startet: Hook oder MCP-Server */
+export interface ExtensionProgram { what: string; command: string }
+/** Was in einem Upload steckt, bevor irgendetwas installiert ist */
+export interface ExtensionPreview {
+  /** Kennung des Uploads, einmal verwendbar */
+  token: string;
+  kind: "plugin" | "skill";
+  /** Name des Plugins oder die Namen der Skills */
+  names: string[];
+  description: string;
+  skills: string[];
+  commands: string[];
+  agents: string[];
+  programs: ExtensionProgram[];
+  /** ersetzt eine frühere eigene Installation */
+  replaces: boolean;
+}
+/** programs: Hooks und MCP-Server erlaubt */
+export interface InstalledExtension { kind: "plugin" | "skill"; name: string; programs: boolean }
 export interface UiEntry { name: string; detail: string; error?: boolean }
 export interface UiInfo {
   skills: UiEntry[];
@@ -213,6 +244,10 @@ export interface UiInfo {
   mcp: UiEntry[];
   hooks: number;
   guard: boolean;
+  /** Selbst hochgeladene Erweiterungen; nur sie lassen sich entfernen */
+  installed?: InstalledExtension[];
+  /** Der Ordner hat ein Repo auf GitHub */
+  github?: boolean;
   /** Der Projektordner lässt sich im Fenster wechseln */
   folders?: boolean;
   /** Kann das Modell Bilder sehen? Fehlt, wenn der Server es nicht verrät */
@@ -351,7 +386,8 @@ export function applyEvent(state: UiState, event: UiEvent): UiState {
       return { ...state, items: items.map((item, i) => (i === index && item.kind === "tool" ? { ...item, status, output } : item)) };
     }
     case "question": return { ...state, question: event.question };
-    case "returned": return state;
+    case "returned":
+    case "sessions_changed": return state;
     case "todos": return { ...state, todos: event.todos };
     case "plan": return applyPlan(state, event.event);
     case "analysis": return { ...state, analysis: event.analysis };

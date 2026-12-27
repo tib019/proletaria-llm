@@ -9,10 +9,10 @@ export function matches(entries: PaletteEntry[], query: string): PaletteEntry[] 
   return entries.filter((entry) => { const text = `${entry.label} ${entry.hint}`.toLowerCase(); return words.every((word) => text.includes(word)); });
 }
 
-export function Palette({ entries, onClose }: { entries: PaletteEntry[]; onClose: () => void }) {
+export function Palette({ entries, initial = "", onClose }: { entries: PaletteEntry[]; initial?: string; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initial);
   const [active, setActive] = useState(0);
   const base = useId();
   const found = matches(entries, query);

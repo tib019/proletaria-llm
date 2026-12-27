@@ -5,9 +5,12 @@ import { MAX_IMAGES, type StoredImage } from "@/core/images";
 import { killTree } from "@/runtime/tools/core/bashTool";
 import { PERMISSION_MODES, type ImageRef, type PermissionMode } from "@/shared/types";
 import type { AntiKi, AntiKiView } from "./anti-ki";
+import type { ExtensionStore } from "@/runtime/extensions/install";
+import type { ExtensionBackend } from "./server";
 import { parseOp, parseStyle, variantBriefs, type VariantBrief } from "@/core/design";
 import type { DesignDesk } from "./design";
-import { applyEvent, emptyState, MAX_ANALYSIS_CHARS, MIN_ANALYSIS_CHARS, type ClientMessage, type JobStep, type SessionSummary, type UiJob, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus, type UiUpload , type DesignHistory } from "./state";
+import { cleanTitle } from "./sessions";
+import { applyEvent, emptyState, MAX_ANALYSIS_CHARS, MIN_ANALYSIS_CHARS, type ClientMessage, type JobStep, type IssueList, type ProjectSummary, type SessionSummary, type UiJob, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus, type UiUpload , type DesignHistory } from "./state";
 
 export interface HubDeps {
   services: ToolServices;
@@ -20,6 +23,13 @@ export interface HubDeps {
   status(): UiStatus;
   newSession(): Promise<void>;
   openSession(id: string): Promise<void>;
+  renameSession(id: string, title: string): Promise<void>;
+  /** Ist es die offene, beginnt vorher eine neue */
+  deleteSession(id: string): Promise<void>;
+  projects(): Promise<ProjectSummary[]>;
+  /** legt eine Datei im Projekt ab, Ergebnis ist ihr Pfad */
+  saveFile(name: string, bytes: Uint8Array): Promise<string>;
+  issues(): Promise<IssueList>;
   setMode(mode: PermissionMode): void;
   setReasoning(value: "on" | "off"): void;
   sessions(): Promise<SessionSummary[]>;
@@ -30,6 +40,8 @@ export interface HubDeps {
   antiKi: Pick<AntiKi, "read" | "analyze">;
   startDatabase(): Promise<void>;
   design: DesignDesk;
+  /** fehlt nur, wo niemand hochlädt */
+  extensions?: ExtensionStore;
 }
 
 type NewQuestion = UiQuestion extends infer Q ? (Q extends UiQuestion ? Omit<Q, "id"> : never) : never;
@@ -40,7 +52,7 @@ const SHELL_POLL_MS = 1000;
 const SHELL_OUTPUT = 20_000;
 
 const MAX_DESIGN_TITLE = 80;
-const MAX_DESIGN_PURPOSE = 2000;
+const MAX_DESIGN_PURPOSE = 6000;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -95,6 +107,28 @@ export class UiHub {
   /** Läuft etwas oder startet es gerade? */
   get busy(): boolean { return this.state.running || this.switching || this.analyzing; }
   sessions(): Promise<SessionSummary[]> { return this.deps.sessions(); }
+  projects(): Promise<ProjectSummary[]> { return this.deps.projects(); }
+  attach(name: string, bytes: Uint8Array): Promise<string> { return this.deps.saveFile(name, bytes); }
+  get store(): ExtensionStore {
+    if (!this.deps.extensions) throw new Error("Erweiterungen lassen sich hier nicht verwalten.");
+    return this.deps.extensions;
+  }
+  /** Ohne Neuladen: Was sich ändert, gilt erst beim nächsten Start */
+  get extensions(): ExtensionBackend {
+    const later = async (change: Promise<string>) => {
+      const done = await change;
+      this.emit({ type: "sessions_changed" });
+      return `${done} Wirkt nach dem nächsten Start.`;
+    };
+    return {
+      inspect: async (files) => this.store.inspect(files),
+      install: async (token, programs) => later(this.store.install(token, programs)),
+      remove: async (kind, name) => later(this.store.remove(kind, name))
+    };
+  }
+  issues(): Promise<IssueList> { return this.deps.issues(); }
+  /** Im Browser gibt es kein Auswahlfenster des Systems */
+  async pickFolder(): Promise<string | undefined> { throw new Error("Einen Ordner auswählen geht nur im Programm."); }
   async info(): Promise<UiInfo> { return this.deps.info(); }
   image(id: string): Promise<StoredImage | undefined> { return this.deps.image(id); }
   plans(): Promise<PlanSummary[]> { return this.deps.plans(); }
@@ -129,7 +163,21 @@ export class UiHub {
         return;
       case "choose_folder": throw new Error("Einen anderen Ordner öffnest du, indem du dort proletaria --ui startest.");
       case "new_session": return this.switchSession(() => this.deps.newSession());
-      case "open_session": return this.switchSession(() => this.deps.openSession(input.id));
+      case "open_session": this.assertHere(input.folder); return this.switchSession(() => this.deps.openSession(input.id));
+      case "rename_session":
+        this.assertHere(input.folder);
+        await this.deps.renameSession(input.id, cleanTitle(input.title));
+        this.emit({ type: "sessions_changed" });
+        return;
+      case "delete_session": {
+        this.assertHere(input.folder);
+        const remove = () => this.deps.deleteSession(input.id);
+        // Die offene Sitzung schreibt am Ende eines Auftrags wieder in ihre Datei
+        await (input.id === this.deps.status().sessionId ? this.switchSession(remove) : remove());
+        this.emit({ type: "sessions_changed" });
+        return;
+      }
+      case "open_project": this.assertHere(input.folder); return;
       case "start_plan": return this.startPlan(input.file, input.digest, input.range);
       case "analyze": return this.analyze(input.text, input.counter);
       case "start_database": return this.deps.startDatabase();
@@ -230,6 +278,10 @@ export class UiHub {
     const running = this.state.jobs.some((job) => job.kind === "shell" && job.status === "running");
     if (running && !this.shellTimer) { this.shellTimer = setInterval(() => this.syncShells(), SHELL_POLL_MS); this.shellTimer.unref?.(); }
     if (!running) { clearInterval(this.shellTimer); this.shellTimer = undefined; }
+  }
+
+  private assertHere(folder: string | undefined): void {
+    if (folder !== undefined && folder !== this.deps.status().cwd) throw new Error("Dieses Projekt lässt sich nur im Programm öffnen.");
   }
 
   private assertIdle(): void {

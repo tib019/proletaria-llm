@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasCommand } from "@/core/design/canvas";
-import type { ClientMessage, DesignEntry, UiDesign, UiDesignStyle, UiState, UiUpload } from "../state";
+import type { ClientMessage, DesignEntry, UiDesign, UiDesignKind, UiDesignStyle, UiState, UiUpload } from "../state";
 import { Chat } from "./Chat";
-import type { Draft } from "./Composer";
+import { Composer, type Draft } from "./Composer";
 import { DesignForm } from "./DesignForm";
+import { checkPrompt } from "./designPrompt";
 import { DesignPreview, type Mode, type Page, type Selection } from "./DesignPreview";
 import { DesignProps } from "./DesignProps";
 import { StyleForm } from "./DesignStyle";
@@ -24,6 +25,7 @@ const WIDTHS = [["Handy", 390], ["Tablet", 768], ["Desktop", 1280]] as const;
 const MIN_WIDTH = 320;
 const MAX_WIDTH = 1920;
 const BUSY = "Gerade arbeitet ein anderer Bereich. Danach geht es hier weiter.";
+const START_KINDS = [[undefined, "Automatisch"], ["webseite", "Webseite"], ["app", "App"], ["canvas", "Canvas"], ["logo", "Logo"]] as const;
 
 function useDesigns(reload: string): { designs?: DesignEntry[]; problem: string } {
   const [designs, setDesigns] = useState<DesignEntry[]>();
@@ -44,17 +46,44 @@ function useStyle(): [UiDesignStyle | null | undefined, (style: UiDesignStyle | 
   return [style, setStyle];
 }
 
-function Start({ state, send, locked, vision, problem, proposal, onStyled }: { proposal?: UiDesignStyle; /** gespeichert oder gelöscht: Der Vorschlag ist erledigt */ onStyled: () => void; state: UiState; send: Send; locked?: string; vision?: boolean; problem?: string }) {
+function Start({ state, send, online, locked, vision, refusal, proposal, onStyled }: { proposal?: UiDesignStyle; /** gespeichert oder gelöscht: Der Vorschlag ist erledigt */ onStyled: () => void; state: UiState; send: Send; online?: boolean; locked?: string; vision?: boolean; refusal?: Refusal }) {
   const { designs, problem: failed } = useDesigns(state.status.cwd);
   const [style, setStyle] = useStyle();
   const own = useRef<HTMLElement>(null);
+  const [kind, setKind] = useState<UiDesignKind>();
+  const [draft, setDraft] = useState<Draft>();
+  const [hint, setHint] = useState("");
+  // Das Feld leert sich beim Senden; was nicht losgeht, kommt von hier zurück
+  const sent = useRef<{ text: string; images: UiUpload[] }>(undefined);
+  const giveBack = (back: { text: string; images: UiUpload[] }) => setDraft((old) => ({ ...back, below: true, n: (old?.n ?? 0) + 1 }));
+  useEffect(() => {
+    if (!refusal || !sent.current) return;
+    giveBack(sent.current);
+    sent.current = undefined;
+  }, [refusal]);
+  const design = (text: string, images: UiUpload[]) => {
+    const checked = checkPrompt(text, images, kind);
+    if ("hint" in checked) { setHint(checked.hint); giveBack({ text, images }); return; }
+    setHint("");
+    sent.current = { text, images };
+    send(checked.request);
+  };
   useEffect(() => { if (proposal && style !== undefined) own.current?.scrollIntoView({ block: "center" }); }, [proposal, style === undefined]);
   return (
     <div className="settings design-start">
       <section>
-        <h1>Neuer Entwurf</h1>
-        <DesignForm send={send} locked={locked} vision={vision} styled={Boolean(style)} />
-        {problem && <p className="notice error" role="alert">{problem}</p>}
+        <h1>Was soll ich entwerfen?</h1>
+        <Composer running={false} send={send} online={online} draft={draft} vision={vision} locked={locked} onSend={design} placeholder="Beschreibe, was du willst: wofür, für wen, in welchem Stil" />
+        {hint && <p className="notice error" role="alert">{hint}</p>}
+        <div className="segments" role="group" aria-label="Art">
+          {START_KINDS.map(([value, name]) => <button key={name} type="button" aria-pressed={kind === value} onClick={() => setKind(value)}>{name}</button>)}
+        </div>
+        <details className="design-more">
+          <summary>Genauer festlegen <Icon name="chevron" className="chevron" /></summary>
+          <h2>Neuer Entwurf</h2>
+          <DesignForm send={(message) => { sent.current = undefined; send(message); }} locked={locked} vision={vision} styled={Boolean(style)} />
+        </details>
+        {refusal && <p className="notice error" role="alert">{refusal.message}</p>}
       </section>
       <section>
         <h2>Entwürfe in diesem Ordner</h2>
@@ -331,6 +360,6 @@ export function Design({ onHandover, state, send, online, vision, refusal }: { /
   // Mit dem nächsten Entwurf ist der alte Vorschlag überholt
   useEffect(() => { if (opened) setProposal(undefined); }, [opened]);
   const locked = (state.running && !design?.running) || state.analysis?.running ? BUSY : undefined;
-  if (!design) return <div className="design-scroll"><Start state={state} send={send} locked={locked} vision={vision} problem={refusal?.message} proposal={proposal} onStyled={() => setProposal(undefined)} /></div>;
+  if (!design) return <div className="design-scroll"><Start state={state} send={send} online={online} locked={locked} vision={vision} refusal={refusal} proposal={proposal} onStyled={() => setProposal(undefined)} /></div>;
   return <Workspace onStyle={setProposal} onHandover={onHandover} key={design.name} state={state} design={design} send={send} online={online} vision={vision} refusal={refusal} locked={locked} />;
 }

@@ -10,6 +10,10 @@ export interface SessionContext {
   projectRoot?: string;
   startedAt: string;
   lastUpdatedAt: string;
+  /** vom Nutzer vergeben, sonst gilt die erste Eingabe */
+  title?: string;
+  /** Git-Branch beim letzten Auftrag */
+  branch?: string;
   historyDigest?: string;
   lastCompactedAt?: string;
 }

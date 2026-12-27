@@ -1,11 +1,12 @@
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { createAppState } from "@/state/app";
 import { createSessionState } from "@/state/session";
 import { createStore } from "@/state/store";
 import { createImageStore, type ImageStore } from "@/core/images";
 import { createRuntimeContext } from "@/core/context";
+import { findGitRoot } from "@/core/context/git";
 import { OpenAICompatibleAdapter, StubProviderAdapter } from "@/provider/adapters";
 import { createProviderRegistry } from "@/provider/registry";
 import {
@@ -30,6 +31,7 @@ import {
   type SkillSource
 } from "@/runtime/skills";
 import { discoverExternalPlugins, discoverPlugins, type LoadedPlugin } from "@/runtime/plugins";
+import { programFilter } from "@/runtime/extensions/install";
 import { resolvePath } from "@/runtime/tools/core/util";
 import { urlsFromText } from "@/runtime/web/urls";
 import { connectMcpServers, type McpClient, type McpServerConfig } from "@/runtime/mcp";
@@ -60,6 +62,8 @@ export interface RuntimeConfigOverrides {
   permissionMode?: PermissionMode;
   voice?: boolean;
   fresh?: boolean;
+  /** nur für Tests: statt ~/.proletaria für eigene Plugins, Skills, Agenten und Befehle */
+  home?: string;
 }
 
 export interface AppRuntime {
@@ -111,23 +115,13 @@ export function applyRuntimeConfigOverrides(
   };
 }
 
-function findGitRoot(cwd: string): string | undefined {
-  let dir = cwd;
-  for (;;) {
-    if (existsSync(join(dir, ".git"))) return dir;
-    const parent = dirname(dir);
-    if (parent === dir) return undefined;
-    dir = parent;
-  }
-}
-
 /** Quellen in aufsteigender Priorität: Nutzer < Plugins < Projekt. */
-function extensionSources(cwd: string, kind: "skills" | "agents" | "commands", plugins: LoadedPlugin[], includeClaude: boolean): SkillSource[] {
+function extensionSources(cwd: string, kind: "skills" | "agents" | "commands", plugins: LoadedPlugin[], includeClaude: boolean, own: string): SkillSource[] {
   const home = homedir();
   const pluginDir = (p: LoadedPlugin) => (kind === "skills" ? p.skillsDir : kind === "agents" ? p.agentsDir : p.commandsDir);
   return [
     ...(includeClaude ? [{ dir: join(home, ".claude", kind), source: "user:.claude" }] : []),
-    { dir: join(home, ".proletaria", kind), source: "user" },
+    { dir: join(own, kind), source: "user" },
     ...plugins.map((p) => ({ dir: pluginDir(p), source: `plugin:${p.name}`, prefix: kind === "skills" ? p.name : undefined })),
     ...(includeClaude ? [{ dir: join(cwd, ".claude", kind), source: "project:.claude" }] : []),
     { dir: join(cwd, ".proletaria", kind), source: "project" }
@@ -154,9 +148,12 @@ export async function createAppRuntime(
   };
 
   const includeClaude = settings.includeClaudeDirs !== false;
+  const home = overrides?.home ?? join(homedir(), ".proletaria");
   const ownPlugins = await discoverPlugins(
-    [join(homedir(), ".proletaria", "plugins"), join(cwd, ".proletaria", "plugins")],
-    settings.enabledPlugins
+    [join(home, "plugins"), join(cwd, ".proletaria", "plugins")],
+    settings.enabledPlugins,
+    // Selbst Hochgeladenes startet nur Programme, wenn das erlaubt wurde
+    await programFilter(home)
   );
   const externalPlugins = await discoverExternalPlugins(
     (settings.pluginDirs ?? []).map((dir) => resolvePath(cwd, dir)),
@@ -176,10 +173,10 @@ export async function createAppRuntime(
   // Skills, Agents, Commands
   const skills = await discoverSkills([
     ...(settings.skillDirs ?? []).map((dir) => ({ dir: resolvePath(cwd, dir), source: "skillDirs" })),
-    ...extensionSources(cwd, "skills", plugins, includeClaude)
+    ...extensionSources(cwd, "skills", plugins, includeClaude, home)
   ]);
-  const agents = await discoverMarkdownDefinitions(extensionSources(cwd, "agents", plugins, includeClaude));
-  const commands = await discoverMarkdownDefinitions(extensionSources(cwd, "commands", plugins, includeClaude));
+  const agents = await discoverMarkdownDefinitions(extensionSources(cwd, "agents", plugins, includeClaude, home));
+  const commands = await discoverMarkdownDefinitions(extensionSources(cwd, "commands", plugins, includeClaude, home));
 
   // Nicht gelistete Skills: zur Eingabe passende vorschlagen, sonst erfährt das Modell nie von ihnen
   const { searchable } = splitSkills(skills, settings.pinnedSkills);

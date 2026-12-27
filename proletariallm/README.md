@@ -58,7 +58,8 @@ proletaria --ui
 ```
 
 Öffnet Chat, Rückfragen, geänderte Dateien, Aufgaben, frühere Sitzungen und Einstellungen im Browser, für den Ordner,
-in dem du den Befehl startest. `Strg+K` oder `/` im leeren Eingabefeld sucht in Befehlen, Skills und Sitzungen.
+in dem du den Befehl startest. Chats stehen links nach Projekt und Branch; über „…“ benennst du sie um oder löschst sie.
+Das Plus neben dem Eingabefeld hängt Dateien und Ordner an, importiert GitHub-Issues (mit `gh`) und wechselt den Berechtigungsmodus. `Strg+K` oder `/` im leeren Eingabefeld sucht in Befehlen, Skills und Sitzungen.
 Seite neu laden ist jederzeit möglich, auch während der Agent arbeitet. Beenden mit `Strg+C` im Terminal.
 
 Bilder und Screenshots fügst du mit `Strg+V` ein, ziehst sie auf das Eingabefeld oder wählst sie über den Bildknopf:
@@ -81,6 +82,9 @@ Bringt ein Ordner eigene Hooks, MCP-Server, Rechte oder einen gespeicherten Stan
 Öffnen, ob du ihm vertraust. Im Terminal gibt es diese Rückfrage nicht. Ollama und das Modell müssen installiert sein, sie stecken nicht in der exe.
 
 ## Skills und Plugins aus Claude Code
+
+Unter „Einstellungen → Erweiterungen“ lädst du ein Plugin oder einen Skill als ZIP, Ordner oder `SKILL.md` hoch. Bringt ein
+Plugin eigene Programme mit (Hooks, MCP-Server), zeigt die Vorschau jeden Befehl; sie starten nur, wenn du es ankreuzt.
 
 `~/.proletaria/settings.json` kann vorhandene Plugin-Ordner einbinden, ohne sie zu kopieren:
 
@@ -133,7 +137,7 @@ Unterbrechen geht jederzeit mit `Strg+C`. Derselbe Befehl überspringt Fertiges 
 
 ## Webseiten, Apps, Canvas und Logos entwerfen
 
-Im Bereich „Design“ entwirft das Modell eine Webseite, eine klickbare App-Oberfläche, eine Canvas (Plakat, Kachel, Folie in fester Größe) oder ein Logo, und du siehst sie daneben:
+Im Bereich „Design“ beschreibst du in einem Satz, was du willst, oder legst es genauer fest. Dort entwirft das Modell eine Webseite, eine klickbare App-Oberfläche, eine Canvas (Plakat, Kachel, Folie in fester Größe) oder ein Logo, und du siehst sie daneben:
 
 1. Art, Titel und Zweck angeben, auf Wunsch ein Bild als Vorlage. Der erste Entwurf dauert zwei bis vier Minuten.
    Fehlen Angaben wie Ort oder Termin, setzt das Modell Beispiele ein und nennt sie: vor dem Veröffentlichen ersetzen.

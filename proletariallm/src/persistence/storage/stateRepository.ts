@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AppState } from "@/state/app";
 import type { SessionState } from "@/state/session";
@@ -50,6 +50,10 @@ export class LocalStateRepository {
   async loadSessionState(sessionId: string): Promise<SessionState | null> {
     await this.ensureReady();
     return readJsonFile<SessionState>(join(this.paths.sessionsDir, `${sessionId}.json`));
+  }
+
+  async deleteSessionState(sessionId: string): Promise<void> {
+    await rm(join(this.paths.sessionsDir, `${sessionId}.json`), { force: true });
   }
 
   async saveSessionState(sessionState: SessionState): Promise<void> {

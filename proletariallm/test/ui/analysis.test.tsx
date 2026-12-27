@@ -48,7 +48,7 @@ test("Datenbank aus: Erklärung und Startknopf, sonst nur Erklärung", () => {
 });
 test("Sicherheit in Worten, Bereich in der Navigation", () => {
   expect([certainty(0.8), certainty(0.5), certainty(0.2), certainty(null)]).toEqual(["sicher", "eher sicher", "unsicher", "ohne Angabe"]);
-  const nav = renderToStaticMarkup(<Sidebar view="analysis" current="" sessions={[]} running={false} onView={none} send={none} />);
+  const nav = renderToStaticMarkup(<Sidebar view="analysis" current="" projects={[]} open="" running={false} onView={none} send={none} />);
   expect(nav.indexOf("Pläne")).toBeLessThan(nav.indexOf("Analyse"));
   expect(nav.indexOf("Analyse")).toBeLessThan(nav.indexOf("Einstellungen"));
 });

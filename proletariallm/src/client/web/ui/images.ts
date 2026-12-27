@@ -1,5 +1,5 @@
 import { MAX_EDGE, MAX_IMAGES } from "@/core/images/limits";
-import type { UiUpload } from "../state";
+import { ATTACHED, type UiUpload } from "../state";
 
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 /** Darüber wird aus dem PNG ein JPEG, damit vier Bilder zusammen in eine Nachricht passen. */
@@ -13,6 +13,33 @@ export function pickImages(files: Iterable<File>, have: number): { files: File[]
   if (picked.length < images.length) return { files: picked, problem: `Höchstens ${MAX_IMAGES} Bilder je Nachricht.` };
   if (images.length < all.length) return { files: picked, problem: "Nur PNG, JPEG, WebP und GIF." };
   return { files: picked };
+}
+
+/** Angehängtes, das nicht als Bild mitgeht: der Agent bekommt nur den Pfad */
+export interface Attachment { kind: "Datei" | "Ordner"; path: string }
+export const MAX_ATTACHMENTS = 10;
+/** Wie MAX_FILE_BYTES am Server; hier, damit nichts Zu-Großes erst hochgeladen wird */
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+/** Ohne die Kennung, die der Server vor den Dateinamen setzt */
+export const attachmentLabel = ({ kind, path }: Attachment): string => {
+  const name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+  return kind === "Datei" ? name.replace(/^[0-9a-f]{8}-/, "") : name;
+};
+
+export function splitFiles(files: Iterable<File>): { images: File[]; others: File[] } {
+  const all = [...files];
+  return { images: all.filter((file) => IMAGE_TYPES.includes(file.type)), others: all.filter((file) => !IMAGE_TYPES.includes(file.type)) };
+}
+
+/** Hängt die Pfade an den Text. Ein zurückgegebener Text hat den Block schon, dann wird er nur ergänzt. */
+export function withAttachments(text: string, attachments: Attachment[]): string {
+  if (!attachments.length) return text;
+  const body = text.trimEnd();
+  const known = ATTACHED.test(body);
+  const lines = attachments.map((a) => `- ${a.kind}: ${a.path}`).filter((line) => !known || !body.split("\n").includes(line));
+  if (known) return [body, ...lines].join("\n");
+  return `${body ? `${body}\n\n` : ""}Angehängt:\n${lines.join("\n")}`;
 }
 
 export function fitSize(width: number, height: number): { width: number; height: number } {
