@@ -1,16 +1,17 @@
 import type { BrowserPage } from "./browser";
 import { MEASURE_MS, withDesign } from "./capture";
 import { logoSvg } from "./export";
+import { wrongWeekdays } from "./dates";
 import { duplicateIds } from "./ids";
 import { missingPictures } from "./pictures";
 import type { CanvasSize, DesignKind } from "./store";
 
 export interface Finding {
-  kind: "ueberdeckt" | "rand" | "ueberlauf" | "kontrast" | "kennung" | "bild";
+  kind: "ueberdeckt" | "rand" | "ueberlauf" | "kontrast" | "kennung" | "bild" | "datum";
   /** fertiger Satz, der das Element nennt */
   text: string;
 }
-const KINDS: Finding["kind"][] = ["bild", "ueberdeckt", "rand", "ueberlauf", "kontrast", "kennung"];
+const KINDS: Finding["kind"][] = ["bild", "ueberdeckt", "rand", "ueberlauf", "kontrast", "datum", "kennung"];
 const MAX_FINDINGS = 8;
 const PHONE = 390;
 const DESKTOP = 1280;
@@ -225,6 +226,7 @@ export async function checkDesign(html: string, kind: DesignKind, size?: CanvasS
     return [...first, ...(await measure(page, false))];
   }, { settle: MEASURE_MS, signal: patience(signal) });
   found.push(...duplicateIds(html).map((id): Finding => ({ kind: "kennung", text: `Die Kennung id="${id}" kommt mehrmals vor.` })));
+  if (kind !== "logo") found.push(...wrongWeekdays(html).map((text): Finding => ({ kind: "datum", text })));
   found.push(...missingPictures(html).map((src): Finding => ({ kind: "bild", text: `Das Bild ${src} gibt es nicht. Nur die genannten Bilder verwenden.` })));
   const texts = new Set<string>();
   return found.filter(({ text }) => !texts.has(text) && texts.add(text)).sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind)).slice(0, MAX_FINDINGS);

@@ -154,7 +154,7 @@ Eine Canvas lässt sich auch leer beginnen und mit Text, Rechteck und Kreis selb
 **Logos** entstehen in drei Richtungen nacheinander: Bildzeichen mit Namen, Wortmarke, Monogramm. Du nimmst eine, die anderen bleiben als Fassungen. Drei Varianten gehen auf Wunsch auch bei den anderen Arten.
 Ein Klick wählt die ganze Gruppe, ein Doppelklick ein Teil daraus. Teile lassen sich ziehen, an der Ecke im Verhältnis vergrößern und umfärben; mit der Tastatur verschiebt `Alt+Pfeil`, `Alt++` und `Alt+-` ändern die Größe. Daneben siehst du das Logo in 32 Pixeln und auf dunklem Grund.
 
-**Selbstprüfung:** Nach jedem Schreiben misst das Programm im Browser nach: überdeckte und abgeschnittene Texte, seitliches Rollen am Handy, zu wenig Kontrast, doppelte Kennungen. Die Befunde gehen an das Modell zurück.
+**Selbstprüfung:** Nach jedem Schreiben misst das Programm im Browser nach: überdeckte und abgeschnittene Texte, seitliches Rollen am Handy, zu wenig Kontrast, doppelte Kennungen, falsche Wochentage bei Terminen. Bei Logos dazu fehlende oder verdeckte Buchstaben, Größe und Sitz. Die Befunde gehen an das Modell zurück.
 Den ersten ganzen Entwurf sieht es sich außerdem einmal selbst an und bessert nach. Das braucht ein Modell, das Bilder versteht, und lässt sich im Formular abschalten. Es findet grobe Fehler, keine schlechten Ideen.
 
 **Eigene Bilder** kommen über den Knopf „Bild“, durch Ziehen auf die Vorschau oder mit `Strg+V` hinein: hinter das gewählte Element oder an die Stelle des gewählten Bildes. Sie liegen unter `design/<name>/bilder/`, zusammen höchstens 20 MB.

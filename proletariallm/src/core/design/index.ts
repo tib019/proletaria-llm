@@ -15,4 +15,5 @@ export * from "./check";
 export * from "./pictures";
 export * from "./fonts";
 export * from "./style";
+export * from "./dates";
 export * from "./review";
