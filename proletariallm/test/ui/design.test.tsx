@@ -51,7 +51,7 @@ test("während der Agent am Entwurf arbeitet, ist er gesperrt und lässt sich an
   const html = view(state({ running: true, design: { ...design, running: true } }));
   expect(html).toContain("Wird geändert");
   expect(html).toContain('aria-label="Anhalten"');
-  expect(view(state({ running: true, design: { ...design, running: true, versions: [], items: [] } }))).toContain("ein bis zwei Minuten");
+  expect(view(state({ running: true, design: { ...design, running: true, versions: [], items: [] } }))).toContain("zwei bis vier Minuten");
 });
 test("arbeitet etwas anderes, sagt das Eingabefeld warum es nicht geht, und hält nichts Fremdes an", () => {
   const html = view(state({ running: true }));
@@ -84,4 +84,11 @@ test("eine Ablehnung steht dort, wo sie ausgelöst wurde", () => {
   expect(html.indexOf("Geht gerade nicht.")).toBeLessThan(html.indexOf("design-view"));
   const restore = renderToStaticMarkup(<Design state={state()} send={none} refusal={{ message: "Geht gerade nicht.", n: 1 }} />);
   expect(restore.indexOf("Geht gerade nicht.")).toBeGreaterThan(restore.indexOf("design-view"));
+});
+test("eine App öffnet in Handybreite, eine Webseite am Desktop", () => {
+  const width = (kind: "app" | "webseite") => {
+    const s = state();
+    return /<button aria-pressed="true" title="(\d+) Pixel"/.exec(renderToStaticMarkup(<Design state={{ ...s, design: { ...s.design!, kind } }} send={none} />))?.[1];
+  };
+  expect([width("app"), width("webseite")]).toEqual(["390", "1280"]);
 });

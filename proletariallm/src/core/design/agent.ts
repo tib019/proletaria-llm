@@ -25,7 +25,8 @@ Gestaltung
 - Abstände in Vielfachen von 4 px, zusammengehörende Dinge enger als fremde.
 - Eine Akzentfarbe, sparsam eingesetzt. Kontrast von Text mindestens 4,5:1. Keine beliebigen Verläufe, keine Emojis als Symbole.
 - Ab 390 px Breite ohne seitliches Rollen, Bedienflächen mindestens 44 px hoch.
-- Konkrete, glaubwürdige Inhalte zum Zweck statt Platzhalter. Erfinde keine Zitate, Kundenstimmen oder Zahlen als Tatsache.`;
+- Konkrete, glaubwürdige Inhalte zum Zweck statt Platzhalter. Erfinde keine Zitate, Kundenstimmen oder Zahlen als Tatsache.
+- Fehlen Ort, Termin, Namen oder Kontakt, setze Beispiele ein, bei E-Mail und Web immer unter example.org. Nenne in der Antwort jedes erfundene Beispiel: „Noch zu ersetzen: …“.`;
 
 const APP = `
 

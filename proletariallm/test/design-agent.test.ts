@@ -112,3 +112,8 @@ test("gibt es das gewählte Element nicht mehr, fragt niemand das Modell", async
   await expect(run("größer", "77")).rejects.toThrow("Das gewählte Element gibt es nicht mehr.");
   expect(requests).toHaveLength(0);
 });
+test("Erfundene Angaben soll das Modell nennen, Kontakte nur mit Beispieladresse", () => {
+  const prompt = designSystemPrompt("webseite", "27.12.2026");
+  expect(prompt).toContain("example.org");
+  expect(prompt).toContain("zu ersetzen");
+});

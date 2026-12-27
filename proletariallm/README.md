@@ -135,7 +135,8 @@ Unterbrechen geht jederzeit mit `Strg+C`. Derselbe Befehl überspringt Fertiges 
 
 Im Bereich „Design“ entwirft das Modell eine Webseite oder eine klickbare App-Oberfläche, und du siehst sie daneben:
 
-1. Art, Titel und Zweck angeben, auf Wunsch ein Bild als Vorlage. Der erste Entwurf dauert ein bis zwei Minuten.
+1. Art, Titel und Zweck angeben, auf Wunsch ein Bild als Vorlage. Der erste Entwurf dauert zwei bis vier Minuten.
+   Fehlen Angaben wie Ort oder Termin, setzt das Modell Beispiele ein und nennt sie: vor dem Veröffentlichen ersetzen.
 2. Unter „Bearbeiten“ ein Element anklicken und schreiben, was sich daran ändern soll. Der Rest bleibt, wie er ist.
    Mit den Pfeiltasten wechselst du das Element, `Esc` wählt das umgebende.
 3. Unter „Ansehen“ reagieren Knöpfe und Navigation, dazu Handy, Tablet, Desktop oder eine eigene Breite.

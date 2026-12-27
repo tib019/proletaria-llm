@@ -78,7 +78,7 @@ async function download(design: UiDesign, format: "html" | "png", width: number)
 function Workspace({ state, design, send, online, vision, refusal, locked }: { state: UiState; design: UiDesign; send: Send; online?: boolean; vision?: boolean; refusal?: Refusal; locked?: string }) {
   const [tab, setTab] = useState<"talk" | "preview">("preview");
   const [mode, setMode] = useState<Mode>("bearbeiten");
-  const [width, setWidth] = useState<number>(1280);
+  const [width, setWidth] = useState<number>(design.kind === "app" ? 390 : 1280);
   const [version, setVersion] = useState<number | null>(null);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [exporting, setExporting] = useState<"html" | "png">();
@@ -146,14 +146,14 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
           </div>
           <WidthField width={width} onChange={setWidth} />
           {shown === "bearbeiten" && views.length > 1 && (
-            <select aria-label="Ansicht" title="Welche Ansicht der App du bearbeitest" value={part !== null && views.includes(part) ? part : views[0]} onChange={(e) => setPart(e.target.value)}>
+            <select className="part" aria-label="Ansicht" title="Welche Ansicht der App du bearbeitest" value={part !== null && views.includes(part) ? part : views[0]} onChange={(e) => setPart(e.target.value)}>
               {views.map((name) => <option key={name}>{name}</option>)}
             </select>
           )}
           <span className="space" />
           {design.versions.length > 0 && (
-            <select aria-label="Fassung" value={version ?? latest} disabled={design.running} onChange={(e) => setVersion(Number(e.target.value))}>
-              {design.versions.toReversed().map((v) => <option key={v} value={v}>Fassung {v}{v === latest ? " (neueste)" : ""}</option>)}
+            <select aria-label="Fassung" title="Die oberste ist die neueste" value={version ?? latest} disabled={design.running} onChange={(e) => setVersion(Number(e.target.value))}>
+              {design.versions.toReversed().map((v) => <option key={v} value={v}>Fassung {v}</option>)}
             </select>
           )}
           {old
@@ -167,7 +167,7 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
         <div className="design-canvas">
           {preview.html || design.versions.length > 0
             ? <DesignPreview design={design} html={preview.html} mode={shown} width={width} selected={selected} onSelect={select} view={part} onViews={setViews} />
-            : <p className="hint blank">{design.running ? "Der erste Entwurf dauert ein bis zwei Minuten." : "Noch leer. Beschreibe im Gespräch, was entstehen soll."}</p>}
+            : <p className="hint blank">{design.running ? "Der erste Entwurf dauert zwei bis vier Minuten." : "Noch leer. Beschreibe im Gespräch, was entstehen soll."}</p>}
           {design.running && <p className="cover" role="status"><span><span className="pulse" />Wird geändert …</span></p>}
         </div>
       </section>
