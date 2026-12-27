@@ -9,7 +9,7 @@ import { DesignProps } from "@/client/web/ui/DesignProps";
 import { Sidebar } from "@/client/web/ui/Sidebar";
 
 const none = () => undefined;
-const inspect = { color: "#111111", background: null, fontSize: 16, fontWeight: 400, align: "left" as const, radius: 4, paddingBlock: 0, paddingInline: 0, marginStart: 0, marginEnd: 0, width: 200, height: 40, left: 0, top: 0, parts: ["Anmelden"], before: null, after: "9", sizable: true, picture: false, fixed: false };
+const inspect = { color: "#111111", background: null, fontSize: 16, fontWeight: 400, align: "left" as const, radius: 4, paddingBlock: 0, paddingInline: 0, marginStart: 0, marginEnd: 0, width: 200, height: 40, left: 0, top: 0, parts: ["Anmelden"], before: null, after: "9", sizable: true, picture: false, fixed: false, svg: null, fill: null, stroke: null };
 const design: UiDesign = { name: "kreis", title: "Lesekreis", kind: "webseite", items: [{ id: "1", kind: "user", text: "größer" }], running: false, versions: [1, 2, 3], revision: 4, history: { undo: false, redo: false } };
 const state = (extra: Partial<UiState> = {}): UiState => ({ ...emptyState(), design, ...extra });
 const view = (s: UiState) => renderToStaticMarkup(<Design state={s} send={none} />);
@@ -162,4 +162,15 @@ test("das Formular schlägt beim Logo drei Varianten vor", () => {
   const input = { kind: "logo" as const, title: "K", purpose: "P", audience: "", tone: "" };
   expect(designRequest({ ...input, variants: 3 }, [])).toMatchObject({ kind: "logo", variants: 3 });
   expect(designRequest({ ...input, kind: "canvas", size: { width: 100, height: 100 }, variants: 3 }, [], true)).not.toHaveProperty("variants");
+});
+
+test("im Logo gibt es Füllung und Linie statt Abständen, bei einer Gruppe keine Farben", () => {
+  const props = (change: object) => renderToStaticMarkup(<DesignProps id="3" label="Kreis" inspect={{ ...inspect, parts: [], ...change } as never} free={false} disabled={false} onOp={none} onTry={none} />);
+  const form = props({ svg: "form", fill: "#111111" });
+  for (const text of ["Füllung", "Linie", "Nach vorn", "Duplizieren"]) expect(form).toContain(text);
+  for (const text of ["Hintergrund", "Ecken", "Innen oben", "alle Breiten", "Schriftgröße"]) expect(form).not.toContain(text);
+  expect(props({ svg: "text", parts: ["A"] })).toContain("Schriftgröße");
+  expect(props({ svg: "gruppe" })).not.toContain("Füllung");
+  expect(props({ svg: "logo", fixed: true })).not.toContain("Löschen");
+  for (const change of [{ svg: "x" }, { fill: "red" }, { stroke: 1 }]) expect(canvasMessage({ type: "canvas", event: "select", id: "8", label: "", inspect: { ...inspect, ...change } })).toBeUndefined();
 });

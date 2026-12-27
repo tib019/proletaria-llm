@@ -1,15 +1,19 @@
 /** Handgriffe auf der Canvas. Sie ändern den Quelltext anhand der Kennung, nie eine Kopie der laufenden Seite. */
 export type StyleName =
   | "color" | "background" | "font-size" | "font-weight" | "text-align" | "border-radius" | "padding-block" | "padding-inline"
-  | "margin-block-start" | "margin-block-end" | "width" | "height" | "left" | "top";
+  | "margin-block-start" | "margin-block-end" | "width" | "height" | "left" | "top" | "fill" | "stroke";
 /** Zahl = Pixel, null nimmt die Angabe wieder weg */
 export type StyleSet = Partial<Record<StyleName, string | number | null>>;
 export type Shape = "text" | "rechteck" | "kreis";
+/** wie in SVG: a b c d e f */
+export type Matrix = [number, number, number, number, number, number];
 export type CanvasOp =
   /** part: das wievielte direkte Textstück des Elements */
   | { op: "text"; id: string; part: number; text: string; /** was dort stand; passt es nicht mehr, wird nichts geändert */ was?: string }
   | { op: "style"; id: string; set: StyleSet }
   | { op: "move"; id: string; next: string; side: "before" | "after" }
+  /** nur im Logo: verschiebt oder vergrößert, vor allem, was schon da ist */
+  | { op: "transform"; id: string; matrix: Matrix }
   | { op: "duplicate"; id: string }
   | { op: "delete"; id: string }
   | { op: "add"; shape: Shape; left: number; top: number };
@@ -25,8 +29,12 @@ const VALUES: Record<StyleName, (value: unknown) => boolean> = {
   color, background: (value) => color(value) || value === "transparent",
   "font-size": px(8, 400), "font-weight": oneOf(400, 500, 600, 700, 800), "text-align": oneOf("left", "center", "right"),
   "border-radius": px(0), "padding-block": px(0), "padding-inline": px(0), "margin-block-start": px(-MAX_PX), "margin-block-end": px(-MAX_PX),
-  width: px(0), height: px(0), left: px(-MAX_PX), top: px(-MAX_PX)
+  width: px(0), height: px(0), left: px(-MAX_PX), top: px(-MAX_PX),
+  fill: (value) => color(value) || value === "none", stroke: (value) => color(value) || value === "none"
 };
+const isMatrix = (value: unknown): value is Matrix => Array.isArray(value) && value.length === 6
+  && value.every((part) => typeof part === "number" && Number.isFinite(part) && Math.abs(part) <= 10_000) && Math.abs(value[0] * value[3] - value[1] * value[2]) > 1e-9;
+const DRAWN = new Set(["fill", "stroke", "font-size", "font-weight"]);
 const SHAPES: Record<Shape, string> = {
   text: `<p style="position:absolute;left:Xpx;top:Ypx;margin:0;font-size:40px;color:#1c1c1c">Text</p>`,
   rechteck: `<div style="position:absolute;left:Xpx;top:Ypx;width:240px;height:240px;background:#c9d6e2"></div>`,
@@ -36,7 +44,7 @@ const SHAPES: Record<Shape, string> = {
 /** Der Rahmen zeigt fremden Code: Was nicht genau passt, gilt nicht. */
 export function parseOp(data: unknown): CanvasOp | undefined {
   if (typeof data !== "object" || data === null) return undefined;
-  const { op, id, part, text, was, set, next, side, shape, left, top } = data as Record<string, unknown>;
+  const { op, id, part, text, was, set, next, side, shape, left, top, matrix } = data as Record<string, unknown>;
   if (op === "add") {
     if (typeof shape !== "string" || !Object.hasOwn(SHAPES, shape) || !VALUES.left(left) || !VALUES.top(top)) return undefined;
     return { op, shape: shape as Shape, left: left as number, top: top as number };
@@ -44,6 +52,7 @@ export function parseOp(data: unknown): CanvasOp | undefined {
   if (typeof id !== "string" || !ID.test(id)) return undefined;
   switch (op) {
     case "delete": case "duplicate": return { op, id };
+    case "transform": return isMatrix(matrix) ? { op, id, matrix } : undefined;
     case "move": return typeof next === "string" && ID.test(next) && (side === "before" || side === "after") ? { op, id, next, side } : undefined;
     case "text": return typeof text === "string" && text.length <= MAX_TEXT && Number.isInteger(part) && (part as number) >= 0 && (was === undefined || (typeof was === "string" && was.length <= MAX_TEXT)) ? { op, id, part: part as number, text, ...(was === undefined ? {} : { was }) } : undefined;
     case "style": {
@@ -57,7 +66,7 @@ export function parseOp(data: unknown): CanvasOp | undefined {
 }
 
 /** Stellen im Quelltext. inner fehlt bei leeren Elementen wie img, end auch bei fehlendem schließendem Tag. */
-interface Range { id: string; parent: string | null; start: number; end?: number; from?: number; to?: number; view: boolean; area: boolean }
+interface Range { id: string; parent: string | null; start: number; end?: number; from?: number; to?: number; view: boolean; area: boolean; /** das Logo selbst */ logo: boolean; /** Teil des Logos */ drawn: boolean }
 
 /** Beginnt eines davon in einem <p>, endet der Absatz für den Browser dort, egal wo </p> steht */
 const BLOCKS = new Set("address article aside blockquote center details dialog dir div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr main menu nav ol p pre search section summary table ul".split(" "));
@@ -76,7 +85,7 @@ function outline(html: string): Map<string, Range> {
     element(element) {
       const id = element.getAttribute("data-d") ?? "";
       if (!ID.test(id) || found.has(id)) return;
-      found.set(id, { id, parent: stack.at(-1) ?? null, start: 0, view: element.hasAttribute("data-ansicht"), area: element.hasAttribute("data-flaeche") });
+      found.set(id, { id, parent: stack.at(-1) ?? null, start: 0, view: element.hasAttribute("data-ansicht"), area: element.hasAttribute("data-flaeche"), logo: element.tagName.toLowerCase() === "svg" && element.hasAttribute("data-logo"), drawn: stack.some((outer) => found.get(outer)!.logo) });
       const tag = element.tagName.toLowerCase();
       tags.set(id, tag);
       if (BLOCKS.has(tag)) for (const outer of stack.toReversed()) {
@@ -206,6 +215,45 @@ function setStyle(html: string, id: string, set: StyleSet): string {
   }).transform(html);
 }
 
+/** Im Logo gelten Attribute: So liest und ändert sie auch der Agent */
+function setDrawn(html: string, id: string, set: StyleSet): string {
+  let done = false;
+  return new HTMLRewriter().on(`[data-d="${id}"]`, {
+    element(element) {
+      if (done) return;
+      done = true;
+      const style = element.getAttribute("style");
+      const old = declarations(readStyle(style ?? ""));
+      const rest = old.filter(([name]) => !Object.hasOwn(set, name.toLowerCase()));
+      if (rest.length < old.length) { if (rest.length) element.setAttribute("style", rest.map(([name, value]) => `${name}:${value}`).join(";").replace(/&/g, "&amp;")); else element.removeAttribute("style"); }
+      for (const [name, value] of Object.entries(set)) if (value === null || value === undefined) element.removeAttribute(name); else element.setAttribute(name, String(value));
+    }
+  }).transform(html);
+}
+
+const NUMBER = String.raw`\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*`;
+const FIRST_MATRIX = new RegExp(`^\\s*matrix\\(${Array(6).fill(NUMBER).join("[\\s,]?")}\\)`, "i");
+const tidy = (value: number, digits: number) => Number(value.toFixed(digits)) + 0;
+
+function setTransform(html: string, id: string, m: Matrix): string {
+  let done = false;
+  return new HTMLRewriter().on(`[data-d="${id}"]`, {
+    element(element) {
+      if (done) return;
+      done = true;
+      // Im Stil stächen diese Angaben das Attribut aus, und es bewegte sich nichts
+      if (declarations(readStyle(element.getAttribute("style") ?? "")).some(([name]) => /^(transform|translate|scale|rotate)/i.test(name))) throw new Error("Dieses Teil ist im Stil verschoben. Lass das den Agenten ändern.");
+      const old = (element.getAttribute("transform") ?? "").trim();
+      const first = FIRST_MATRIX.exec(old);
+      const [a, b, c, d, e, f] = first ? first.slice(1).map(Number) : [1, 0, 0, 1, 0, 0];
+      // Mit der vorhandenen ausmultipliziert, sonst wüchse die Angabe mit jedem Zug
+      const next = [m[0] * a + m[2] * b, m[1] * a + m[3] * b, m[0] * c + m[2] * d, m[1] * c + m[3] * d, m[0] * e + m[2] * f + m[4], m[1] * e + m[3] * f + m[5]];
+      const matrix = `matrix(${next.map((value, i) => tidy(value, i < 4 ? 5 : 3)).join(" ")})`;
+      element.setAttribute("transform", [matrix, old.slice(first?.[0].length ?? 0).trim()].filter(Boolean).join(" "));
+    }
+  }).transform(html);
+}
+
 /** Eine Kopie auf der Fläche liegt sonst unsichtbar genau auf dem Original */
 function shifted(source: string, id: string): string {
   let style = "";
@@ -235,11 +283,20 @@ export function applyOp(html: string, op: CanvasOp): string {
   if (op.op === "style") {
     const target = all.get(op.id);
     if (!target) throw new Error("Das Element gibt es nicht mehr.");
+    if (target.logo || target.drawn || "fill" in op.set || "stroke" in op.set) {
+      if (!target.drawn || !Object.keys(op.set).every((name) => DRAWN.has(name))) throw new Error("Das geht nur bei Teilen im Logo, und dort nur Farben und Schrift.");
+      return setDrawn(html, op.id, op.set);
+    }
     if (target.area && ["width", "height", "left", "top"].some((name) => name in op.set)) throw new Error("Die Fläche selbst behält ihre Größe.");
     return setStyle(html, op.id, op.set);
   }
   const target = whole(op.id);
   if (op.op === "text") return setText(html, target, [...all.values()].filter((range) => range.parent === op.id).sort((a, b) => a.start - b.start), op.part, op.text, op.was);
+  if (target.logo) throw new Error("Das Logo selbst bleibt, wie es ist. Ändern lassen sich seine Teile.");
+  if (op.op === "transform") {
+    if (!target.drawn) throw new Error("Das geht nur bei Teilen im Logo.");
+    return setTransform(html, op.id, op.matrix);
+  }
   if (target.area) throw new Error("Die Fläche selbst bleibt, wie sie ist.");
   if (op.op === "move") {
     const next = whole(op.next);
@@ -262,7 +319,8 @@ export function applyOp(html: string, op: CanvasOp): string {
   if (target.view) throw new Error("Ansichten ändert der Agent.");
   const space = html.slice(0, target.start).match(/\s*$/)![0];
   if (op.op === "delete") return splice(html, target.start - (/^\s/.test(html.slice(target.end)) ? space.length : 0), target.end, "");
+  const source = html.slice(target.start, target.end);
   // Kennungen vergibt die Ablage neu; doppelte id-Namen wären ungültig
-  const copy = new HTMLRewriter().on("*", { element(element) { for (const name of ["data-d", "id"]) if (element.hasAttribute(name)) element.removeAttribute(name); } }).transform(target.parent !== null && all.get(target.parent)?.area ? shifted(html.slice(target.start, target.end), op.id) : html.slice(target.start, target.end));
+  const copy = new HTMLRewriter().on("*", { element(element) { for (const name of ["data-d", "id"]) if (element.hasAttribute(name)) element.removeAttribute(name); } }).transform(target.drawn ? setTransform(source, op.id, [1, 0, 0, 1, SHIFT, SHIFT]) : target.parent !== null && all.get(target.parent)?.area ? shifted(source, op.id) : source);
   return splice(html, target.end, target.end, space + copy);
 }

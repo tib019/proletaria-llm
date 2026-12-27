@@ -99,21 +99,32 @@ export function DesignProps({ id, label, inspect, free, disabled, refused = 0, o
       {inspect.background !== null && <button type="button" className="quiet" onClick={() => set({ background: "transparent" })}>ohne</button>}
     </ColorField>
   </div>;
-  const [back, front] = free ? ["Nach hinten", "Nach vorn"] : ["Eins vor", "Eins zurück"];
+  const { svg } = inspect;
+  const paint = (text: string, name: "fill" | "stroke") => (
+    <ColorField label={text} value={inspect[name]} onTry={(v) => onTry({ [name]: v })} onCommit={(v) => set({ [name]: v })}>
+      {inspect[name] !== null && <button type="button" className="quiet" onClick={() => set({ [name]: "none" })}>ohne</button>}
+    </ColorField>
+  );
+  const weight = (
+    <label className="prop">Stärke
+      <select value={inspect.fontWeight} onChange={(e) => set({ "font-weight": Number(e.target.value) })}>
+        {!WEIGHTS.some(([value]) => value === inspect.fontWeight) && <option value={inspect.fontWeight} disabled>{inspect.fontWeight}</option>}
+        {WEIGHTS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+      </select>
+    </label>
+  );
+  const [back, front] = free || svg ? ["Nach hinten", "Nach vorn"] : ["Eins vor", "Eins zurück"];
   return (
     <Refused value={refused}><fieldset className="props" disabled={disabled}>
       <legend>{label}</legend>
       {inspect.parts.map((text, part) => <TextField key={part} label={inspect.parts.length > 1 ? `Text ${part + 1}` : "Text"} value={text} onCommit={(next) => onOp({ op: "text", id, part, was: text, text: next })} />)}
-      {colors}
+      {svg === "logo" ? <p className="hint">Klick ein Teil an, um es zu ändern.</p> : svg === "gruppe" ? <p className="hint">Mehrere Teile zusammen. Doppelklick wählt eines daraus.</p> : svg ? <div className="prop-group">{paint("Füllung", "fill")}{paint("Linie", "stroke")}</div> : colors}
+      {svg === "text" && <div className="prop-group">{number("Schriftgröße", "font-size", inspect.fontSize, 8, 400)}{weight}</div>}
       {!inspect.fixed && <>
+        {!svg && <>
         <div className="prop-group">
           {number("Schriftgröße", "font-size", inspect.fontSize, 8, 400)}
-          <label className="prop">Stärke
-            <select value={inspect.fontWeight} onChange={(e) => set({ "font-weight": Number(e.target.value) })}>
-              {!WEIGHTS.some(([value]) => value === inspect.fontWeight) && <option value={inspect.fontWeight} disabled>{inspect.fontWeight}</option>}
-              {WEIGHTS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-            </select>
-          </label>
+          {weight}
         </div>
         <div className="segments" role="group" aria-label="Ausrichtung">
           {ALIGNS.map(([value, name]) => <button key={value} type="button" aria-pressed={inspect.align === value} onClick={() => set({ "text-align": value })}>{name}</button>)}
@@ -127,6 +138,7 @@ export function DesignProps({ id, label, inspect, free, disabled, refused = 0, o
           {number("Innen links/rechts", "padding-inline", inspect.paddingInline)}
           {!free && <>{number("Abstand davor", "margin-block-start", inspect.marginStart, -4000)}{number("Abstand danach", "margin-block-end", inspect.marginEnd, -4000)}</>}
         </div>
+        </>}
         <div className="prop-actions">
           <button type="button" disabled={!inspect.before} onClick={() => onOp({ op: "move", id, next: inspect.before!, side: "before" })} title={free ? undefined : "Alt + Pfeil nach oben"}>{back}</button>
           <button type="button" disabled={!inspect.after} onClick={() => onOp({ op: "move", id, next: inspect.after!, side: "after" })} title={free ? undefined : "Alt + Pfeil nach unten"}>{front}</button>
@@ -134,7 +146,7 @@ export function DesignProps({ id, label, inspect, free, disabled, refused = 0, o
           <button type="button" onClick={() => onOp({ op: "delete", id })} title="Entf">Löschen</button>
         </div>
       </>}
-      {!free && <p className="hint">Gilt für alle Breiten.</p>}
+      {!free && !svg && <p className="hint">Gilt für alle Breiten.</p>}
     </fieldset></Refused>
   );
 }

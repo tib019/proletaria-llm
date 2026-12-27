@@ -23,15 +23,17 @@ const neighbour = (value: unknown): value is string | null => value === null || 
 
 function readInspect(data: unknown): Inspect | undefined {
   if (typeof data !== "object" || data === null) return undefined;
-  const { color, background, align, parts, before, after, sizable, picture, fixed, ...rest } = data as Record<string, unknown>;
+  const { color, background, align, parts, before, after, sizable, picture, fixed, svg, fill, stroke, ...rest } = data as Record<string, unknown>;
   const numbers = ["fontSize", "fontWeight", "radius", "paddingBlock", "paddingInline", "marginStart", "marginEnd", "width", "height", "left", "top"] as const;
   if (!numbers.every((name) => typeof rest[name] === "number" && Number.isFinite(rest[name]) && Math.abs(rest[name]) <= MAX_NUMBER)) return undefined;
   if (typeof color !== "string" || !COLOR.test(color) || !(background === null || (typeof background === "string" && COLOR.test(background)))) return undefined;
+  const paint = (value: unknown): value is string | null => value === null || (typeof value === "string" && COLOR.test(value));
+  if (!paint(fill) || !paint(stroke) || !(svg === null || svg === "logo" || svg === "gruppe" || svg === "form" || svg === "text")) return undefined;
   if (align !== "left" && align !== "center" && align !== "right") return undefined;
   if (!Array.isArray(parts) || parts.length > MAX_PARTS || !parts.every((part): part is string => typeof part === "string" && part.length <= MAX_TEXT)) return undefined;
   if (!neighbour(before) || !neighbour(after) || typeof sizable !== "boolean" || typeof picture !== "boolean" || typeof fixed !== "boolean") return undefined;
   const sizes = Object.fromEntries(numbers.map((name) => [name, rest[name]])) as Pick<Inspect, (typeof numbers)[number]>;
-  return { ...sizes, color, background, align, parts, before, after, sizable, picture, fixed };
+  return { ...sizes, color, background, align, parts, before, after, sizable, picture, fixed, svg, fill, stroke };
 }
 
 /** Der Rahmen zeigt fremden Code: Nur genau diese Formen zählen, alles andere bleibt ohne Wirkung. */

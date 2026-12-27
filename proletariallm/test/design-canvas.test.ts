@@ -194,3 +194,52 @@ test.skipIf(!browser)("abgegeben wird der Rahmen erst, wenn niemand mehr tippt o
   await Bun.sleep(500);
   expect(await released()).toBe(2);
 }, 20_000);
+
+// Einheiten der Zeichnung sind hier doppelt so groß wie auf dem Schirm
+const logo = (inner: string) => `<svg data-logo data-d="1" viewBox="0 0 1600 1200" style="display:block;width:800px;height:600px">${inner}</svg>`;
+type Matrix = Extract<CanvasOp, { op: "transform" }>;
+const matrix = async () => (await ops()).filter((op): op is Matrix => op.op === "transform").map((op) => op.matrix);
+test.skipIf(!browser)("Logo: Ziehen trifft auch in einer gedrehten Gruppe den Weg der Maus", async () => {
+  await show(logo(`<g data-d="2" transform="rotate(90 400 400)"><rect data-d="3" x="300" y="300" width="200" height="200"/><rect data-d="4" x="700" y="300" width="60" height="60"/></g>`), { id: "3" });
+  // 50 Bildschirmpunkte nach rechts sind 100 Einheiten, in der gedrehten Gruppe nach oben
+  await page.drag([200, 200], [250, 200], { held: "alt" });
+  const [m] = await matrix();
+  expect(m.map((n) => Math.round(n))).toEqual([1, 0, 0, 1, 0, -100]);
+}, 20_000);
+test.skipIf(!browser)("Logo: Gruppe als Ganzes, Doppelklick wählt darin, Einrasten in der Mitte, Griff im Verhältnis, Feinschub", async () => {
+  const group = logo(`<g data-d="2"><rect data-d="3" x="200" y="200" width="200" height="100"/><circle data-d="4" cx="700" cy="250" r="40"/></g><rect data-d="5" x="1200" y="900" width="100" height="100"/>`);
+  await show(group);
+  await page.click(150, 125);
+  expect((await messages()).findLast((m) => m.event === "select")).toMatchObject({ id: "2", inspect: { svg: "gruppe" } });
+  await doubleClick(150, 125);
+  expect((await messages()).findLast((m) => m.event === "select")).toMatchObject({ id: "3", inspect: { svg: "form", fill: "#000000", stroke: null } });
+  await page.click(350, 125);
+  expect((await messages()).findLast((m) => m.event === "select")).toMatchObject({ id: "4" });
+  // Mitte des Rechtecks auf (400, 300) bis auf 4 Punkte: rastet ein
+  await show(group, { id: "5" });
+  await page.drag([625, 475], [404, 297]);
+  expect((await matrix())[0]).toEqual([1, 0, 0, 1, -450, -350]);
+  await show(group, { id: "5" });
+  await page.drag([650, 500], [700, 550]);
+  expect((await matrix())[0]).toEqual([2, 0, 0, 2, -1200, -900]);
+  await show(group, { id: "5" });
+  await page.click(625, 475);
+  await page.key("ArrowRight", "alt");
+  await page.key("ArrowUp", "alt+shift");
+  expect(await matrix()).toEqual([[1, 0, 0, 1, 1, 0], [1, 0, 0, 1, 0, -10]]);
+  // Die Fläche selbst bleibt liegen
+  const before = (await ops()).length;
+  await page.drag([20, 580], [90, 500]);
+  expect(await ops()).toHaveLength(before);
+}, 40_000);
+test.skipIf(!browser)("Logo: Text per Doppelklick tippen, Esc verwirft", async () => {
+  await show(logo(`<g data-d="2"><text data-d="3" x="200" y="400" font-size="200">Kreis</text></g>`));
+  await doubleClick(150, 185);
+  await page.type("Runde & Co");
+  await page.key("Enter");
+  expect(await ops()).toEqual([{ op: "text", id: "3", part: 0, was: "Kreis", text: "Runde & Co" }]);
+  await doubleClick(150, 185);
+  await page.type("weg");
+  await page.key("Escape");
+  expect(await ops()).toHaveLength(1);
+}, 20_000);

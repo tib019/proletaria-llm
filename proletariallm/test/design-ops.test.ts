@@ -111,3 +111,27 @@ test("ein Absatz mit Blöcken darin endet im Browser früher: nicht mehr lösche
   const fine = page(`<p data-d="1">a <b data-d="2">b</b><button data-d="3"><div data-d="4">c</div></button></p>`);
   expect(applyOp(fine, { op: "delete", id: "1" })).toBe(page(""));
 });
+
+const mark = page(`<svg data-logo data-d="1" viewBox="0 0 400 200"><g data-d="2" transform="rotate(20)"><circle data-d="3" cx="50" cy="50" r="20" fill="#111111" stroke-width='2'/></g><text data-d="4" x="9" style="transform:none;fill:red">A &amp; B</text></svg><svg data-d="5" viewBox="0 0 9 9"><path data-d="6" d="M0 0"/></svg>`);
+test("Logo: Verschieben steht als eine Matrix vor dem, was schon da war", () => {
+  const once = applyOp(mark, { op: "transform", id: "2", matrix: [1, 0, 0, 1, 10, 5] });
+  expect(once).toContain(`transform="matrix(1 0 0 1 10 5) rotate(20)"`);
+  expect(applyOp(once, { op: "transform", id: "2", matrix: [2, 0, 0, 2, 1, 0] })).toContain(`transform="matrix(2 0 0 2 21 10) rotate(20)"`);
+  expect(applyOp(mark, { op: "transform", id: "3", matrix: [1, 0, 0, 1, 1, 1] })).toBe(mark.replace(`stroke-width='2'/>`, `stroke-width='2' transform="matrix(1 0 0 1 1 1)" />`));
+  for (const id of ["1", "5", "6"]) expect(() => applyOp(mark, { op: "transform", id, matrix: [1, 0, 0, 1, 1, 1] })).toThrow("Logo");
+  // Ein Stil sticht das Attribut: Es täte sich nichts
+  expect(() => applyOp(mark, { op: "transform", id: "4", matrix: [1, 0, 0, 1, 1, 1] })).toThrow("Agenten");
+  for (const matrix of [[1, 0, 0, 1, 1], [1, 0, 0, 1, 1, Number.NaN], [1, 0, 0, 1, 1, 20_000], [0, 0, 0, 0, 1, 1], ["1", 0, 0, 1, 1, 1], "x"]) expect(parseOp({ op: "transform", id: "2", matrix })).toBeUndefined();
+  expect(parseOp({ op: "transform", id: "2", matrix: [1, 0, 0, 1, 1, 1], x: 1 })).toEqual({ op: "transform", id: "2", matrix: [1, 0, 0, 1, 1, 1] });
+});
+test("Logo: Farben und Schriftgröße als Attribut, das Übrige bleibt; Duplikat versetzt; die Fläche bleibt", () => {
+  expect(applyOp(mark, { op: "style", id: "3", set: { fill: "#b3261e" } })).toBe(mark.replace(`fill="#111111"`, `fill="#b3261e"`).replace(`'2'/>`, `'2' />`));
+  const text = applyOp(mark, { op: "style", id: "4", set: { fill: "none", "font-size": 40 } });
+  expect(text).toContain(`<text data-d="4" x="9" style="transform:none" fill="none" font-size="40">`);
+  expect(() => applyOp(mark, { op: "style", id: "3", set: { left: 4 } })).toThrow("Logo");
+  expect(() => applyOp(mark, { op: "style", id: "6", set: { fill: "#111111" } })).toThrow("Logo");
+  expect(applyOp(mark, { op: "duplicate", id: "3" })).toContain(`r="20" fill="#111111" stroke-width='2' transform="matrix(1 0 0 1 20 20)"`);
+  for (const op of ["delete", "duplicate"] as const) expect(() => applyOp(mark, { op, id: "1" })).toThrow("Logo");
+  expect(applyOp(mark, { op: "text", id: "4", part: 0, text: "C<D", was: "A & B" })).toContain("C&lt;D</text>");
+  expect(parseOp({ op: "style", id: "3", set: { fill: "url(#x)" } })).toBeUndefined();
+});

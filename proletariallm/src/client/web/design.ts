@@ -106,7 +106,7 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
       const next = applyOp(before, op);
       if (next === before) return history();
       await store.write(name, next);
-      const key = op.op === "style" || op.op === "text" ? JSON.stringify([op.op, op.id, op.op === "style" ? Object.keys(op.set).sort() : op.part]) : "";
+      const key = op.op === "style" || op.op === "text" || op.op === "transform" ? JSON.stringify([op.op, op.id, op.op === "style" ? Object.keys(op.set).sort() : op.op === "text" ? op.part : ""]) : "";
       const at = Date.now();
       const same = key !== "" && steps.last?.key === key && at - steps.last.at < SAME_MS;
       steps = { undo: same ? steps.undo : [...steps.undo, before].slice(-MAX_STEPS), redo: [], now: await store.read(name), last: { key, at } };
