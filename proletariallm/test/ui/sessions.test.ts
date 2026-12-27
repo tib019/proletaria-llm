@@ -162,6 +162,24 @@ test("Umbenennen und Löschen in anderem Projekt wechselt nicht; unbekannte Ordn
   expect(existsSync(file(unknown, "geheim"))).toBe(true);
 }, 60_000);
 
+test("ist das andere Projekt in einem anderen Programm offen, bleibt der Chat unberührt; sonst wird der Anspruch zurückgegeben", async () => {
+  const [here, other] = [await tempDir(), await tempDir()];
+  await save(other, "fremd");
+  let taken = true;
+  let released = 0;
+  const hold = async () => (taken ? { url: "http://127.0.0.1:1/" } : { publish: async () => undefined, release: async () => { released += 1; } });
+  const app = new FolderSwitch(await open(here), { open, close: shutdownRuntime, pick: async () => undefined, projects: async () => [here, other], hold });
+  apps.push(app);
+  await expect(app.handle({ type: "delete_session", id: "fremd", folder: other })).rejects.toThrow("anderen Fenster offen");
+  await expect(app.handle({ type: "rename_session", id: "fremd", title: "x", folder: other })).rejects.toThrow("anderen Fenster offen");
+  expect((await listSessions(other)).map((s) => s.title)).toEqual(["Frage"]);
+  taken = false;
+  await expect(app.handle({ type: "delete_session", id: "gibtsnicht", folder: other })).rejects.toThrow("Sitzung nicht gefunden");
+  await app.handle({ type: "delete_session", id: "fremd", folder: other });
+  expect(existsSync(file(other, "fremd"))).toBe(false);
+  expect(released).toBe(2);
+}, 60_000);
+
 test("bekannte Projekte: altes Format, keine doppelten, nur vorhandene, höchstens 30", async () => {
   const base = await tempDir();
   const memory = join(base, "app.json");
