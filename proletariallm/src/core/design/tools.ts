@@ -1,0 +1,84 @@
+import type { ToolDefinition } from "@/runtime/tools";
+import { fail, ok } from "@/runtime/tools/core/util";
+import type { DesignStore } from "./store";
+
+const MAX_EDITS = 12;
+const MAX_HTML = 1_000_000;
+
+function incomplete(html: string): string | undefined {
+  if (html.length > MAX_HTML) return "Der Entwurf ist größer als 1 MB.";
+  if (!/<html[\s>]/i.test(html)) return "Es fehlt <html>. Gebraucht wird die vollständige Datei.";
+  // Fehlt das Ende, wurde die Antwort meist am Token-Limit abgeschnitten
+  if (!/<\/html\s*>/i.test(html)) return "Es fehlt </html>, die Datei ist unvollständig. Kürzer fassen und noch einmal ganz schreiben.";
+  return undefined;
+}
+
+/** Werkzeuge für genau einen Entwurf. Der Name steht fest, das Modell kann keine andere Datei nennen. */
+export function designTools(store: DesignStore, name: string): ToolDefinition[] {
+  return [
+    {
+      name: "design_read",
+      description: "Zeigt den aktuellen Quelltext des Entwurfs. data-d sind Kennungen des Programms.",
+      dangerLevel: "low",
+      readOnly: true,
+      inputSchema: { type: "object", properties: {} },
+      async execute() {
+        return ok((await store.read(name)) || "(Der Entwurf ist noch leer. Mit design_write anlegen.)");
+      }
+    },
+    {
+      name: "design_write",
+      description: "Schreibt den Entwurf komplett als eine HTML-Datei. Nur für den ersten Entwurf oder wenn der Nutzer einen ganz neuen will; sonst design_edit.",
+      dangerLevel: "low",
+      inputSchema: {
+        type: "object",
+        properties: { html: { type: "string" }, replace_all_content: { type: "boolean", description: "true, wenn der bestehende Entwurf ganz ersetzt werden soll" } },
+        required: ["html"]
+      },
+      async execute(input) {
+        if (typeof input.html !== "string") return fail("Parameter html fehlt.");
+        const problem = incomplete(input.html);
+        if (problem) return fail(`${problem} Nichts geschrieben.`);
+        if (input.replace_all_content !== true && (await store.read(name))) return fail("Es gibt schon einen Entwurf. Für Änderungen design_edit verwenden; nur für einen ganz neuen replace_all_content=true.");
+        await store.write(name, input.html);
+        return ok("Entwurf geschrieben.");
+      }
+    },
+    {
+      name: "design_edit",
+      description: `Ändert den Entwurf gezielt: 1 bis ${MAX_EDITS} Ersetzungen nacheinander. Jeder old_string muss genau einmal vorkommen. Passt eine nicht, wird nichts geändert.`,
+      dangerLevel: "low",
+      inputSchema: {
+        type: "object",
+        properties: {
+          edits: {
+            type: "array",
+            items: { type: "object", properties: { old_string: { type: "string" }, new_string: { type: "string" } }, required: ["old_string", "new_string"] }
+          }
+        },
+        required: ["edits"]
+      },
+      async execute(input) {
+        const edits = input.edits;
+        if (!Array.isArray(edits) || edits.length < 1 || edits.length > MAX_EDITS) return fail(`edits braucht 1 bis ${MAX_EDITS} Ersetzungen.`);
+        // Immer frisch von der Platte: Der Nutzer darf die Datei zwischendurch selbst ändern
+        let html = await store.read(name);
+        for (const [i, edit] of (edits as Array<Record<string, unknown> | null>).entries()) {
+          const refuse = (reason: string) => fail(`Änderung ${i + 1} ${reason} Nichts geändert.`);
+          const [from, to] = [edit?.old_string, edit?.new_string];
+          if (typeof from !== "string" || typeof to !== "string" || from === "") return refuse("ist unvollständig.");
+          const [search, replacement] = [from.replace(/\r\n/g, "\n"), to.replace(/\r\n/g, "\n")];
+          if (search === replacement) return refuse("ändert nichts.");
+          const count = html.split(search).length - 1;
+          if (count === 0) return refuse("nicht gefunden. Mit design_read nachsehen.");
+          if (count > 1) return refuse(`passt ${count}-mal. Mehr Umgebung angeben.`);
+          html = html.replace(search, () => replacement);
+        }
+        const problem = incomplete(html);
+        if (problem) return fail(`${problem} Nichts geändert.`);
+        await store.write(name, html);
+        return ok(`${edits.length} ${edits.length === 1 ? "Änderung" : "Änderungen"} geschrieben.`);
+      }
+    }
+  ];
+}
