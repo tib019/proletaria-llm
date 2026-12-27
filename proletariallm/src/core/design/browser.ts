@@ -18,12 +18,15 @@ export interface BrowserPage {
   close(): Promise<void>;
 }
 
+/** Kein Weg hinaus, auch nicht für Vorabladen, Verbindungen auf Vorrat und WebRTC, die das Abfangen der Anfragen nicht sieht */
+const OFFLINE = ["--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND", "--webrtc-ip-handling-policy=disable_non_proxied_udp"];
+
 /** Eine Seite in einem frischen, unsichtbaren Chrome oder Edge, gesteuert über das DevTools-Protokoll. */
-export async function openPage(width: number, height: number): Promise<BrowserPage> {
+export async function openPage(width: number, height: number, { offline = false } = {}): Promise<BrowserPage> {
   const browser = findBrowser();
   if (!browser) throw new Error("Kein Chrome, Edge oder Chromium gefunden. Pfad in PROLETARIA_BROWSER setzen.");
   const dir = await mkdtemp(join(tmpdir(), "plm-design-"));
-  const child = spawn(browser, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--hide-scrollbars", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "about:blank"], { stdio: "ignore", windowsHide: true });
+  const child = spawn(browser, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--hide-scrollbars", "--remote-debugging-port=0", ...(offline ? OFFLINE : []), `--user-data-dir=${dir}`, "about:blank"], { stdio: "ignore", windowsHide: true });
   let gone: Error | undefined;
   child.on("error", (error) => { gone = error; });
   const exited = new Promise<void>((done) => { child.once("close", () => { gone ??= new Error("Der Browser hat sich beendet."); done(); }); child.once("error", () => done()); });

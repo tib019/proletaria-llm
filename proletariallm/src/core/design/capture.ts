@@ -9,7 +9,7 @@ const ADDRESS = "http://entwurf.invalid/";
 
 /** Der ganze Entwurf als Bild. Die Seite kommt aus dem Speicher, jede andere Anfrage wird abgebrochen. */
 export async function capturePng(html: string, width: number): Promise<Buffer> {
-  const page = await openPage(width, VIEW_HEIGHT);
+  const page = await openPage(width, VIEW_HEIGHT, { offline: true });
   try {
     let served = false;
     page.on("Fetch.requestPaused", ({ requestId, request }) => {

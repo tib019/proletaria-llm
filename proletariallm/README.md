@@ -145,7 +145,8 @@ in voller Höhe; für das PNG braucht es Chrome, Edge oder Chromium.
 
 Entwürfe liegen als eine HTML-Datei im Projekt unter `design/<name>/entwurf.html` und lassen sich dort auch von Hand ändern.
 Das Gespräch dazu steht in `.proletaria/design/`. Im Bereich „Design“ hat das Modell keine Shell und schreibt nur an diesem Entwurf.
-Entwürfe laufen abgeschottet: kein Netz, kein Zugriff auf die Oberfläche.
+Entwürfe laufen abgeschottet: kein Zugriff auf die Oberfläche und kein Netz. Eine kleine Lücke bleibt unter „Ansehen“: Ein eigens dafür
+geschriebenes Skript könnte noch Verbindungen anstoßen und so Inhalte des Entwurfs verraten, sonst nichts. Unter „Bearbeiten“ und beim PNG geht das nicht.
 
 ## Analyse mit anti-ki
 

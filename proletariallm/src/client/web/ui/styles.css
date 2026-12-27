@@ -365,6 +365,7 @@ select { font: inherit; color: inherit; border: 1px solid var(--line); backgroun
 .blank { height: 100%; display: grid; place-items: center; text-align: center; }
 .cover { position: absolute; inset: 0; display: flex; justify-content: center; align-items: flex-end; padding-bottom: 28px; background: color-mix(in srgb, var(--raised) 45%, transparent); }
 .cover > span { display: flex; align-items: center; gap: 8px; padding: 6px 16px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); font-size: 13px; }
+.refused { margin-bottom: 8px; }
 .chosen { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; margin-bottom: 8px; padding: 2px 4px 2px 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 99px; background: var(--surface); font-size: 13px; }
 .chosen span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chosen .round { flex: none; width: 24px; height: 24px; border-color: transparent; }

@@ -208,12 +208,12 @@ export function emptyState(status: UiStatus = EMPTY_STATUS): UiState {
 /** Das Wichtigste eines Werkzeugaufrufs in einer Zeile. */
 export function summarize(input: Record<string, unknown>): string {
   if (Array.isArray(input.todos)) return `${input.todos.filter((todo) => todo?.status === "completed").length} von ${input.todos.length} erledigt`;
-  if (typeof input.html === "string") return "";
-  if (Array.isArray(input.edits) && typeof input.file_path !== "string") return `${input.edits.length} ${input.edits.length === 1 ? "Änderung" : "Änderungen"}`;
   const main = [input.command, input.file_path, input.pattern, input.url, input.query, input.description, input.skill].find((v) => typeof v === "string");
   const text = typeof main === "string" ? main : Object.keys(input).length ? JSON.stringify(input) : "";
   return text.length > MAX_SUMMARY ? `${text.slice(0, MAX_SUMMARY - 1)}…` : text;
 }
+
+const designSummary = ({ edits }: Record<string, unknown>) => (Array.isArray(edits) ? `${edits.length} ${edits.length === 1 ? "Änderung" : "Änderungen"}` : "");
 
 const str = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -309,7 +309,7 @@ export function applyEvent(state: UiState, event: UiEvent): UiState {
     case "text": return grow("assistant", event.text);
     case "reasoning": return grow("thinking", event.text);
     case "notice": return add({ id, kind: "notice", text: event.text, level: event.level });
-    case "tool_start": return add({ id, kind: "tool", name: event.name, summary: summarize(event.input), status: "running", output: "", edits: editsOf(event.name, event.input) });
+    case "tool_start": return add({ id, kind: "tool", name: event.name, summary: event.name.startsWith("design_") ? designSummary(event.input) : summarize(event.input), status: "running", output: "", edits: editsOf(event.name, event.input) });
     case "tool_end": {
       // Werkzeuge laufen nacheinander; Schritte eines Subagenten enden vor dem Aufruf, der ihn gestartet hat
       const index = items.findLastIndex((item) => item.kind === "tool" && item.status === "running");

@@ -1,10 +1,14 @@
 /** Nachrichten aus der Vorschau. Sie gelten als nicht vertrauenswürdig und werden beim Empfänger geprüft. */
 export type CanvasMessage =
-  | { type: "canvas"; event: "ready" }
+  /** views: Namen der Ansichten einer App */
+  | { type: "canvas"; event: "ready"; views: string[] }
   | { type: "canvas"; event: "select"; id: string | null; label: string }
   | { type: "canvas"; event: "scroll"; top: number };
-/** An die Vorschau: Stand nach dem Neuladen wiederherstellen */
-export interface CanvasCommand { type: "restore"; id: string | null; top: number }
+export type CanvasCommand =
+  /** nach dem Neuladen: Ansicht, Stelle und Auswahl wiederherstellen */
+  | { type: "restore"; id: string | null; top: number; view: string | null }
+  | { type: "select"; id: string | null }
+  | { type: "view"; view: string };
 
 export const CANVAS_STYLE = "[data-canvas-wahl]{outline:2px solid #b3261e!important;outline-offset:2px!important}[data-d]:hover{outline:1px dashed #b3261e;outline-offset:2px}*{cursor:default!important}";
 
@@ -45,8 +49,11 @@ export const CANVAS_SCRIPT = `(() => {
     quiet(event);
     if (next === undefined || next === chosen) return;
     choose(next);
-    next?.scrollIntoView({ block: "nearest" });
+    next?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }, true);
+  const views = () => [...document.querySelectorAll("[data-ansicht]")];
+  // Die Skripte des Entwurfs ruhen; ohne das bliebe jede App auf ihrer ersten Ansicht stehen
+  const show = (name) => { if (views().some((view) => view.dataset.ansicht === name)) for (const view of views()) view.hidden = view.dataset.ansicht !== name; };
   let waiting = false;
   addEventListener("scroll", () => {
     if (waiting) return;
@@ -54,15 +61,21 @@ export const CANVAS_SCRIPT = `(() => {
     requestAnimationFrame(() => { waiting = false; post({ event: "scroll", top: Math.round(scrollY) }); });
   }, { passive: true });
   addEventListener("message", (event) => {
-    if (event.source !== parent || event.data?.type !== "restore") return;
-    scrollTo({ top: Number(event.data.top) || 0, behavior: "instant" });
-    const found = [...document.querySelectorAll("[data-d]")].find((element) => element.getAttribute("data-d") === event.data.id) ?? null;
-    // Gibt es das Element nicht mehr, erfährt es die Oberfläche
-    choose(found, event.data.id !== null && !found);
+    if (event.source !== parent || !event.data) return;
+    const { type, id, top, view } = event.data;
+    const find = () => [...document.querySelectorAll("[data-d]")].find((element) => element.getAttribute("data-d") === id) ?? null;
+    if (type === "view") { show(view); choose(null); scrollTo({ top: 0, behavior: "instant" }); }
+    else if (type === "select") choose(find(), false);
+    else if (type === "restore") {
+      if (view) show(view);
+      scrollTo({ top: Number(top) || 0, behavior: "instant" });
+      // Nach einer Änderung heißt das Element vielleicht anders oder ist weg: Die Oberfläche zeigt, was wirklich gewählt ist
+      if (id !== null) choose(find());
+    }
   });
   addEventListener("DOMContentLoaded", () => {
     // Gesperrte Felder melden keinen Klick und wären sonst nicht wählbar
     for (const element of document.querySelectorAll(":disabled")) element.disabled = false;
-    post({ event: "ready" });
+    post({ event: "ready", views: [...new Set(views().map((view) => view.dataset.ansicht.slice(0, 60)).filter(Boolean))].slice(0, 30) });
   });
 })();`;

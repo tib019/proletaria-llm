@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientMessage, DesignEntry, UiDesign, UiState, UiUpload } from "../state";
 import { Chat } from "./Chat";
 import type { Draft } from "./Composer";
@@ -82,8 +82,11 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
   const [version, setVersion] = useState<number | null>(null);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [exporting, setExporting] = useState<"html" | "png">();
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState(refusal && refusal.text === undefined ? refusal.message : "");
+  const [refused, setRefused] = useState(refusal?.text === undefined ? "" : refusal.message);
   const [draft, setDraft] = useState<Draft>();
+  const [views, setViews] = useState<string[]>([]);
+  const [part, setPart] = useState<string | null>(null);
   const latest = design.versions.at(-1);
   const old = version !== null && version !== latest;
   // Eine alte Fassung lässt sich ansehen, aber nichts daran wählen: Geändert würde ja die neueste
@@ -91,10 +94,14 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
   const preview = usePreview(design, shown, old ? version : null);
 
   useEffect(() => { setVersion(null); }, [design.revision]);
+  const revision = useRef(design.revision);
+  useEffect(() => { if (revision.current !== design.revision) { revision.current = design.revision; setProblem(""); setRefused(""); } }, [design.revision]);
   useEffect(() => {
     if (!refusal) return;
-    setProblem(refusal.message);
-    if (refusal.text !== undefined) setDraft({ text: refusal.text, images: refusal.images, n: refusal.n });
+    // Schmale Fenster zeigen nur eine Hälfte: Der Grund steht dort, wo geklickt wurde
+    if (refusal.text === undefined) { setProblem(refusal.message); return; }
+    setRefused(refusal.message);
+    setDraft({ text: refusal.text, images: refusal.images, n: refusal.n });
   }, [refusal]);
 
   const select = useCallback((next: Selection | null) => setSelected(next), []);
@@ -122,10 +129,10 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
       </header>
       <div className="design-talk">
         <Chat
-          state={talk} send={send} online={online} draft={draft} vision={vision} locked={locked} above={chip || undefined}
+          state={talk} send={send} online={online} draft={draft} vision={vision} locked={locked} above={<>{refused && <p className="notice error refused" role="alert">{refused}</p>}{chip}</>}
           intro={<p>Beschreibe, was sich ändern soll. Klickst du in der Vorschau etwas an, geht es nur um dieses Element.</p>}
           placeholder={selected && !old ? "Was soll sich daran ändern?" : "Was soll sich ändern?"}
-          onSend={(text, images) => { setProblem(""); send({ type: "design_send", name: design.name, text, ...(selected && !old ? { selected: selected.id } : {}), ...(images.length ? { images } : {}) }); }}
+          onSend={(text, images) => { setRefused(""); send({ type: "design_send", name: design.name, text, ...(selected && !old ? { selected: selected.id } : {}), ...(images.length ? { images } : {}) }); }}
         />
       </div>
       <section className="design-view" aria-label="Vorschau">
@@ -138,6 +145,11 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
             {WIDTHS.map(([name, value]) => <button key={name} aria-pressed={width === value} onClick={() => setWidth(value)} title={`${value} Pixel`}>{name}</button>)}
           </div>
           <WidthField width={width} onChange={setWidth} />
+          {shown === "bearbeiten" && views.length > 1 && (
+            <select aria-label="Ansicht" title="Welche Ansicht der App du bearbeitest" value={part !== null && views.includes(part) ? part : views[0]} onChange={(e) => setPart(e.target.value)}>
+              {views.map((name) => <option key={name}>{name}</option>)}
+            </select>
+          )}
           <span className="space" />
           {design.versions.length > 0 && (
             <select aria-label="Fassung" value={version ?? latest} disabled={design.running} onChange={(e) => setVersion(Number(e.target.value))}>
@@ -154,7 +166,7 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
         {(problem || preview.problem) && <p className="notice error design-problem" role="alert">{problem || preview.problem}</p>}
         <div className="design-canvas">
           {preview.html || design.versions.length > 0
-            ? <DesignPreview design={design} html={preview.html} mode={shown} width={width} selected={selected} onSelect={select} />
+            ? <DesignPreview design={design} html={preview.html} mode={shown} width={width} selected={selected} onSelect={select} view={part} onViews={setViews} />
             : <p className="hint blank">{design.running ? "Der erste Entwurf dauert ein bis zwei Minuten." : "Noch leer. Beschreibe im Gespräch, was entstehen soll."}</p>}
           {design.running && <p className="cover" role="status"><span><span className="pulse" />Wird geändert …</span></p>}
         </div>

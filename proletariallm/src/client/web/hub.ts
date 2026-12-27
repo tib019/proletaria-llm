@@ -257,7 +257,7 @@ export class UiHub {
     this.emit({ type: "turn_end" });
   }
 
-  private assertDesignFree(): void { if (this.state.design?.running) throw new Error("Der Entwurf wird gerade geändert."); }
+  private assertDesignFree(): void { if (this.state.design?.running || this.switching) throw new Error("Der Entwurf wird gerade geändert."); }
 
   private assertDesignTurn(): void {
     this.assertIdle();
@@ -266,9 +266,13 @@ export class UiHub {
 
   private async openDesign(name: string): Promise<void> {
     this.assertDesignFree();
+    this.switching = true;
+    try { await this.loadDesign(name); }
+    finally { this.switching = false; }
+  }
+
+  private async loadDesign(name: string): Promise<void> {
     const design = await this.deps.design.open(name);
-    // Inzwischen kann ein Auftrag angelaufen sein
-    this.assertDesignFree();
     this.emit({ type: "design", design: { ...design, running: false, revision: (this.revision += 1) } });
   }
 
@@ -283,7 +287,7 @@ export class UiHub {
     this.assertIdle();
     this.switching = true;
     let created: string;
-    try { created = await this.deps.design.create({ title: name, kind, purpose: goal }); await this.openDesign(created); }
+    try { created = await this.deps.design.create({ title: name, kind, purpose: goal }); await this.loadDesign(created); }
     finally { this.switching = false; }
     const text = [
       `Entwirf ${kind === "app" ? "die App" : "die Webseite"} „${name}“.`, `Zweck: ${goal}`,
@@ -297,7 +301,13 @@ export class UiHub {
     if (!text && uploads.length === 0) return;
     this.assertDesignTurn();
     if (this.state.design?.name !== name) throw new Error("Dieser Entwurf ist nicht mehr offen.");
-    const images = await this.saveImages("", uploads);
+    this.switching = true;
+    let images: ImageRef[];
+    try {
+      // Jetzt ablehnen, dann kommt der Text zurück ins Eingabefeld
+      if (selected !== undefined && !(await this.deps.design.has(name, selected))) throw new Error("Das gewählte Element gibt es nicht mehr.");
+      images = await this.saveImages("", uploads);
+    } finally { this.switching = false; }
     void this.runDesign(name, { text, selected, images });
   }
 
@@ -310,12 +320,14 @@ export class UiHub {
   }
 
   private async runDesign(name: string, turn: { text: string; selected?: string; images: ImageRef[] }): Promise<void> {
+    const { design } = this.state;
+    if (design?.name !== name) return;
     const controller = this.controller = new AbortController();
     this.deps.services.signal = controller.signal;
     const step = (event: Extract<UiEvent, { type: "design_step" }>["step"]) => this.emit({ type: "design_step", step: event });
     const changed = (versions: number[]) => this.emit({ type: "design_changed", versions, revision: (this.revision += 1) });
     this.emit({ type: "turn_start" });
-    this.emit({ type: "design", design: { ...this.state.design!, running: true } });
+    this.emit({ type: "design", design: { ...design, running: true } });
     step({ type: "user", text: turn.text, ...(turn.images.length ? { images: turn.images } : {}) });
     try {
       // Was der Nutzer selbst an der Datei geändert hat, bekommt vorher seine eigene Fassung

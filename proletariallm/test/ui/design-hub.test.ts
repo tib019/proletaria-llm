@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createUiHub } from "@/client/web";
 import { startUiServer } from "@/client/web/server";
@@ -118,8 +119,9 @@ test("Fehler stehen im Gespräch des Entwurfs; Eingaben werden geprüft", async 
   await hub.handle(create); await idle(hub);
   expect(hub.snapshot().items).toEqual([]);
   expect(JSON.stringify(hub.snapshot().design!.items)).toContain("kaputt");
-  await hub.handle({ type: "design_send", name: "lesekreis", text: "x", selected: "77" }); await idle(hub);
-  expect(hub.snapshot().design!.items.at(-1)).toMatchObject({ kind: "notice", level: "error", text: "Das gewählte Element gibt es nicht mehr." });
+  // Abgelehnt statt gestartet: So kommt der Text zurück ins Eingabefeld
+  await expect(hub.handle({ type: "design_send", name: "lesekreis", text: "x", selected: "77" })).rejects.toThrow("Das gewählte Element gibt es nicht mehr.");
+  expect(hub.busy).toBe(false);
 });
 
 test("ein Sitzungswechsel lässt den offenen Entwurf stehen", async () => {
@@ -155,4 +157,27 @@ test("Server: nur angemeldet, nie als Seite, Abgelehntes kommt zum Entwurf zurü
   for (let i = 0; i < 100 && !seen.some((e) => e.type === "design_refused"); i += 1) await Bun.sleep(5);
   expect(seen.at(-1)).toEqual({ type: "design_refused", message: "Dieser Entwurf ist nicht mehr offen.", text: "hallo" });
   socket.close();
+});
+
+test("während ein Bild gespeichert wird, lässt sich der Entwurf nicht schließen, wechseln oder zurückholen", async () => {
+  const { hub } = await setup([[write(page("<p>eins</p>"))], say]);
+  await hub.handle({ ...create, title: "B" }); await idle(hub);
+  await hub.handle(create); await idle(hub);
+  const image = { name: "v.png", type: "image/png" as const, data: PNG };
+  const sending = hub.handle({ type: "design_send", name: "lesekreis", text: "mit Bild", images: [image] });
+  await expect(hub.handle({ type: "design_close" })).rejects.toThrow("gerade geändert");
+  await expect(hub.handle({ type: "design_open", name: "b" })).rejects.toThrow("gerade geändert");
+  await expect(hub.handle({ type: "design_restore", name: "lesekreis", version: 1 })).rejects.toThrow("arbeitet noch");
+  await sending; await idle(hub);
+  expect(hub.snapshot()).toMatchObject({ running: false, design: { name: "lesekreis", running: false } });
+  expect(JSON.stringify(hub.snapshot().design!.items)).toContain("mit Bild");
+});
+test("ein neuer Entwurf mit altem Namen erbt kein altes Gespräch", async () => {
+  const { cwd, hub } = await setup([[write(page("<p>alt</p>"))], say]);
+  await hub.handle({ ...create, purpose: "uralter Zweck" }); await idle(hub);
+  await hub.handle({ type: "design_close" });
+  await rm(join(cwd, "design", "lesekreis"), { recursive: true });
+  await hub.handle(create); await idle(hub);
+  expect(JSON.stringify(hub.snapshot().design!.items)).not.toContain("uralter");
+  expect((await readdir(join(cwd, ".proletaria", "design"))).length).toBe(2);
 });

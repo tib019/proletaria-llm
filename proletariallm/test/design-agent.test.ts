@@ -67,7 +67,7 @@ test("design_write: nur vollständig, und Bestehendes nicht aus Versehen", async
   expect((await call("design_write", { html: page("<p>anders</p>") })).content).toContain("design_edit");
   expect(await store.read(name)).toContain("neu");
   expect((await call("design_write", { html: page("<p>anders</p>"), replace_all_content: true })).status).toBe("completed");
-  expect(await store.read(name)).toContain(`<p data-d="1">anders</p>`);
+  expect(await store.read(name)).toContain(`<p data-d="2">anders</p>`);
 });
 
 test("die Auswahl geht als Daten mit und kann ihren Rahmen nicht verlassen", () => {

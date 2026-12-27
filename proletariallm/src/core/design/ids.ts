@@ -6,13 +6,22 @@ function eachElement(html: string, visit: (element: HTMLRewriterTypes.Element) =
   return new HTMLRewriter().on("*", { element: visit }).transform(html);
 }
 
-/** Jedes sichtbare Element bekommt eine Kennung data-d. Vorhandene eindeutige bleiben, damit eine Auswahl gültig bleibt. */
-export function assignIds(html: string): string {
+/** Größte vergebene Kennung */
+export function lastId(html: string): number {
   let max = 0;
   eachElement(html, (element) => {
     const id = element.getAttribute("data-d");
     if (id && VALID.test(id)) max = Math.max(max, Number(id));
   });
+  return max;
+}
+
+/**
+ * Jedes sichtbare Element bekommt eine Kennung data-d. Vorhandene eindeutige bleiben, damit eine Auswahl gültig bleibt.
+ * after: Bis hier waren Kennungen schon einmal vergeben und kommen nicht wieder.
+ */
+export function assignIds(html: string, after = 0): string {
+  let max = Math.max(after, lastId(html));
   const seen = new Set<string>();
   return eachElement(html, (element) => {
     if (SKIP.has(element.tagName.toLowerCase())) return;

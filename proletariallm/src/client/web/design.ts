@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { AgentEventSink } from "@/core/agent/types";
 import type { AppRuntime } from "@/core/app/runtime";
-import { buildPreview, capturePng, createDesignStore, exportHtml, runDesignTurn, typedDesignText, type DesignKind, type DesignSummary, type PreviewMode } from "@/core/design";
+import { buildPreview, capturePng, createDesignStore, exportHtml, elementSource, runDesignTurn, typedDesignText, type DesignKind, type DesignSummary, type PreviewMode } from "@/core/design";
 import { createToolServices } from "@/runtime/tools";
 import { asSessionId, type ImageRef } from "@/shared/types";
 import { createSessionState, type SessionState } from "@/state/session";
@@ -18,6 +18,7 @@ export interface DesignDesk {
   list(): Promise<DesignSummary[]>;
   create(input: { title: string; kind: DesignKind; purpose: string }): Promise<string>;
   open(name: string): Promise<OpenDesign>;
+  has(name: string, id: string): Promise<boolean>;
   run(name: string, turn: { text: string; selected?: string; images: ImageRef[] }, events: AgentEventSink, signal: AbortSignal): Promise<void>;
   /** hält den Stand als Fassung fest, wenn er sich geändert hat */
   save(name: string): Promise<number[]>;
@@ -42,7 +43,13 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
 
   return {
     list: () => store.list(),
-    create: async (input) => (await store.create(input)).name,
+    async create(input) {
+      const { name } = await store.create(input);
+      // Wurde ein Entwurf gleichen Namens gelöscht, gehört sein Gespräch nicht zum neuen
+      await rename(talkFile(name), `${talkFile(name)}.alt-${Date.now()}`).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+      return name;
+    },
+    has: async (name, id) => elementSource(await store.read(name), id) !== undefined,
     async open(name) {
       const { title, kind } = await store.meta(name);
       const items = itemsFromMessages((await talk(name)).messages).map((item) => (item.kind === "user" ? { ...item, text: typedDesignText(item.text) } : item));

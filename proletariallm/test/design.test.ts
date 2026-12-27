@@ -87,3 +87,33 @@ test("ist design/ selbst ein Link nach draußen, entsteht dort nichts", async ()
   await expect(store.create(input)).rejects.toThrow();
   expect(await readdir(outside)).toEqual([]);
 });
+
+test("Kennungen werden nie wiederverwendet, sonst zeigt eine Auswahl auf etwas anderes", async () => {
+  const { store } = await setup();
+  await store.create(input);
+  await store.write("mein-kreis", page("<h1>a</h1><p>b</p>"));
+  await store.write("mein-kreis", page(`<h1 data-d="1">a</h1>`));
+  await store.write("mein-kreis", page(`<h1 data-d="1">a</h1><button>neu</button>`));
+  expect(await store.read("mein-kreis")).toContain(`<button data-d="3">`);
+});
+test("was zwischen zwei Schreibvorgängen von Hand dazukam, bekommt eine Fassung", async () => {
+  const { cwd, store } = await setup();
+  await store.create(input);
+  await store.write("mein-kreis", page("<p>eins</p>"));
+  await store.saveVersion("mein-kreis");
+  await Bun.write(join(cwd, "design", "mein-kreis", "entwurf.html"), page("<p>von Hand</p>"));
+  await store.write("mein-kreis", page("<p>ganz neu</p>"));
+  expect(await store.versions("mein-kreis")).toEqual([1, 2]);
+  expect(await store.read("mein-kreis", 2)).toContain("von Hand");
+});
+test("zwei Programme am selben Ordner überschreiben sich keine Fassung", async () => {
+  const { cwd, store } = await setup();
+  await store.create(input);
+  const other = createDesignStore(cwd);
+  for (let i = 0; i < 5; i += 1) {
+    await store.write("mein-kreis", page(`<p>${i}</p>`));
+    await Promise.all([store.saveVersion("mein-kreis"), other.saveVersion("mein-kreis"), store.write("mein-kreis", page(`<p>${i} später</p>`)).then(() => other.saveVersion("mein-kreis"))]);
+  }
+  const all = (await Promise.all((await store.versions("mein-kreis")).map((v) => store.read("mein-kreis", v)))).join();
+  for (let i = 0; i < 5; i += 1) expect(all).toContain(`>${i} später<`);
+});

@@ -22,6 +22,8 @@ test("aus der Vorschau gilt nur, was genau der Form entspricht", () => {
   expect(canvasMessage({ type: "canvas", event: "select", id: "8", label: "Knopf" })).toEqual({ type: "canvas", event: "select", id: "8", label: "Knopf" });
   expect(canvasMessage({ type: "canvas", event: "select", id: null, label: "" })).toMatchObject({ id: null });
   expect(canvasMessage({ type: "canvas", event: "select", id: "8", label: "x".repeat(200) })).toMatchObject({ label: "x".repeat(60) });
+  expect(canvasMessage({ type: "canvas", event: "ready", views: ["a", "x".repeat(99)] })).toEqual({ type: "canvas", event: "ready", views: ["a", "x".repeat(60)] });
+  for (const views of [undefined, "a", [1], Array(99).fill("a")]) expect(canvasMessage({ type: "canvas", event: "ready", views })).toBeUndefined();
   expect(canvasMessage({ type: "canvas", event: "scroll", top: 12.6 })).toEqual({ type: "canvas", event: "scroll", top: 13 });
   for (const bad of [null, "x", { type: "design_send", text: "x" }, { type: "canvas", event: "select", id: "8<", label: "" }, { type: "canvas", event: "select", id: 8, label: "" }, { type: "canvas", event: "select", id: "8" }, { type: "canvas", event: "scroll", top: "1" }, { type: "canvas", event: "scroll", top: Number.NaN }, { type: "canvas", event: "x" }]) expect(canvasMessage(bad)).toBeUndefined();
 });
@@ -66,11 +68,20 @@ test("Schritte am Entwurf zeigen Vorher und Nachher", () => {
   s = applyEvent({ ...s, running: true, design: { ...s.design!, running: true } }, { type: "turn_end" });
   expect(s.design).toMatchObject({ running: false });
   expect(s.design!.items.at(-1)).toMatchObject({ status: "failed" });
-  expect(summarize({ html: "<html>" })).toBe("");
+  expect(applyEvent(state(), { type: "design_step", step: { type: "tool_start", name: "design_write", input: { html: "<html>" } } }).design!.items.at(-1)).toMatchObject({ summary: "" });
+  expect(summarize({ html: "<html>" })).toContain("<html>");
 });
 test("Design steht zwischen Pläne und Analyse", () => {
   const html = renderToStaticMarkup(<Sidebar view="design" current="" sessions={[]} running={false} onView={none} send={none} />);
   expect(html.indexOf("Pläne")).toBeLessThan(html.indexOf("Design"));
   expect(html.indexOf("Design")).toBeLessThan(html.indexOf("Analyse"));
   expect(html).toMatch(/aria-current="page"[^>]*>(?:(?!<\/button>).)*Design/);
+});
+
+test("eine Ablehnung steht dort, wo sie ausgelöst wurde", () => {
+  const html = renderToStaticMarkup(<Design state={state()} send={none} refusal={{ message: "Geht gerade nicht.", text: "größer", n: 1 }} />);
+  expect(html.indexOf("Geht gerade nicht.")).toBeGreaterThan(0);
+  expect(html.indexOf("Geht gerade nicht.")).toBeLessThan(html.indexOf("design-view"));
+  const restore = renderToStaticMarkup(<Design state={state()} send={none} refusal={{ message: "Geht gerade nicht.", n: 1 }} />);
+  expect(restore.indexOf("Geht gerade nicht.")).toBeGreaterThan(restore.indexOf("design-view"));
 });

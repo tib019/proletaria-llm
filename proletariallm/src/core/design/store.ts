@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
-import { assignIds } from "./ids";
+import { assignIds, lastId } from "./ids";
 
 export type DesignKind = "webseite" | "app";
 export interface DesignMeta { name: string; title: string; kind: DesignKind; purpose: string; createdAt: string }
@@ -40,6 +40,8 @@ const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
 export function createDesignStore(cwd: string): DesignStore {
   const root = join(cwd, "design");
+  /** Was zuletzt von hier geschrieben oder als Fassung gesichert wurde; weicht die Datei ab, hat jemand anders sie geändert */
+  const known = new Map<string, string>();
 
   /** Ordner design/, aber nur, wenn er wirklich im Projekt liegt */
   async function realRoot(): Promise<string> {
@@ -123,19 +125,34 @@ export function createDesignStore(cwd: string): DesignStore {
       return readInside(dir, "fassungen", versionFile(version));
     },
     async write(name, html) {
-      await replaceFile(join(await folder(name), "entwurf.html"), assignIds(html.replace(/\r\n/g, "\n")));
+      const dir = await folder(name);
+      const before = await current(dir);
+      if (before && known.has(name) && known.get(name) !== before) await store.saveVersion(name);
+      // Eine Kennung kommt nie wieder, sonst zeigte eine alte Auswahl auf ein anderes Element
+      const file = join(dir, "design.json");
+      const meta = JSON.parse(await readInside(dir, "design.json")) as DesignMeta & { lastId?: unknown };
+      const used = Math.max(typeof meta.lastId === "number" && Number.isSafeInteger(meta.lastId) ? meta.lastId : 0, lastId(before));
+      const next = assignIds(html.replace(/\r\n/g, "\n"), used);
+      await replaceFile(file, `${JSON.stringify({ ...meta, lastId: Math.max(used, lastId(next)) }, null, 2)}\n`);
+      await replaceFile(join(dir, "entwurf.html"), next);
+      known.set(name, next);
     },
     async versions(name) { return versions(await folder(name)); },
     async saveVersion(name) {
       const dir = await folder(name);
       const html = await current(dir);
       if (!html) return 0;
-      const last = (await versions(dir)).at(-1) ?? 0;
-      if (last && (await store.read(name, last)) === html) return last;
       await mkdir(join(dir, "fassungen"), { recursive: true });
       if ((await realpath(join(dir, "fassungen"))) !== join(dir, "fassungen")) throw new Error("fassungen/ zeigt aus dem Entwurf heraus.");
-      await replaceFile(join(dir, "fassungen", versionFile(last + 1)), html);
-      return last + 1;
+      for (;;) {
+        const last = (await versions(dir)).at(-1) ?? 0;
+        if (last && (await store.read(name, last)) === html) { known.set(name, html); return last; }
+        // „wx“ schreibt nur neu: Ein zweites Programm am selben Ordner kann dieselbe Nummer gewählt haben
+        try { await writeFile(join(dir, "fassungen", versionFile(last + 1)), html, { encoding: "utf8", flag: "wx" }); }
+        catch (error) { if (code(error) === "EEXIST") continue; throw error; }
+        known.set(name, html);
+        return last + 1;
+      }
     },
     async restore(name, version) {
       const old = await store.read(name, version);
