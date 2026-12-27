@@ -1,44 +1,17 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createUiHub } from "@/client/web";
 import { startUiServer } from "@/client/web/server";
-import type { UiEvent } from "@/client/web/state";
-import { createAppRuntime, shutdownRuntime, type AppRuntime } from "@/core/app/runtime";
-import type { ProviderAdapter, ProviderRequest, ProviderStreamEvent } from "@/provider/core/contracts";
 import { findBrowser } from "@/runtime/documents/render";
-import { tempDir } from "../helpers";
+import { cleanUp, create, html, idle, page, PNG, runtime, say, setup, write } from "./design-setup";
 
-const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
-let runtime: AppRuntime | undefined;
 let stop: (() => void) | undefined;
-afterEach(async () => { stop?.(); stop = undefined; if (runtime) await shutdownRuntime(runtime); runtime = undefined; });
+// Nach jedem Schreiben misst ein echter Browser nach
+setDefaultTimeout(20_000);
+afterEach(async () => { stop?.(); stop = undefined; await cleanUp(); });
 
-const page = (body: string) => `<!doctype html><html lang="de"><head><title>T</title></head><body>${body}</body></html>`;
-const write = (html: string): ProviderStreamEvent => ({ type: "tool_call", toolName: "design_write", toolCallId: crypto.randomUUID(), input: { html, replace_all_content: true } });
-const say: ProviderStreamEvent[] = [{ type: "text_delta", text: "Fertig." }, { type: "completed" }];
-type Reply = ProviderStreamEvent[] | ((request: ProviderRequest) => Promise<ProviderStreamEvent[]>);
-
-async function setup(script: Reply[]) {
-  const cwd = await tempDir();
-  runtime = await createAppRuntime(cwd, { providerId: "stub-local", fresh: true });
-  const requests: ProviderRequest[] = [];
-  const provider: ProviderAdapter = { id: "test", capabilities: { supported: [] }, async *stream(request: ProviderRequest) {
-    requests.push(request);
-    const reply = script[Math.min(requests.length, script.length) - 1];
-    yield* typeof reply === "function" ? await reply(request) : reply;
-  } };
-  runtime.providerRegistry.get = () => provider;
-  const hub = createUiHub(runtime);
-  const events: UiEvent[] = [];
-  hub.subscribe((e) => events.push(e));
-  return { cwd, hub, requests, events };
-}
-type Hub = ReturnType<typeof createUiHub>;
-const idle = async (hub: Hub) => { for (let i = 0; i < 400 && hub.busy; i += 1) await Bun.sleep(5); expect(hub.busy).toBe(false); };
-const create = { type: "design_create" as const, title: "Lesekreis", kind: "webseite" as const, purpose: "Neue Leute einladen", audience: "Nachbarn", tone: "" };
-const html = async (hub: Hub) => (await hub.design.preview("lesekreis", "bearbeiten")).html;
 
 test("anlegen: der erste Auftrag läuft gleich, die Sitzung des Agenten bleibt unberührt", async () => {
   const { cwd, hub, requests } = await setup([[write(page("<h1>Eins</h1>"))], say]);
@@ -306,69 +279,3 @@ test("ein langsames Bild reißt die Verbindung nicht ab", async () => {
   const cookie = (await fetch(`${at}/auth?key=k`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
   expect(await (await fetch(`${at}/api/design/export?name=x&format=png`, { headers: { cookie } })).text()).toBe("x");
 }, 30_000);
-
-const three = { ...create, variants: 3 as const };
-const promptOf = (request: ProviderRequest) => JSON.stringify(request.messages);
-test("Varianten: drei Richtungen, jede für sich, danach wählen", async () => {
-  const { cwd, hub, requests } = await setup([[write(page("<p>eins</p>"))], say, [write(page("<p>zwei</p>"))], say, [write(page("<p>drei</p>"))], say, say]);
-  await hub.handle(three); await idle(hub);
-  const { design } = hub.snapshot();
-  expect(design!.versions).toEqual([1, 2, 3]);
-  expect(design!.variants).toMatchObject({ ready: [{ version: 1 }, { version: 2 }, { version: 3 }], coming: [] });
-  const starts = [requests[0], requests[2], requests[4]].map(promptOf);
-  expect(new Set(starts.map((s) => /Richtung: [^.]+/.exec(s)?.[0])).size).toBe(3);
-  // Jede beginnt von vorn: weder Gespräch noch Quelltext der vorigen
-  expect(starts[1]).not.toContain("eins");
-  expect(starts[2]).not.toContain("zwei");
-  await expect(hub.handle({ type: "design_send", name: "lesekreis", text: "x" })).rejects.toThrow("Variante");
-  await expect(hub.handle({ type: "design_restore", name: "lesekreis", version: 1 })).rejects.toThrow("Variante");
-  await expect(hub.handle({ type: "design_pick", name: "lesekreis", version: 9 })).rejects.toThrow("Variante");
-  // Ungewählt geschlossen: Der Vergleich ist wieder da
-  await hub.handle({ type: "design_close" });
-  await hub.handle({ type: "design_open", name: "lesekreis" });
-  expect(hub.snapshot().design!.variants!.ready).toHaveLength(3);
-  await hub.handle({ type: "design_pick", name: "lesekreis", version: 2 });
-  const picked = hub.snapshot().design!;
-  expect(picked.variants).toBeUndefined();
-  expect(picked.versions).toEqual([1, 2, 3, 4]);
-  expect(await html(hub)).toContain("zwei");
-  expect(picked.items.filter((i) => i.kind === "user")).toHaveLength(1);
-  expect(await readdir(join(cwd, ".proletaria", "design"))).toEqual(["lesekreis.json"]);
-  await hub.handle({ type: "design_send", name: "lesekreis", text: "größer" }); await idle(hub);
-  expect(promptOf(requests[6])).toContain("zwei");
-  expect(promptOf(requests[6])).not.toContain("drei</p>");
-});
-
-test("Varianten: Anhalten nach der ersten lässt genau diese wählen", async () => {
-  const { hub, requests } = await setup([[write(page("<p>eins</p>"))], say, async () => { await hub.handle({ type: "stop" }); return say; }]);
-  await hub.handle(three); await idle(hub);
-  expect(requests).toHaveLength(3);
-  expect(hub.snapshot().design!.variants).toMatchObject({ ready: [{ version: 1 }], coming: [] });
-  await hub.handle({ type: "design_pick", name: "lesekreis", version: 1 });
-  expect(await html(hub)).toContain("eins");
-});
-
-test("Varianten: eine misslungene fehlt, die anderen bleiben; misslingen alle, geht es gewöhnlich weiter", async () => {
-  const { hub } = await setup([[write(page("<p>eins</p>"))], say, say, [write(page("<p>drei</p>"))], say]);
-  await hub.handle(three); await idle(hub);
-  const { variants, items } = hub.snapshot().design!;
-  expect(variants!.ready.map((v) => v.version)).toEqual([1, 2]);
-  expect(new Set(variants!.ready.map((v) => v.title)).size).toBe(2);
-  expect(items.some((i) => i.kind === "notice" && i.text.includes("nicht zustande gekommen"))).toBe(true);
-  await shutdownRuntime(runtime!);
-  const none = await setup([say]);
-  await none.hub.handle(three); await idle(none.hub);
-  expect(none.hub.snapshot().design!.variants).toBeUndefined();
-  await none.hub.handle({ type: "design_send", name: "lesekreis", text: "nochmal" }); await idle(none.hub);
-  expect(promptOf(none.requests.at(-1)!)).toContain("Neue Leute einladen");
-});
-
-test("Varianten: beim Logo von selbst drei, sonst eine; andere Zahlen gelten nicht", async () => {
-  const { hub, requests } = await setup([say]);
-  await hub.handle({ ...create, kind: "logo" }); await idle(hub);
-  expect(requests).toHaveLength(3);
-  expect(requests.map(promptOf).join()).toContain("Wortmarke");
-  await hub.handle(create); await idle(hub);
-  expect(requests).toHaveLength(4);
-  await expect(hub.handle({ ...create, variants: 40 as never })).rejects.toThrow("Varianten");
-});

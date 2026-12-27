@@ -1,6 +1,6 @@
 import type { ToolDefinition } from "@/runtime/tools";
 import { fail, ok } from "@/runtime/tools/core/util";
-import { textClashes } from "./capture";
+import { checkDesign } from "./check";
 import { logoBox } from "./logo";
 import type { DesignMeta, DesignStore } from "./store";
 
@@ -26,11 +26,16 @@ function incomplete(html: string, { kind, size }: Frame): string | undefined {
 
 /** Werkzeuge für genau einen Entwurf. Der Name steht fest, das Modell kann keine andere Datei nennen. */
 export function designTools(store: DesignStore, name: string, frame: Frame = {}): ToolDefinition[] {
-  const { size } = frame;
+  const { kind, size } = frame;
+  let last = "";
   /** Das Modell sieht sein Ergebnis nicht; ohne Browser entfällt nur der Hinweis */
   const measured = async (done: string) => {
-    const clashes = size ? await textClashes(await store.read(name), size.width).catch(() => []) : [];
-    return ok(clashes.length ? `${done}\nNachgemessen im Browser:\n${clashes.map((line) => `- ${line}`).join("\n")}\nMit design_edit beheben: Texte breiter machen, verschieben oder Platz schaffen.` : done);
+    const found = kind ? await checkDesign(await store.read(name), kind, size).catch(() => []) : [];
+    const list = found.map(({ text }) => `- ${text}`).join("\n");
+    // Zweimal dasselbe: Es ist Absicht oder das Modell kommt nicht weiter
+    const again = list === last;
+    last = list;
+    return ok(!list || again ? done : `${done}\nNachgemessen im Browser:\n${list}\nMit design_edit beheben${size ? ": Texte breiter machen, verschieben oder Platz schaffen" : ""}.`);
   };
   return [
     {

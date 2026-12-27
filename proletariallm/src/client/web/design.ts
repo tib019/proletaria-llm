@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { dirname, join } from "node:path";
 import type { AgentEventSink } from "@/core/agent/types";
 import type { AppRuntime } from "@/core/app/runtime";
-import { applyOp, blankCanvas, buildPreview, capturePng, createDesignStore, designPdf, elementSource, exportFormats, exportHtml, logoBox, logoIco, logoPng, logoSvg, runDesignTurn, typedDesignText, type CanvasOp, type CanvasSize, type DesignKind, type DesignSummary, type ExportFormat, type PreviewMode, type Variant } from "@/core/design";
+import { applyOp, blankCanvas, buildPreview, capturePng, createDesignStore, designPdf, elementSource, exportFormats, exportHtml, isReview, logoBox, logoIco, logoPng, logoSvg, runDesignReview, runDesignTurn, typedDesignText, type CanvasOp, type CanvasSize, type DesignKind, type DesignSummary, type ExportFormat, type PreviewMode, type Variant } from "@/core/design";
 import { createToolServices } from "@/runtime/tools";
 import { asSessionId, type ImageRef } from "@/shared/types";
 import { createSessionState, type SessionState } from "@/state/session";
@@ -13,6 +13,7 @@ import type { DesignHistory, UiItem } from "./state";
 export interface OpenDesign { name: string; title: string; kind: DesignKind; size?: CanvasSize; items: UiItem[]; versions: number[]; variants?: Variant[] }
 export interface DesignExport { bytes: Uint8Array | string; type: string; file: string }
 
+const REVIEWED = "Selbst geprüft: Das Modell hat sich den Entwurf angesehen.";
 const MAX_STEPS = 50;
 /** So lange zählt derselbe Handgriff als einer, etwa wiederholtes Schieben mit der Tastatur */
 const SAME_MS = 1000;
@@ -23,7 +24,7 @@ interface Steps { undo: string[]; redo: string[]; now?: string; last?: { key: st
 export interface DesignDesk {
   list(): Promise<DesignSummary[]>;
   /** blank: gleich mit leerer Fläche */
-  create(input: { title: string; kind: DesignKind; purpose: string; size?: CanvasSize; blank?: boolean }): Promise<string>;
+  create(input: { title: string; kind: DesignKind; purpose: string; size?: CanvasSize; blank?: boolean; check?: boolean }): Promise<string>;
   open(name: string): Promise<OpenDesign>;
   has(name: string, id: string): Promise<boolean>;
   run(name: string, turn: { text: string; selected?: string; images: ImageRef[]; /** ohne das bisherige Gespräch */ fresh?: boolean }, events: AgentEventSink, signal: AbortSignal): Promise<void>;
@@ -76,21 +77,27 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
     has: async (name, id) => elementSource(await store.read(name), id) !== undefined,
     async open(name) {
       const { title, kind, size, variants } = await store.meta(name);
-      const items = itemsFromMessages((await talk(name)).messages).map((item) => (item.kind === "user" ? { ...item, text: typedDesignText(item.text) } : item));
+      const items = itemsFromMessages((await talk(name)).messages).map((item): UiItem => (item.kind !== "user" ? item : isReview(item.text) ? { id: item.id, kind: "notice", text: REVIEWED, level: "info" } : { ...item, text: typedDesignText(item.text) }));
       return { name, title, kind, ...(size ? { size } : {}), items, versions: await store.versions(name), ...(variants ? { variants } : {}) };
     },
     async run(name, { text, selected, images, fresh }, events, signal) {
-      await store.meta(name);
+      const { check } = await store.meta(name);
       const session = createStore(fresh ? createSessionState(asSessionId(`design-${name}`), cwd, projectRoot) : await talk(name));
       const before = session.getState();
       try {
         const { config } = runtime.appStore.getState();
-        await runDesignTurn({
-          provider: runtime.providerRegistry.get(config.providerId), appStore: runtime.appStore, sessionStore: session, runtimeContext: runtime.runtimeContext,
+        const provider = runtime.providerRegistry.get(config.providerId);
+        let drafted = false;
+        const context = {
+          provider, appStore: runtime.appStore, sessionStore: session, runtimeContext: runtime.runtimeContext,
           services: createToolServices({ askPermission: runtime.services.askPermission, signal }),
           images: runtime.images, contextTokens: runtime.contextTokens, visionModel: runtime.settings.visionModel, toolHooks: runtime.hooks,
-          events, store, name, text, selected, attached: images
-        });
+          events: { ...events, onToolEnd: (tool, result) => { if (tool === "design_write" && result.status === "completed") drafted = true; events.onToolEnd?.(tool, result); } } satisfies AgentEventSink,
+          store, name
+        };
+        await runDesignTurn({ ...context, text, selected, attached: images });
+        // Nur nach einem ganzen Entwurf, nie nach kleinen Änderungen und nicht bei Varianten: Das kostet eine halbe Minute
+        if (drafted && !fresh && check !== false && !signal.aborted && (await provider.vision?.(runtime.settings.visionModel ?? config.model)) === true) await runDesignReview(context, () => events.onNotice?.(REVIEWED));
       } finally {
         if (session.getState() !== before) {
           await mkdir(dirname(talkFile(name)), { recursive: true });

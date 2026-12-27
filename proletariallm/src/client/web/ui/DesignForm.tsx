@@ -3,7 +3,7 @@ import type { ClientMessage, UiDesignKind, UiUpload } from "../state";
 import { Icon } from "./Icon";
 import { IMAGE_TYPES, pickImages, toUpload } from "./images";
 
-export interface DesignInput { kind: UiDesignKind; title: string; purpose: string; audience: string; tone: string; size?: { width: number; height: number }; variants?: 1 | 3 }
+export interface DesignInput { kind: UiDesignKind; title: string; purpose: string; audience: string; tone: string; size?: { width: number; height: number }; variants?: 1 | 3; check?: boolean }
 type Create = Extract<ClientMessage, { type: "design_create" }>;
 
 const MIN_SIDE = 64;
@@ -16,7 +16,7 @@ export function designRequest(input: DesignInput, images: UiUpload[], blank = fa
   const { kind, size } = input;
   if (!title || (blank ? kind !== "canvas" : !purpose)) return undefined;
   if (kind === "canvas" && !(size && isSide(size.width) && isSide(size.height))) return undefined;
-  return { type: "design_create", kind, ...(kind === "canvas" ? { size } : {}), ...(blank ? { blank } : input.variants ? { variants: input.variants } : {}), title, purpose, audience: input.audience.trim(), tone: input.tone.trim(), ...(images.length ? { images } : {}) };
+  return { type: "design_create", kind, ...(kind === "canvas" ? { size } : {}), ...(blank ? { blank } : input.variants ? { variants: input.variants } : {}), ...(!blank && input.check === false ? { check: false } : {}), title, purpose, audience: input.audience.trim(), tone: input.tone.trim(), ...(images.length ? { images } : {}) };
 }
 
 const KINDS = [["webseite", "Webseite", "Eine Seite zum Lesen und Handeln"], ["app", "App", "Mehrere Ansichten, klickbar"], ["canvas", "Canvas", "Eine feste Fläche, frei belegbar"], ["logo", "Logo", "Ein Zeichen oder Schriftzug"]] as const;
@@ -72,6 +72,12 @@ export function DesignForm({ send, locked, vision }: { send: (message: ClientMes
           {([1, 3] as const).map((count) => <button key={count} type="button" aria-pressed={input.variants === count} onClick={() => set({ variants: count })}>{count}</button>)}
         </div>
       </div>
+      {vision !== false && input.variants !== 3 && (
+        <label className="choice">
+          <span>Selbst prüfen <small>Das Modell sieht sich den ersten Entwurf an und bessert nach. Dauert etwa eine halbe Minute länger.</small></span>
+          <input type="checkbox" checked={input.check !== false} onChange={(e) => set({ check: e.target.checked })} />
+        </label>
+      )}
       <div className="actions">
         {image
           ? <span className="template"><img src={`data:${image.type};base64,${image.data}`} alt="" />{image.name}<button type="button" className="round" aria-label="Vorlage entfernen" onClick={() => setImage(undefined)}><Icon name="cross" /></button></span>

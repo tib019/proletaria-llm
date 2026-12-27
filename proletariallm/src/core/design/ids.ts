@@ -52,3 +52,10 @@ export function elementSource(html: string, id: string): string | undefined {
   const to = marked.indexOf(end);
   return marked.slice(from, to < 0 ? undefined : to);
 }
+
+/** Namen in id, die mehrmals vorkommen; Sprungmarken und Beschriftungen träfen sonst das falsche Element */
+export function duplicateIds(html: string): string[] {
+  const seen = new Map<string, number>();
+  new HTMLRewriter().on("[id]", { element(element) { const id = element.getAttribute("id")!; seen.set(id, (seen.get(id) ?? 0) + 1); } }).transform(html);
+  return [...seen].flatMap(([id, count]) => (count > 1 ? [id.slice(0, 60)] : []));
+}

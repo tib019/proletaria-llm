@@ -174,7 +174,7 @@ export type ClientMessage =
   | { type: "start_plan"; file: string; digest: string; range?: string }
   | { type: "analyze"; text: string; counter: boolean }
   /** blank: ohne Modell mit leerer Fläche beginnen, nur bei canvas */
-  | { type: "design_create"; title: string; kind: UiDesignKind; purpose: string; audience: string; tone: string; size?: { width: number; height: number }; blank?: boolean; variants?: 1 | 3; images?: UiUpload[] }
+  | { type: "design_create"; title: string; kind: UiDesignKind; purpose: string; audience: string; tone: string; size?: { width: number; height: number }; blank?: boolean; variants?: 1 | 3; /** false: nach dem ersten Entwurf nicht selbst ansehen */ check?: boolean; images?: UiUpload[] }
   | { type: "design_open"; name: string }
   | { type: "design_close" }
   /** selected: Kennung des gewählten Elements */

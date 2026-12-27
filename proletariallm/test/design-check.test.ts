@@ -1,0 +1,50 @@
+import { expect, test } from "bun:test";
+import { checkDesign, screenshotForModel, type DesignKind } from "@/core/design";
+import { findBrowser } from "@/runtime/documents/render";
+
+const page = (body: string, css = "") => `<!doctype html><html lang="de"><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>T</title><style>body{margin:0;font:16px sans-serif}${css}</style></head><body>${body}</body></html>`;
+const kinds = async (html: string, kind: DesignKind = "webseite") => (await checkDesign(html, kind)).map((f) => f.kind);
+const say = async (html: string, kind: DesignKind = "webseite") => (await checkDesign(html, kind)).map((f) => f.text).join("\n");
+
+test.skipIf(!findBrowser())("eine ordentliche Seite hat keine Befunde", async () => {
+  const good = page(`<header style="position:sticky;top:0;background:#fff"><a href="#a">Start</a></header><main><h1>Lesekreis</h1><p>Wir lesen <b>gemeinsam</b> jeden Montag.</p><div style="overflow-x:auto"><table style="width:900px"><tr><td>Mo</td><td>Di</td></tr></table></div>
+    <a href="#b" style="display:inline-block;background:oklch(0.45 0.2 27);color:#fff;padding:12px">Mitmachen</a><p style="background:linear-gradient(#fff,#000);color:#888">Verlauf</p><span style="position:absolute;width:1px;height:1px;overflow:hidden">Zum Inhalt</span></main>`);
+  expect(await checkDesign(good, "webseite")).toEqual([]);
+}, 20_000);
+
+test.skipIf(!findBrowser())("je Fehler ein Befund, der das Element nennt", async () => {
+  const [wide, pale, twice, over, sibling] = await Promise.all([
+    say(page(`<main><div id="kasten" style="width:600px"><p>Viel zu breit</p></div></main>`)),
+    say(page(`<p style="color:#999">Hellgrau auf Weiß</p><p style="color:#999">Noch einer</p><h1 style="color:#888;font-size:40px">Groß darf mehr</h1><button disabled style="color:#bbb;background:#fff">Aus</button>`)),
+    say(page(`<p id="a">x</p><p id="a">y</p>`)),
+    say(page(`<div style="position:relative;height:90px"><p style="position:absolute;top:0;margin:0">Oben steht das</p><p style="position:absolute;top:6px;margin:0">Unten steht dies</p></div>`)),
+    // Weiß auf einer Farbfläche, die nur darunter liegt und kein Elternteil ist
+    say(page(`<div style="position:absolute;left:0;top:0;width:300px;height:100px;background:#7a1a14"></div><p style="position:absolute;left:10px;top:10px;margin:0;color:#fff">Weiß auf Rot</p>`))
+  ]);
+  expect(wide).toContain("390");
+  expect(wide.split("\n")).toHaveLength(1);
+  expect(wide).toContain("Viel zu breit");
+  expect(pale).toMatch(/Hellgrau auf Weiß.*4,5/);
+  expect(pale.split("\n")).toHaveLength(1);
+  expect(twice).toContain(`id="a"`);
+  expect(over).toContain("„Oben steht das“ und „Unten steht dies“");
+  expect(sibling).toBe("");
+}, 30_000);
+
+test.skipIf(!findBrowser())("App: auch verborgene Ansichten werden gemessen, Logo: nur der Rand", async () => {
+  const app = page(`<section data-ansicht="start"><p>gut</p></section><section data-ansicht="liste" hidden><p style="color:#aaa">blass</p></section>`);
+  expect(await say(app, "app")).toMatch(/liste.*blass/);
+  const logo = (x: number) => page(`<svg data-logo viewBox="0 0 400 200"><text x="${x}" y="100" font-size="40" fill="#ddd">Kreis</text></svg>`);
+  expect(await kinds(logo(20), "logo")).toEqual([]);
+  expect(await kinds(logo(350), "logo")).toEqual(["rand"]);
+}, 30_000);
+
+test.skipIf(!findBrowser())("das Bild für das Modell bleibt klein", async () => {
+  const app = page(`<section data-ansicht="a">a</section><section data-ansicht="b" hidden>b</section>`);
+  const shots = await Promise.all([screenshotForModel(page(`<div style="height:5000px">x</div>`), "webseite"), screenshotForModel(app, "app"), screenshotForModel(page(`<main data-flaeche style="width:1920px;height:1080px">x</main>`), "canvas", { width: 1920, height: 1080 }), screenshotForModel(page(`<svg data-logo viewBox="0 0 400 200"></svg>`), "logo")]);
+  const sizes = shots.map((png) => [png.readUInt32BE(16), png.readUInt32BE(20)]);
+  for (const side of sizes.flat()) expect(side).toBeLessThanOrEqual(1280);
+  // beide Ansichten nebeneinander
+  expect(sizes[1][0]).toBeGreaterThan(780);
+  expect(sizes[2]).toEqual([1280, 720]);
+}, 30_000);

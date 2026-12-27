@@ -330,7 +330,7 @@ export class UiHub {
     this.emit({ type: "design", design: { ...design, variants: design.variants && { ready: design.variants, coming: [] }, running: false, revision: (this.revision += 1), history: this.deps.design.history() } });
   }
 
-  private async createDesign({ title, kind, purpose, audience, tone, size, blank = false, variants = kind === "logo" ? 3 : 1, images: uploads = [] }: Extract<ClientMessage, { type: "design_create" }>): Promise<void> {
+  private async createDesign({ title, kind, purpose, audience, tone, size, blank = false, variants = kind === "logo" ? 3 : 1, check, images: uploads = [] }: Extract<ClientMessage, { type: "design_create" }>): Promise<void> {
     await this.handsDone();
     const empty = blank === true && kind === "canvas";
     // Leer beginnen braucht kein Modell
@@ -345,7 +345,7 @@ export class UiHub {
     if (empty) this.assertDesignFree(); else this.assertIdle();
     this.switching = true;
     let created: string;
-    try { created = await this.deps.design.create({ title: name, kind, purpose: goal, size, blank: empty }); await this.loadDesign(created); }
+    try { created = await this.deps.design.create({ title: name, kind, purpose: goal, size, blank: empty, check }); await this.loadDesign(created); }
     finally { this.switching = false; }
     if (empty) return;
     const text = [

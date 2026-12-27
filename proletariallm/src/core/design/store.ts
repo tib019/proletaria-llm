@@ -7,11 +7,11 @@ export type DesignKind = "webseite" | "app" | "canvas" | "logo";
 export interface CanvasSize { width: number; height: number }
 /** Eine der Richtungen, zwischen denen noch gewählt wird; version ist die Fassung */
 export interface Variant { version: number; title: string }
-export interface DesignMeta { name: string; title: string; kind: DesignKind; purpose: string; createdAt: string; size?: CanvasSize; variants?: Variant[] }
+export interface DesignMeta { name: string; title: string; kind: DesignKind; purpose: string; createdAt: string; size?: CanvasSize; variants?: Variant[]; /** false: Das Modell sieht sich den Entwurf nicht selbst an */ check?: false }
 export interface DesignSummary extends DesignMeta { updatedAt: string; versions: number }
 
 export interface DesignStore {
-  create(input: { title: string; kind: DesignKind; purpose: string; size?: CanvasSize }): Promise<DesignMeta>;
+  create(input: { title: string; kind: DesignKind; purpose: string; size?: CanvasSize; check?: boolean }): Promise<DesignMeta>;
   /** neueste zuerst, unlesbare fehlen */
   list(): Promise<DesignSummary[]>;
   meta(name: string): Promise<DesignMeta>;
@@ -122,13 +122,13 @@ export function createDesignStore(cwd: string): DesignStore {
   }
 
   async function readMeta(dir: string, name: string): Promise<DesignMeta> {
-    const { title, kind, purpose, createdAt, size, variants } = JSON.parse(await readInside(dir, "design.json")) as Partial<DesignMeta>;
+    const { title, kind, purpose, createdAt, size, variants, check } = JSON.parse(await readInside(dir, "design.json")) as Partial<DesignMeta>;
     if (typeof title !== "string" || (kind !== "webseite" && kind !== "app" && kind !== "logo" && !(kind === "canvas" && isSize(size)))) throw new Error("design.json ist unlesbar.");
-    return { name, title, kind, purpose: typeof purpose === "string" ? purpose : "", createdAt: typeof createdAt === "string" ? createdAt : "", ...(kind === "canvas" && size ? { size: { width: size.width, height: size.height } } : {}), ...(isVariants(variants) ? { variants } : {}) };
+    return { name, title, kind, purpose: typeof purpose === "string" ? purpose : "", createdAt: typeof createdAt === "string" ? createdAt : "", ...(kind === "canvas" && size ? { size: { width: size.width, height: size.height } } : {}), ...(isVariants(variants) ? { variants } : {}), ...(check === false ? { check } : {}) };
   }
 
   const store: DesignStore = {
-    async create({ title, kind, purpose, size }) {
+    async create({ title, kind, purpose, size, check }) {
       if (kind === "canvas" && !isSize(size)) throw new Error("Die Größe braucht 64 bis 4000 Pixel je Seite.");
       await mkdir(root, { recursive: true });
       const parent = await realRoot();
@@ -137,7 +137,7 @@ export function createDesignStore(cwd: string): DesignStore {
         const name = i === 1 ? base : `${base}-${i}`;
         try { await mkdir(join(parent, name)); }
         catch (error) { if (code(error) === "EEXIST") continue; throw error; }
-        const meta: DesignMeta = { name, title, kind, purpose, createdAt: new Date().toISOString(), ...(kind === "canvas" ? { size } : {}) };
+        const meta: DesignMeta = { name, title, kind, purpose, createdAt: new Date().toISOString(), ...(kind === "canvas" ? { size } : {}), ...(check === false ? { check } : {}) };
         await replaceFile(join(parent, name, "design.json"), `${JSON.stringify(meta, null, 2)}\n`);
         return meta;
       }
