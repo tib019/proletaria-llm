@@ -12,7 +12,7 @@ export const isReview = (text: string) => text.startsWith(START);
 export async function runDesignReview(turn: Omit<DesignTurn, "text" | "selected" | "attached">, onStart: () => void): Promise<void> {
   const { store, name, images, sessionStore } = turn;
   const { kind, size } = await store.meta(name);
-  const html = await store.read(name);
+  const html = await store.inline(name, await store.read(name));
   if (!images || !html) return;
   let shown;
   let findings: string[];

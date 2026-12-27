@@ -9,7 +9,7 @@ import { DesignProps } from "@/client/web/ui/DesignProps";
 import { Sidebar } from "@/client/web/ui/Sidebar";
 
 const none = () => undefined;
-const inspect = { color: "#111111", background: null, fontSize: 16, fontWeight: 400, align: "left" as const, radius: 4, paddingBlock: 0, paddingInline: 0, marginStart: 0, marginEnd: 0, width: 200, height: 40, left: 0, top: 0, parts: ["Anmelden"], before: null, after: "9", sizable: true, picture: false, fixed: false, svg: null, fill: null, stroke: null };
+const inspect = { color: "#111111", background: null, fontSize: 16, fontWeight: 400, align: "left" as const, radius: 4, paddingBlock: 0, paddingInline: 0, marginStart: 0, marginEnd: 0, width: 200, height: 40, left: 0, top: 0, parts: ["Anmelden"], before: null, after: "9", sizable: true, picture: false, fixed: false, svg: null, fill: null, stroke: null, alt: null };
 const design: UiDesign = { name: "kreis", title: "Lesekreis", kind: "webseite", items: [{ id: "1", kind: "user", text: "größer" }], running: false, versions: [1, 2, 3], revision: 4, history: { undo: false, redo: false } };
 const state = (extra: Partial<UiState> = {}): UiState => ({ ...emptyState(), design, ...extra });
 const view = (s: UiState) => renderToStaticMarkup(<Design state={s} send={none} />);

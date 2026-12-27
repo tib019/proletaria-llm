@@ -2,7 +2,8 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { dirname, join } from "node:path";
 import type { AgentEventSink } from "@/core/agent/types";
 import type { AppRuntime } from "@/core/app/runtime";
-import { applyOp, blankCanvas, buildPreview, capturePng, createDesignStore, designPdf, elementSource, exportFormats, exportHtml, isReview, logoBox, logoIco, logoPng, logoSvg, runDesignReview, runDesignTurn, typedDesignText, type CanvasOp, type CanvasSize, type DesignKind, type DesignSummary, type ExportFormat, type PreviewMode, type Variant } from "@/core/design";
+import { applyOp, blankCanvas, buildPreview, capturePng, createDesignStore, designPdf, elementSource, exportFormats, exportHtml, isReview, logoBox, logoIco, logoPng, logoSvg, runDesignReview, runDesignTurn, styleFrom, typedDesignText, type CanvasOp, type CanvasSize, type DesignKind, type DesignStyle, type DesignSummary, type ExportFormat, type PictureOp, type PreviewMode, type Variant } from "@/core/design";
+import { normalizeImage } from "@/core/images";
 import { createToolServices } from "@/runtime/tools";
 import { asSessionId, type ImageRef } from "@/shared/types";
 import { createSessionState, type SessionState } from "@/state/session";
@@ -10,7 +11,7 @@ import { createStore } from "@/state/store";
 import { itemsFromMessages } from "./history";
 import type { DesignHistory, UiItem } from "./state";
 
-export interface OpenDesign { name: string; title: string; kind: DesignKind; size?: CanvasSize; items: UiItem[]; versions: number[]; variants?: Variant[] }
+export interface OpenDesign { name: string; title: string; kind: DesignKind; size?: CanvasSize; items: UiItem[]; versions: number[]; variants?: Variant[]; /** Farben des Stils, mit dem er angelegt wurde */ colors?: string[] }
 export interface DesignExport { bytes: Uint8Array | string; type: string; file: string }
 
 const REVIEWED = "Selbst geprüft: Das Modell hat sich den Entwurf angesehen.";
@@ -24,12 +25,17 @@ interface Steps { undo: string[]; redo: string[]; now?: string; last?: { key: st
 export interface DesignDesk {
   list(): Promise<DesignSummary[]>;
   /** blank: gleich mit leerer Fläche */
-  create(input: { title: string; kind: DesignKind; purpose: string; size?: CanvasSize; blank?: boolean; check?: boolean }): Promise<string>;
+  create(input: { title: string; kind: DesignKind; purpose: string; size?: CanvasSize; blank?: boolean; check?: boolean; /** false: ohne den Stil des Ordners */ style?: boolean }): Promise<string>;
+  /** from: ein Vorschlag, abgelesen an diesem Entwurf */
+  style(from?: string): Promise<DesignStyle | undefined>;
+  setStyle(style: DesignStyle | null): Promise<void>;
   open(name: string): Promise<OpenDesign>;
   has(name: string, id: string): Promise<boolean>;
   run(name: string, turn: { text: string; selected?: string; images: ImageRef[]; /** ohne das bisherige Gespräch */ fresh?: boolean }, events: AgentEventSink, signal: AbortSignal): Promise<void>;
   /** Handgriff des Nutzers, ohne Modell */
   edit(name: string, op: CanvasOp): Promise<DesignHistory>;
+  /** legt das Bild neben den Entwurf und setzt es ein; selected: dahinter oder an dessen Stelle */
+  addPicture(name: string, bytes: Uint8Array, selected?: string): Promise<DesignHistory>;
   step(name: string, direction: "undo" | "redo"): Promise<DesignHistory>;
   history(): DesignHistory;
   /** Rückgängig reicht nur bis hierher */
@@ -65,10 +71,36 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
     return createSessionState(asSessionId(`design-${name}`), cwd, projectRoot);
   }
 
+  async function change(name: string, op: CanvasOp | PictureOp): Promise<DesignHistory> {
+    const before = await store.read(name);
+    if (steps.now !== before) steps = { undo: [], redo: [] };
+    const next = applyOp(before, op);
+    if (next === before) return history();
+    await store.write(name, next);
+    const key = op.op === "style" || op.op === "text" || op.op === "transform" ? JSON.stringify([op.op, op.id, op.op === "style" ? Object.keys(op.set).sort() : op.op === "text" ? op.part : ""]) : "";
+    const at = Date.now();
+    const same = key !== "" && steps.last?.key === key && at - steps.last.at < SAME_MS;
+    steps = { undo: same ? steps.undo : [...steps.undo, before].slice(-MAX_STEPS), redo: [], now: await store.read(name), last: { key, at } };
+    return history();
+  }
+
   return {
     list: () => store.list(),
-    async create({ blank, ...input }) {
-      const { name, size } = await store.create(input);
+    async style(from) {
+      if (from === undefined) return store.style();
+      const { kind } = await store.meta(from);
+      const html = await store.inline(from, await store.read(from));
+      if (!html) throw new Error("Der Entwurf ist noch leer.");
+      const [found, saved] = await Promise.all([styleFrom(html, kind), store.style()]);
+      const logo = kind === "logo" ? from : saved?.logo;
+      return { ...found, ...(logo ? { logo } : {}) };
+    },
+    setStyle: (style) => store.setStyle(style),
+    async create({ blank, style: wanted = true, ...input }) {
+      const style = wanted ? await store.style() : undefined;
+      const { name, size } = await store.create({ ...input, style });
+      // Ohne Browser oder ohne das Logo entsteht der Entwurf trotzdem
+      if (style?.logo && input.kind !== "logo") try { await store.savePicture(name, Buffer.from(await logoSvg(await store.read(style.logo))), "svg"); } catch { /* dann ohne */ }
       // Wurde ein Entwurf gleichen Namens gelöscht, gehört sein Gespräch nicht zum neuen
       await rename(talkFile(name), `${talkFile(name)}.alt-${Date.now()}`).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
       if (blank && size) { await store.write(name, blankCanvas(input.title, size)); await store.saveVersion(name); }
@@ -76,9 +108,9 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
     },
     has: async (name, id) => elementSource(await store.read(name), id) !== undefined,
     async open(name) {
-      const { title, kind, size, variants } = await store.meta(name);
+      const { title, kind, size, variants, style } = await store.meta(name);
       const items = itemsFromMessages((await talk(name)).messages).map((item): UiItem => (item.kind !== "user" ? item : isReview(item.text) ? { id: item.id, kind: "notice", text: REVIEWED, level: "info" } : { ...item, text: typedDesignText(item.text) }));
-      return { name, title, kind, ...(size ? { size } : {}), items, versions: await store.versions(name), ...(variants ? { variants } : {}) };
+      return { name, title, kind, ...(size ? { size } : {}), items, versions: await store.versions(name), ...(variants ? { variants } : {}), ...(style ? { colors: Object.values(style.colors) } : {}) };
     },
     async run(name, { text, selected, images, fresh }, events, signal) {
       const { check } = await store.meta(name);
@@ -107,17 +139,13 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
       }
     },
     history,
-    async edit(name, op) {
-      const before = await store.read(name);
-      if (steps.now !== before) steps = { undo: [], redo: [] };
-      const next = applyOp(before, op);
-      if (next === before) return history();
-      await store.write(name, next);
-      const key = op.op === "style" || op.op === "text" || op.op === "transform" ? JSON.stringify([op.op, op.id, op.op === "style" ? Object.keys(op.set).sort() : op.op === "text" ? op.part : ""]) : "";
-      const at = Date.now();
-      const same = key !== "" && steps.last?.key === key && at - steps.last.at < SAME_MS;
-      steps = { undo: same ? steps.undo : [...steps.undo, before].slice(-MAX_STEPS), redo: [], now: await store.read(name), last: { key, at } };
-      return history();
+    edit: change,
+    async addPicture(name, bytes, selected) {
+      const image = await normalizeImage(bytes);
+      const place = { op: "picture" as const, width: image.width, height: image.height, at: selected };
+      // Erst versuchen: Geht es an dieser Stelle nicht, bleibt keine Datei übrig
+      applyOp(await store.read(name), { ...place, src: "bilder/probe" });
+      return change(name, { ...place, src: await store.savePicture(name, image.bytes, image.ext) });
     },
     async step(name, direction) {
       const before = await store.read(name);
@@ -156,12 +184,12 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
       await Promise.all(rest.map((file) => rm(join(folder, file), { force: true })));
     },
     async preview(name, mode, version) {
-      const html = await store.read(name, version);
+      const html = await store.inline(name, await store.read(name, version));
       const { kind } = await store.meta(name);
       return { html: html && buildPreview(html, mode, crypto.randomUUID(), kind === "logo"), size: kind === "logo" ? logoBox(html) : undefined };
     },
     async export(name, format, width) {
-      const html = await store.read(name);
+      const html = await store.inline(name, await store.read(name));
       if (!html) throw new Error("Der Entwurf ist noch leer.");
       const { kind, size } = await store.meta(name);
       if (!exportFormats(kind).includes(format)) throw new Error("Dieses Format gibt es für diese Art nicht.");

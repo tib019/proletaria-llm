@@ -15,6 +15,8 @@ export interface Inspect {
   /** Bei Elementen im Fließtext wirkt eine Breite nicht */
   sizable: boolean;
   picture: boolean;
+  /** Bildbeschreibung; null: kein Bild */
+  alt: string | null;
   /** Ansicht oder Fläche: bleibt an ihrem Platz */
   fixed: boolean;
   /** im Logo: was für ein Teil es ist */
@@ -115,7 +117,7 @@ export const CANVAS_SCRIPT = String.raw`(() => {
       width: px(style.width) || Math.round(box.width), height: px(style.height) || Math.round(box.height),
       left: px(style.left), top: px(style.top),
       parts: texts(element).slice(0, 40).map((node) => flat(node.data).slice(0, 5000)),
-      before: idOf(near[at - 1]), after: at < 0 ? null : idOf(near[at + 1]), sizable: sizable(element), picture: picture(element), fixed: fixed(element),
+      before: idOf(near[at - 1]), after: at < 0 ? null : idOf(near[at + 1]), sizable: sizable(element), picture: picture(element), fixed: fixed(element), alt: element.localName === "img" ? (element.getAttribute("alt") ?? "").slice(0, 500) : null,
       svg: kind(element), fill: drawn(element) ? colorOf(style.fill) : null, stroke: drawn(element) ? colorOf(style.stroke) : null
     };
   };
@@ -377,6 +379,8 @@ export const CANVAS_SCRIPT = String.raw`(() => {
   addEventListener("pointercancel", () => { pressed = false; endDrag(); }, true);
 
   // ---- Maus und Tasten
+  // Eine fallen gelassene Datei öffnete der Browser sonst anstelle des Entwurfs
+  for (const type of ["dragover", "drop"]) addEventListener(type, quiet, true);
   for (const type of ["mousedown", "mouseup", "dblclick", "submit", "dragstart", "auxclick", "contextmenu"]) addEventListener(type, (event) => {
     if (inField(event) && type !== "dragstart") return;
     quiet(event);

@@ -7,6 +7,8 @@ const ALIGNS = [["left", "Links"], ["center", "Mitte"], ["right", "Rechts"]] as 
 
 /** Steigt mit jeder Ablehnung: Dann zeigen die Felder wieder, was wirklich gilt */
 const Refused = createContext(0);
+/** Farben des eigenen Stils, zum schnellen Übernehmen */
+const Swatches = createContext<string[]>([]);
 
 /** Solange jemand tippt, überschreibt ein neuer Stand das Feld nicht. */
 function useDraft(value: string): { text: string; setText: (text: string) => void; busy: React.RefObject<boolean> } {
@@ -18,13 +20,13 @@ function useDraft(value: string): { text: string; setText: (text: string) => voi
 }
 
 /** Gilt mit Enter oder beim Verlassen, Esc verwirft */
-function TextField({ label, value, onCommit }: { label: string; value: string; onCommit: (text: string) => void }) {
+function TextField({ label, value, max = 5000, empty = false, onCommit }: { label: string; value: string; max?: number; /** leer ist auch eine Angabe */ empty?: boolean; onCommit: (text: string) => void }) {
   const { text, setText, busy } = useDraft(value);
   const skip = useRef(false);
   return (
     <label className="prop wide">{label}
       <textarea
-        rows={Math.min(4, Math.ceil(value.length / 28) || 1)} maxLength={5000} readOnly={value.length >= 5000} value={text}
+        rows={Math.min(4, Math.ceil(value.length / 28) || 1)} maxLength={max} readOnly={value.length >= max} value={text}
         onFocus={() => { busy.current = true; }}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -36,7 +38,7 @@ function TextField({ label, value, onCommit }: { label: string; value: string; o
         onBlur={() => {
           busy.current = false;
           const next = text.replace(/[ \t\r\n\f]+/g, " ").trim();
-          if (skip.current || !next || next === value) setText(value);
+          if (skip.current || (!next && !empty) || next === value) setText(value);
           else onCommit(next);
           skip.current = false;
         }}
@@ -79,14 +81,18 @@ function ColorField({ label, value, onTry, onCommit, children }: { label: string
     el.addEventListener("change", change);
     return () => el.removeEventListener("change", change);
   }, []);
+  const swatches = useContext(Swatches);
   const refused = useContext(Refused);
   useEffect(() => { input.current!.value = value ?? "#ffffff"; }, [value, refused]);
   return (
-    <div className="prop"><label>{label}<input ref={input} type="color" defaultValue={value ?? "#ffffff"} data-none={value === null || undefined} onInput={(e) => onTry(e.currentTarget.value)} /></label>{children}</div>
+    <div className="prop"><label>{label}<input ref={input} type="color" defaultValue={value ?? "#ffffff"} data-none={value === null || undefined} onInput={(e) => onTry(e.currentTarget.value)} /></label>
+      {swatches.length > 0 && <div className="swatches">{swatches.map((color, i) => <button key={i} type="button" aria-label={`${label}: Stilfarbe ${color}`} title={color} style={{ background: color }} onClick={() => onCommit(color)} />)}</div>}
+      {children}</div>
   );
 }
 
-export function DesignProps({ id, label, inspect, free, disabled, refused = 0, onOp, onTry }: {
+export function DesignProps({ id, label, inspect, free, disabled, refused = 0, swatches = [], onOp, onTry }: {
+  swatches?: string[];
   id: string; label: string; inspect: Inspect; free: boolean; disabled: boolean; refused?: number; onOp: (op: CanvasOp) => void; onTry: (set: Record<string, string>) => void;
 }) {
   const set = (change: StyleSet) => onOp({ op: "style", id, set: change });
@@ -115,13 +121,15 @@ export function DesignProps({ id, label, inspect, free, disabled, refused = 0, o
   );
   const [back, front] = free || svg ? ["Nach hinten", "Nach vorn"] : ["Eins vor", "Eins zurück"];
   return (
-    <Refused value={refused}><fieldset className="props" disabled={disabled}>
+    <Refused value={refused}><Swatches value={swatches}><fieldset className="props" disabled={disabled}>
       <legend>{label}</legend>
       {inspect.parts.map((text, part) => <TextField key={part} label={inspect.parts.length > 1 ? `Text ${part + 1}` : "Text"} value={text} onCommit={(next) => onOp({ op: "text", id, part, was: text, text: next })} />)}
-      {svg === "logo" ? <p className="hint">Klick ein Teil an, um es zu ändern.</p> : svg === "gruppe" ? <p className="hint">Mehrere Teile zusammen. Doppelklick wählt eines daraus.</p> : svg ? <div className="prop-group">{paint("Füllung", "fill")}{paint("Linie", "stroke")}</div> : colors}
+      {inspect.alt !== null && <TextField label="Bildbeschreibung" value={inspect.alt} max={500} empty onCommit={(text) => onOp({ op: "alt", id, text })} />}
+      {svg === "logo" ? <p className="hint">Klick ein Teil an, um es zu ändern.</p> : svg === "gruppe" ? <p className="hint">Mehrere Teile zusammen. Doppelklick wählt eines daraus.</p> : svg ? <div className="prop-group">{paint("Füllung", "fill")}{paint("Linie", "stroke")}</div> : inspect.alt === null && colors}
       {svg === "text" && <div className="prop-group">{number("Schriftgröße", "font-size", inspect.fontSize, 8, 400)}{weight}</div>}
       {!inspect.fixed && <>
         {!svg && <>
+        {inspect.alt === null && <>
         <div className="prop-group">
           {number("Schriftgröße", "font-size", inspect.fontSize, 8, 400)}
           {weight}
@@ -129,6 +137,7 @@ export function DesignProps({ id, label, inspect, free, disabled, refused = 0, o
         <div className="segments" role="group" aria-label="Ausrichtung">
           {ALIGNS.map(([value, name]) => <button key={value} type="button" aria-pressed={inspect.align === value} onClick={() => set({ "text-align": value })}>{name}</button>)}
         </div>
+        </>}
         <div className="prop-group">
           {free && <>{number("Von links", "left", inspect.left, -4000)}{number("Von oben", "top", inspect.top, -4000)}</>}
           {inspect.sizable && number("Breite", "width", inspect.width, 1)}
@@ -147,6 +156,6 @@ export function DesignProps({ id, label, inspect, free, disabled, refused = 0, o
         </div>
       </>}
       {!free && !svg && <p className="hint">Gilt für alle Breiten.</p>}
-    </fieldset></Refused>
+    </fieldset></Swatches></Refused>
   );
 }

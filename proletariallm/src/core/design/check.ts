@@ -2,14 +2,15 @@ import type { BrowserPage } from "./browser";
 import { MEASURE_MS, withDesign } from "./capture";
 import { logoSvg } from "./export";
 import { duplicateIds } from "./ids";
+import { missingPictures } from "./pictures";
 import type { CanvasSize, DesignKind } from "./store";
 
 export interface Finding {
-  kind: "ueberdeckt" | "rand" | "ueberlauf" | "kontrast" | "kennung";
+  kind: "ueberdeckt" | "rand" | "ueberlauf" | "kontrast" | "kennung" | "bild";
   /** fertiger Satz, der das Element nennt */
   text: string;
 }
-const KINDS: Finding["kind"][] = ["ueberdeckt", "rand", "ueberlauf", "kontrast", "kennung"];
+const KINDS: Finding["kind"][] = ["bild", "ueberdeckt", "rand", "ueberlauf", "kontrast", "kennung"];
 const MAX_FINDINGS = 8;
 const PHONE = 390;
 const DESKTOP = 1280;
@@ -142,7 +143,7 @@ const viewCount = (page: BrowserPage) => page.evaluate<number>(`document.querySe
 const showView = (page: BrowserPage, at: number) => page.evaluate<string>(`(() => { let name = ""; document.querySelectorAll("[data-ansicht]").forEach((view, i) => { view.hidden = i !== ${at}; if (i === ${at}) name = view.dataset.ansicht; }); return name; })()`);
 const resize = (page: BrowserPage, width: number, height: number) => page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
 
-/** Grobe Fehler, die sich messen lassen; das Wichtigste zuerst. Braucht einen Browser. */
+/** Grobe Fehler, die sich messen lassen; das Wichtigste zuerst. html mit eingebetteten Bildern. Braucht einen Browser. */
 export async function checkDesign(html: string, kind: DesignKind, size?: CanvasSize): Promise<Finding[]> {
   const found = await withDesign(html, size?.width ?? (kind === "logo" ? DESKTOP : PHONE), async (page) => {
     if (kind === "app") {
@@ -160,6 +161,7 @@ export async function checkDesign(html: string, kind: DesignKind, size?: CanvasS
     return [...first, ...(await measure(page, false))];
   }, MEASURE_MS);
   found.push(...duplicateIds(html).map((id): Finding => ({ kind: "kennung", text: `Die Kennung id="${id}" kommt mehrmals vor.` })));
+  found.push(...missingPictures(html).map((src): Finding => ({ kind: "bild", text: `Das Bild ${src} gibt es nicht. Nur die genannten Bilder verwenden.` })));
   const texts = new Set<string>();
   return found.filter(({ text }) => !texts.has(text) && texts.add(text)).sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind)).slice(0, MAX_FINDINGS);
 }

@@ -4,7 +4,7 @@ import { Icon } from "./Icon";
 
 export interface ExportChoice { format: ExportFormat; width?: number; label: string; hint?: string }
 
-export function ExportMenu({ choices, busy, disabled, onChoose }: { choices: ExportChoice[]; busy?: string; disabled: boolean; onChoose: (choice: ExportChoice) => void }) {
+export function ExportMenu({ more = [], choices, busy, disabled, onChoose }: { /** weitere Wege aus dem Entwurf heraus, unter den Formaten */ more?: Array<{ label: string; hint?: string; run: () => void }>; choices: ExportChoice[]; busy?: string; disabled: boolean; onChoose: (choice: ExportChoice) => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -24,6 +24,8 @@ export function ExportMenu({ choices, busy, disabled, onChoose }: { choices: Exp
         {choices.map((choice) => (
           <button key={choice.label} className="quiet" onClick={() => { setOpen(false); onChoose(choice); }}>{choice.label}{choice.hint && <small>{choice.hint}</small>}</button>
         ))}
+        {more.length > 0 && <hr />}
+        {more.map(({ label, hint, run }) => <button key={label} className="quiet" onClick={() => { setOpen(false); run(); }}>{label}{hint && <small>{hint}</small>}</button>)}
       </div>
     </div>
   );

@@ -1,17 +1,19 @@
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { assignIds, lastId } from "./ids";
+import { inlinePictures, listPictures, savePicture, type Picture, type PictureType } from "./pictures";
+import { parseStyle, type DesignStyle } from "./style";
 
 /** canvas: eine feste Fläche, auf der alles frei liegt. logo: ein einzelnes SVG */
 export type DesignKind = "webseite" | "app" | "canvas" | "logo";
 export interface CanvasSize { width: number; height: number }
 /** Eine der Richtungen, zwischen denen noch gewählt wird; version ist die Fassung */
 export interface Variant { version: number; title: string }
-export interface DesignMeta { name: string; title: string; kind: DesignKind; purpose: string; createdAt: string; size?: CanvasSize; variants?: Variant[]; /** false: Das Modell sieht sich den Entwurf nicht selbst an */ check?: false }
+export interface DesignMeta { name: string; title: string; kind: DesignKind; purpose: string; createdAt: string; size?: CanvasSize; variants?: Variant[]; /** false: Das Modell sieht sich den Entwurf nicht selbst an */ check?: false; /** der Stil des Ordners, wie er beim Anlegen war */ style?: DesignStyle }
 export interface DesignSummary extends DesignMeta { updatedAt: string; versions: number }
 
 export interface DesignStore {
-  create(input: { title: string; kind: DesignKind; purpose: string; size?: CanvasSize; check?: boolean }): Promise<DesignMeta>;
+  create(input: { title: string; kind: DesignKind; purpose: string; size?: CanvasSize; check?: boolean; style?: DesignStyle }): Promise<DesignMeta>;
   /** neueste zuerst, unlesbare fehlen */
   list(): Promise<DesignSummary[]>;
   meta(name: string): Promise<DesignMeta>;
@@ -25,6 +27,14 @@ export interface DesignStore {
   saveVersion(name: string): Promise<number>;
   /** legt den alten Stand als neue Fassung an */
   restore(name: string, version: number): Promise<number>;
+  /** Stil dieses Ordners; Unlesbares gilt als nicht vorhanden */
+  style(): Promise<DesignStyle | undefined>;
+  setStyle(style: DesignStyle | null): Promise<void>;
+  /** legt ein Bild neben den Entwurf und gibt den Namen für den Quelltext zurück */
+  savePicture(name: string, bytes: Uint8Array, type: PictureType): Promise<string>;
+  pictures(name: string): Promise<Picture[]>;
+  /** Der Quelltext mit eingebetteten Bildern, zum Ansehen und Ausgeben */
+  inline(name: string, html: string): Promise<string>;
   /** undefined: Es ist gewählt */
   setVariants(name: string, variants: Variant[] | undefined): Promise<void>;
   /** Der Entwurf ist wieder leer, der Stand bleibt als Fassung */
@@ -122,13 +132,14 @@ export function createDesignStore(cwd: string): DesignStore {
   }
 
   async function readMeta(dir: string, name: string): Promise<DesignMeta> {
-    const { title, kind, purpose, createdAt, size, variants, check } = JSON.parse(await readInside(dir, "design.json")) as Partial<DesignMeta>;
+    const { title, kind, purpose, createdAt, size, variants, check, style } = JSON.parse(await readInside(dir, "design.json")) as Partial<DesignMeta>;
+    const own = parseStyle(style);
     if (typeof title !== "string" || (kind !== "webseite" && kind !== "app" && kind !== "logo" && !(kind === "canvas" && isSize(size)))) throw new Error("design.json ist unlesbar.");
-    return { name, title, kind, purpose: typeof purpose === "string" ? purpose : "", createdAt: typeof createdAt === "string" ? createdAt : "", ...(kind === "canvas" && size ? { size: { width: size.width, height: size.height } } : {}), ...(isVariants(variants) ? { variants } : {}), ...(check === false ? { check } : {}) };
+    return { name, title, kind, purpose: typeof purpose === "string" ? purpose : "", createdAt: typeof createdAt === "string" ? createdAt : "", ...(kind === "canvas" && size ? { size: { width: size.width, height: size.height } } : {}), ...(isVariants(variants) ? { variants } : {}), ...(check === false ? { check } : {}), ...(own ? { style: own } : {}) };
   }
 
   const store: DesignStore = {
-    async create({ title, kind, purpose, size, check }) {
+    async create({ title, kind, purpose, size, check, style }) {
       if (kind === "canvas" && !isSize(size)) throw new Error("Die Größe braucht 64 bis 4000 Pixel je Seite.");
       await mkdir(root, { recursive: true });
       const parent = await realRoot();
@@ -137,7 +148,7 @@ export function createDesignStore(cwd: string): DesignStore {
         const name = i === 1 ? base : `${base}-${i}`;
         try { await mkdir(join(parent, name)); }
         catch (error) { if (code(error) === "EEXIST") continue; throw error; }
-        const meta: DesignMeta = { name, title, kind, purpose, createdAt: new Date().toISOString(), ...(kind === "canvas" ? { size } : {}), ...(check === false ? { check } : {}) };
+        const meta: DesignMeta = { name, title, kind, purpose, createdAt: new Date().toISOString(), ...(kind === "canvas" ? { size } : {}), ...(check === false ? { check } : {}), ...(style ? { style } : {}) };
         await replaceFile(join(parent, name, "design.json"), `${JSON.stringify(meta, null, 2)}\n`);
         return meta;
       }
@@ -198,6 +209,17 @@ export function createDesignStore(cwd: string): DesignStore {
       await store.write(name, old);
       return store.saveVersion(name);
     },
+    async style() {
+      try { return parseStyle(JSON.parse(await readInside(await realRoot(), "stil.json"))); } catch { return undefined; }
+    },
+    async setStyle(style) {
+      if (style) await mkdir(root, { recursive: true });
+      const file = join(await realRoot(), "stil.json");
+      if (style) await replaceFile(file, `${JSON.stringify(style, null, 2)}\n`); else await rm(file, { force: true });
+    },
+    savePicture: async (name, bytes, type) => savePicture(await folder(name), bytes, type),
+    pictures: async (name) => listPictures(await folder(name)),
+    inline: async (name, html) => inlinePictures(await folder(name), html),
     async setVariants(name, variants) {
       const dir = await folder(name);
       const meta = JSON.parse(await readInside(dir, "design.json")) as DesignMeta;

@@ -3,7 +3,7 @@ import type { ClientMessage, UiDesignKind, UiUpload } from "../state";
 import { Icon } from "./Icon";
 import { IMAGE_TYPES, pickImages, toUpload } from "./images";
 
-export interface DesignInput { kind: UiDesignKind; title: string; purpose: string; audience: string; tone: string; size?: { width: number; height: number }; variants?: 1 | 3; check?: boolean }
+export interface DesignInput { kind: UiDesignKind; title: string; purpose: string; audience: string; tone: string; size?: { width: number; height: number }; variants?: 1 | 3; check?: boolean; style?: boolean }
 type Create = Extract<ClientMessage, { type: "design_create" }>;
 
 const MIN_SIDE = 64;
@@ -16,13 +16,13 @@ export function designRequest(input: DesignInput, images: UiUpload[], blank = fa
   const { kind, size } = input;
   if (!title || (blank ? kind !== "canvas" : !purpose)) return undefined;
   if (kind === "canvas" && !(size && isSide(size.width) && isSide(size.height))) return undefined;
-  return { type: "design_create", kind, ...(kind === "canvas" ? { size } : {}), ...(blank ? { blank } : input.variants ? { variants: input.variants } : {}), ...(!blank && input.check === false ? { check: false } : {}), title, purpose, audience: input.audience.trim(), tone: input.tone.trim(), ...(images.length ? { images } : {}) };
+  return { type: "design_create", kind, ...(kind === "canvas" ? { size } : {}), ...(blank ? { blank } : input.variants ? { variants: input.variants } : {}), ...(!blank && input.check === false ? { check: false } : {}), ...(input.style === false ? { style: false } : {}), title, purpose, audience: input.audience.trim(), tone: input.tone.trim(), ...(images.length ? { images } : {}) };
 }
 
 const KINDS = [["webseite", "Webseite", "Eine Seite zum Lesen und Handeln"], ["app", "App", "Mehrere Ansichten, klickbar"], ["canvas", "Canvas", "Eine feste Fläche, frei belegbar"], ["logo", "Logo", "Ein Zeichen oder Schriftzug"]] as const;
 const SIZES = [["Quadrat", 1080, 1080], ["Hochformat", 1080, 1350], ["Folie", 1920, 1080], ["Blatt A4", 794, 1123]] as const;
 
-export function DesignForm({ send, locked, vision }: { send: (message: ClientMessage) => void; locked?: string; vision?: boolean }) {
+export function DesignForm({ send, locked, vision, styled = false }: { /** Es gibt einen Stil in diesem Ordner */ styled?: boolean; send: (message: ClientMessage) => void; locked?: string; vision?: boolean }) {
   const [input, setInput] = useState<DesignInput>({ kind: "webseite", title: "", purpose: "", audience: "", tone: "", size: { width: 1080, height: 1080 }, variants: 1 });
   const [image, setImage] = useState<UiUpload>();
   const [problem, setProblem] = useState("");
@@ -72,6 +72,12 @@ export function DesignForm({ send, locked, vision }: { send: (message: ClientMes
           {([1, 3] as const).map((count) => <button key={count} type="button" aria-pressed={input.variants === count} onClick={() => set({ variants: count })}>{count}</button>)}
         </div>
       </div>
+      {styled && (
+        <label className="choice">
+          <span>Stil dieses Ordners verwenden <small>Farben, Schriften und Logo von unten</small></span>
+          <input type="checkbox" checked={input.style !== false} onChange={(e) => set({ style: e.target.checked })} />
+        </label>
+      )}
       {vision !== false && input.variants !== 3 && (
         <label className="choice">
           <span>Selbst prüfen <small>Das Modell sieht sich den ersten Entwurf an und bessert nach. Dauert etwa eine halbe Minute länger.</small></span>

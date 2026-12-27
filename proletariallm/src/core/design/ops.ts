@@ -15,11 +15,17 @@ export type CanvasOp =
   /** nur im Logo: verschiebt oder vergrößert, vor allem, was schon da ist */
   | { op: "transform"; id: string; matrix: Matrix }
   | { op: "duplicate"; id: string }
+  /** Bildbeschreibung */
+  | { op: "alt"; id: string; text: string }
   | { op: "delete"; id: string }
   | { op: "add"; shape: Shape; left: number; top: number };
 
+/** Nur vom Programm selbst: at ist das gewählte Element. parseOp lässt es nie durch. */
+export interface PictureOp { op: "picture"; src: string; width: number; height: number; at?: string }
+
 const ID = /^[1-9]\d{0,8}$/;
 const MAX_TEXT = 5000;
+const MAX_ALT = 500;
 const MAX_PX = 4000;
 const SHIFT = 20;
 const px = (min: number, max = MAX_PX) => (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
@@ -52,6 +58,7 @@ export function parseOp(data: unknown): CanvasOp | undefined {
   if (typeof id !== "string" || !ID.test(id)) return undefined;
   switch (op) {
     case "delete": case "duplicate": return { op, id };
+    case "alt": return typeof text === "string" && text.length <= MAX_ALT ? { op, id, text } : undefined;
     case "transform": return isMatrix(matrix) ? { op, id, matrix } : undefined;
     case "move": return typeof next === "string" && ID.test(next) && (side === "before" || side === "after") ? { op, id, next, side } : undefined;
     case "text": return typeof text === "string" && text.length <= MAX_TEXT && Number.isInteger(part) && (part as number) >= 0 && (was === undefined || (typeof was === "string" && was.length <= MAX_TEXT)) ? { op, id, part: part as number, text, ...(was === undefined ? {} : { was }) } : undefined;
@@ -66,7 +73,7 @@ export function parseOp(data: unknown): CanvasOp | undefined {
 }
 
 /** Stellen im Quelltext. inner fehlt bei leeren Elementen wie img, end auch bei fehlendem schließendem Tag. */
-interface Range { id: string; parent: string | null; start: number; end?: number; from?: number; to?: number; view: boolean; area: boolean; /** das Logo selbst */ logo: boolean; /** Teil des Logos */ drawn: boolean }
+interface Range { id: string; tag: string; parent: string | null; start: number; end?: number; from?: number; to?: number; view: boolean; area: boolean; /** das Logo selbst */ logo: boolean; /** Teil des Logos */ drawn: boolean }
 
 /** Beginnt eines davon in einem <p>, endet der Absatz für den Browser dort, egal wo </p> steht */
 const BLOCKS = new Set("address article aside blockquote center details dialog dir div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr main menu nav ol p pre search section summary table ul".split(" "));
@@ -85,7 +92,7 @@ function outline(html: string): Map<string, Range> {
     element(element) {
       const id = element.getAttribute("data-d") ?? "";
       if (!ID.test(id) || found.has(id)) return;
-      found.set(id, { id, parent: stack.at(-1) ?? null, start: 0, view: element.hasAttribute("data-ansicht"), area: element.hasAttribute("data-flaeche"), logo: element.tagName.toLowerCase() === "svg" && element.hasAttribute("data-logo"), drawn: stack.some((outer) => found.get(outer)!.logo) });
+      found.set(id, { id, tag: element.tagName.toLowerCase(), parent: stack.at(-1) ?? null, start: 0, view: element.hasAttribute("data-ansicht"), area: element.hasAttribute("data-flaeche"), logo: element.tagName.toLowerCase() === "svg" && element.hasAttribute("data-logo"), drawn: stack.some((outer) => found.get(outer)!.logo) });
       const tag = element.tagName.toLowerCase();
       tags.set(id, tag);
       if (BLOCKS.has(tag)) for (const outer of stack.toReversed()) {
@@ -263,9 +270,60 @@ function shifted(source: string, id: string): string {
   return left === undefined || top === undefined ? source : setStyle(source, id, { left: left + SHIFT, top: top + SHIFT });
 }
 
+function change(html: string, id: string, use: (element: HTMLRewriterTypes.Element) => void): string {
+  let done = false;
+  return new HTMLRewriter().on(`[data-d="${id}"]`, { element(element) { if (!done) { done = true; use(element); } } }).transform(html);
+}
+
+/** Dahinter dürfte kein Bild stehen, darin schon */
+const HOLDERS = new Set(["li", "td", "th", "dd", "dt"]);
+const TABLE = new Set(["tr", "tbody", "thead", "tfoot", "caption", "colgroup", "col"]);
+
+function setPicture(html: string, all: Map<string, Range>, { src, width, height, at }: PictureOp): string {
+  const ranges = [...all.values()];
+  if (ranges.some((range) => range.logo)) throw new Error("In ein Logo gehört kein Foto.");
+  let target = at === undefined ? undefined : all.get(at);
+  if (at !== undefined && !target) throw new Error("Das gewählte Element gibt es nicht mehr.");
+  if (target?.tag === "img") return change(html, target.id, (element) => {
+    element.setAttribute("src", src);
+    for (const name of ["srcset", "sizes", "width", "height"]) if (element.hasAttribute(name)) element.removeAttribute(name);
+    const style = declarations(readStyle(element.getAttribute("style") ?? ""));
+    if (!style.some(([name]) => name.toLowerCase() === "object-fit")) element.setAttribute("style", [...style, ["object-fit", "cover"]].map(([name, value]) => `${name}:${value}`).join(";").replace(/&/g, "&amp;"));
+  });
+  const put = (where: number | undefined, style: string) => {
+    if (where === undefined) throw new Error("Hier fehlt im Quelltext ein schließendes Tag. Lass das den Agenten richten.");
+    return splice(html, where, where, `<img src="${src}" alt="" style="${style}">`);
+  };
+  const area = ranges.find((range) => range.area);
+  if (area) {
+    let style = "";
+    change(html, area.id, (element) => { style = element.getAttribute("style") ?? ""; });
+    const side = (name: string) => Number.parseFloat(declarations(readStyle(style)).find(([own]) => own.toLowerCase() === name)?.[1] ?? "") || 1000;
+    const [w, h] = [side("width"), side("height")];
+    const scale = Math.min(w / 2 / width, h / 2 / height);
+    const [own, tall] = [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
+    return put(area.to, `position:absolute;left:${Math.round((w - own) / 2)}px;top:${Math.round((h - tall) / 2)}px;width:${own}px;height:${tall}px`);
+  }
+  const flow = "display:block;max-width:100%;height:auto";
+  // In einer Grafik und zwischen Tabellenzeilen zeigte der Browser es nicht oder woanders
+  for (let outer = target; outer; outer = outer.parent === null ? undefined : all.get(outer.parent)) if (outer.tag === "svg" || (outer.tag === "table" && TABLE.has(target!.tag))) target = outer;
+  if (!target) {
+    if (ranges.some((range) => range.view)) throw new Error("Klick erst an, wohin das Bild soll.");
+    const main = ranges.find((range) => range.tag === "main" && range.to !== undefined);
+    const end = html.toLowerCase().lastIndexOf("</body");
+    return put(main?.to ?? (end < 0 ? undefined : end), flow);
+  }
+  return put(target.view || target.tag === "main" || HOLDERS.has(target.tag) ? target.to : target.end, flow);
+}
+
 /** Alles außerhalb der betroffenen Stelle bleibt Zeichen für Zeichen. Geht es nicht, kommt ein Error mit dem Grund. */
-export function applyOp(html: string, op: CanvasOp): string {
+export function applyOp(html: string, op: CanvasOp | PictureOp): string {
   const all = outline(html);
+  if (op.op === "picture") return setPicture(html, all, op);
+  if (op.op === "alt") {
+    if (all.get(op.id)?.tag !== "img") throw new Error("Eine Beschreibung gibt es nur bei einem Bild.");
+    return change(html, op.id, (element) => element.setAttribute("alt", op.text.replace(/\s+/g, " ").trim().replace(/&/g, "&amp;")));
+  }
   if (op.op === "add") {
     const area = [...all.values()].find((range) => range.area);
     if (area?.to === undefined) throw new Error("Neue Elemente gibt es nur auf einer Canvas.");

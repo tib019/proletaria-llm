@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasCommand } from "@/core/design/canvas";
-import type { ClientMessage, DesignEntry, UiDesign, UiState, UiUpload } from "../state";
+import type { ClientMessage, DesignEntry, UiDesign, UiDesignStyle, UiState, UiUpload } from "../state";
 import { Chat } from "./Chat";
 import type { Draft } from "./Composer";
 import { DesignForm } from "./DesignForm";
 import { DesignPreview, type Mode, type Page, type Selection } from "./DesignPreview";
 import { DesignProps } from "./DesignProps";
+import { StyleForm } from "./DesignStyle";
 import { DesignVariants } from "./DesignVariants";
 import { exportFormats } from "@/core/design/formats";
 import { ExportMenu, type ExportChoice } from "./ExportMenu";
+import { IMAGE_TYPES, pickImages, toUpload } from "./images";
 import { Icon } from "./Icon";
 import { formatDate } from "./labels";
 
@@ -33,13 +35,25 @@ function useDesigns(reload: string): { designs?: DesignEntry[]; problem: string 
   return { designs, problem };
 }
 
-function Start({ state, send, locked, vision, problem }: { state: UiState; send: Send; locked?: string; vision?: boolean; problem?: string }) {
+/** undefined: noch nicht geladen, null: keiner */
+function useStyle(): [UiDesignStyle | null | undefined, (style: UiDesignStyle | null) => void] {
+  const [style, setStyle] = useState<UiDesignStyle | null>();
+  useEffect(() => {
+    fetch("/api/design/style").then(async (r) => setStyle(r.ok ? ((await r.json()) as { style: UiDesignStyle | null }).style : null)).catch(() => setStyle(null));
+  }, []);
+  return [style, setStyle];
+}
+
+function Start({ state, send, locked, vision, problem, proposal }: { proposal?: UiDesignStyle; state: UiState; send: Send; locked?: string; vision?: boolean; problem?: string }) {
   const { designs, problem: failed } = useDesigns(state.status.cwd);
+  const [style, setStyle] = useStyle();
+  const own = useRef<HTMLElement>(null);
+  useEffect(() => { if (proposal && style !== undefined) own.current?.scrollIntoView({ block: "center" }); }, [proposal, style === undefined]);
   return (
     <div className="settings design-start">
       <section>
         <h1>Neuer Entwurf</h1>
-        <DesignForm send={send} locked={locked} vision={vision} />
+        <DesignForm send={send} locked={locked} vision={vision} styled={Boolean(style)} />
         {problem && <p className="notice error" role="alert">{problem}</p>}
       </section>
       <section>
@@ -54,6 +68,11 @@ function Start({ state, send, locked, vision, problem }: { state: UiState; send:
             </button>
           ))}
         </div>
+      </section>
+      <section ref={own}>
+        <h2>Stil dieses Ordners</h2>
+        {proposal && <p className="hint" role="status">Aus dem Entwurf abgelesen. Es gilt erst, wenn du es speicherst.</p>}
+        {style !== undefined && <StyleForm saved={style ?? undefined} proposal={proposal} logos={designs?.filter((d) => d.kind === "logo") ?? []} send={send} onSaved={(next) => setStyle(next ?? null)} />}
       </section>
     </div>
   );
@@ -92,7 +111,7 @@ async function download(design: UiDesign, { format, width = 1280 }: ExportChoice
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-function Workspace({ state, design, send, online, vision, refusal, locked }: { state: UiState; design: UiDesign; send: Send; online?: boolean; vision?: boolean; refusal?: Refusal; locked?: string }) {
+function Workspace({ onStyle, state, design, send, online, vision, refusal, locked }: { /** ein abgelesener Stil, zum Prüfen und Speichern */ onStyle: (style: UiDesignStyle) => void; state: UiState; design: UiDesign; send: Send; online?: boolean; vision?: boolean; refusal?: Refusal; locked?: string }) {
   const [tab, setTab] = useState<"talk" | "preview">("preview");
   const [mode, setMode] = useState<Mode>("bearbeiten");
   const [width, setWidth] = useState<number>(design.size?.width ?? (design.kind === "app" ? 390 : 1280));
@@ -139,6 +158,41 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
     catch (error) { setProblem((error as Error).message); }
     finally { setExporting(false); }
   };
+  const picker = useRef<HTMLInputElement>(null);
+  const [dropping, setDropping] = useState(false);
+  // Auch leere Entwürfe und alte Fassungen nehmen keins an
+  const takesPictures = !logo && !old && !design.running && !design.variants && page.html !== "";
+  const addPicture = async (files: Iterable<File>) => {
+    const { files: [file], problem: refusedFile } = pickImages(files, 0);
+    if (!file) { setProblem(refusedFile ?? ""); return; }
+    setProblem("");
+    try { send({ type: "design_picture", name: design.name, image: await toUpload(file), ...(selected ? { selected: selected.id } : {}) }); }
+    catch (error) { setProblem((error as Error).message); }
+  };
+  const add = useRef(addPicture);
+  add.current = addPicture;
+  useEffect(() => {
+    if (!takesPictures) return;
+    const paste = (event: ClipboardEvent) => {
+      if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement || !event.clipboardData?.files.length) return;
+      event.preventDefault();
+      void add.current(event.clipboardData.files);
+    };
+    addEventListener("paste", paste);
+    return () => removeEventListener("paste", paste);
+  }, [takesPictures]);
+  const carriesFiles = (event: React.DragEvent) => takesPictures && event.dataTransfer.types.includes("Files");
+  const takeStyle = async () => {
+    setExporting(true);
+    setProblem("");
+    try {
+      const response = await fetch(`/api/design/style?${new URLSearchParams({ from: design.name })}`);
+      if (!response.ok) throw new Error(await response.text());
+      onStyle(((await response.json()) as { style: UiDesignStyle }).style);
+      send({ type: "design_close" });
+    } catch (error) { setProblem((error as Error).message); }
+    finally { setExporting(false); }
+  };
   const talk: UiState = { ...state, items: design.items, running: design.running, question: design.running ? state.question : null, jobs: [], todos: [] };
   const chip = selected && !old && (
     <p className="chosen"><span>gewählt: {selected.label}</span><button className="round" aria-label="Auswahl aufheben" title="Auswahl aufheben" onClick={() => setSelected(null)}><Icon name="cross" /></button></p>
@@ -175,7 +229,12 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
           onSend={(text, images) => { setRefused(""); send({ type: "design_send", name: design.name, text, ...(selected && !old ? { selected: selected.id } : {}), ...(images.length ? { images } : {}) }); }}
         />
       </div>
-      {design.variants ? <DesignVariants design={design} busy={state.running} problem={problem} send={(message) => { setProblem(""); send(message); }} /> : <section className="design-view" aria-label="Vorschau">
+      {design.variants ? <DesignVariants design={design} busy={state.running} problem={problem} send={(message) => { setProblem(""); send(message); }} /> : <section
+        className="design-view" aria-label="Vorschau"
+        onDragEnter={(e) => { if (carriesFiles(e)) setDropping(true); }}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+        onDrop={(e) => { if (!e.dataTransfer.types.includes("Files")) return; e.preventDefault(); setDropping(false); if (takesPictures) void addPicture(e.dataTransfer.files); }}
+      >
         <div className="design-tools">
           <div className="segments" role="group" aria-label="Umgang">
             <button aria-pressed={shown === "bearbeiten"} disabled={old} onClick={() => setMode("bearbeiten")} title="Elemente anklicken und ändern lassen">Bearbeiten</button>
@@ -204,6 +263,8 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
             </select>
           )}
           <span className="space" />
+          {!logo && !old && <button disabled={!takesPictures} title={selected ? "Bild hinter das Gewählte setzen oder das gewählte Bild austauschen" : "Eigenes Bild einfügen"} onClick={() => picker.current?.click()}>Bild</button>}
+          <input ref={picker} type="file" hidden accept={IMAGE_TYPES.join(",")} onChange={(e) => { if (e.target.files) void addPicture([...e.target.files]); e.target.value = ""; }} />
           {design.versions.length > 0 && (
             <select aria-label="Fassung" title="Die oberste ist die neueste" value={version ?? latest} disabled={design.running} onChange={(e) => setVersion(Number(e.target.value))}>
               {design.versions.toReversed().map((v) => <option key={v} value={v}>Fassung {v}</option>)}
@@ -211,19 +272,20 @@ function Workspace({ state, design, send, online, vision, refusal, locked }: { s
           )}
           {old
             ? <button className="primary" disabled={state.running} onClick={() => send({ type: "design_restore", name: design.name, version: version! })}>Zurückholen</button>
-            : <ExportMenu choices={exportChoices(design.kind, width, /<text[\s>]/i.test(page.html))} busy={exporting ? "Entsteht …" : undefined} disabled={!page.html} onChoose={(choice) => void save(choice)} />}
+            : <ExportMenu choices={exportChoices(design.kind, width, /<text[\s>]/i.test(page.html))} busy={exporting ? "Entsteht …" : undefined} disabled={!page.html} onChoose={(choice) => void save(choice)} more={[{ label: "Als Stil übernehmen", hint: "Farben und Schriften für neue Entwürfe", run: () => void takeStyle() }]} />}
         </div>
         {(problem || failed) && <p className="notice error design-problem" role="alert">{problem || failed}</p>}
         <div className="design-canvas" data-dark={(logo && dark) || undefined}>
           {page.html || design.versions.length > 0
             ? <DesignPreview design={design} page={page} width={board?.width ?? width} fixed={board?.height} free={free} selected={selected} onSelect={select} view={part} onViews={setViews} onOp={byHand} onStep={step} control={control} />
             : <p className="hint blank">{design.running ? "Der erste Entwurf dauert zwei bis vier Minuten." : "Noch leer. Beschreibe im Gespräch, was entstehen soll."}</p>}
+          {dropping && <p className="cover" onDragLeave={() => setDropping(false)}><span>Bild hier loslassen</span></p>}
           {design.running && <p className="cover" role="status"><span><span className="pulse" />Wird geändert …</span></p>}
         </div>
         {shown === "bearbeiten" && (
           <aside className="design-props" aria-label="Eigenschaften" data-empty={!selected || undefined}>
             {selected
-              ? <DesignProps key={selected.id} id={selected.id} label={selected.label} inspect={selected.inspect} free={free} disabled={design.running} refused={again} onOp={byHand} onTry={(set) => control.current?.({ type: "try", id: selected.id, set })} />
+              ? <DesignProps key={selected.id} id={selected.id} label={selected.label} inspect={selected.inspect} swatches={design.colors} free={free} disabled={design.running} refused={again} onOp={byHand} onTry={(set) => control.current?.({ type: "try", id: selected.id, set })} />
               : <p className="hint">Klick etwas an, um es zu ändern. Doppelklick auf Text zum Tippen, Ziehen zum Verschieben.</p>}
           </aside>
         )}
@@ -254,7 +316,11 @@ function WidthField({ width, onChange }: { width: number; onChange: (width: numb
 
 export function Design({ state, send, online, vision, refusal }: { state: UiState; send: Send; online?: boolean; vision?: boolean; refusal?: Refusal }) {
   const { design } = state;
+  const [proposal, setProposal] = useState<UiDesignStyle>();
+  const opened = design?.name;
+  // Mit dem nächsten Entwurf ist der alte Vorschlag überholt
+  useEffect(() => { if (opened) setProposal(undefined); }, [opened]);
   const locked = (state.running && !design?.running) || state.analysis?.running ? BUSY : undefined;
-  if (!design) return <div className="design-scroll"><Start state={state} send={send} locked={locked} vision={vision} problem={refusal?.message} /></div>;
-  return <Workspace key={design.name} state={state} design={design} send={send} online={online} vision={vision} refusal={refusal} locked={locked} />;
+  if (!design) return <div className="design-scroll"><Start state={state} send={send} locked={locked} vision={vision} problem={refusal?.message} proposal={proposal} /></div>;
+  return <Workspace onStyle={setProposal} key={design.name} state={state} design={design} send={send} online={online} vision={vision} refusal={refusal} locked={locked} />;
 }

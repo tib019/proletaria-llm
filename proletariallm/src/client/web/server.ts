@@ -16,7 +16,7 @@ export interface UiBackend {
   plans(): Promise<PlanSummary[]>;
   plan(file: string): Promise<PlanOverview>;
   antiKi(view: AntiKiView, params: URLSearchParams): Promise<unknown>;
-  readonly design: Pick<DesignDesk, "list" | "preview" | "export">;
+  readonly design: Pick<DesignDesk, "list" | "preview" | "export" | "style">;
 }
 
 const MIN_WIDTH = 320;
@@ -27,6 +27,7 @@ async function serveDesign(design: UiBackend["design"], path: string, params: UR
   const name = params.get("name") ?? "";
   try {
     if (path === "/api/designs") return Response.json(await design.list());
+    if (path === "/api/design/style") return Response.json({ style: (await design.style(params.get("from") ?? undefined)) ?? null });
     if (path === "/api/design/preview") {
       const version = params.get("version");
       return Response.json(await design.preview(name, params.get("mode") === "ansehen" ? "ansehen" : "bearbeiten", version ? Number(version) : undefined), { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
@@ -54,7 +55,7 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
     async fetch(request, self) {
       const url = new URL(request.url);
       // Für das Bild startet erst ein Browser; nach 10 s Stille trennte der Server sonst die Verbindung
-      if (url.pathname === "/api/design/export") self.timeout(request, 90);
+      if (url.pathname === "/api/design/export" || url.pathname === "/api/design/style") self.timeout(request, 90);
       const host = request.headers.get("host") ?? "";
       const cookieName = `plm_${self.port}`;
       if (host !== `127.0.0.1:${self.port}` && host !== `localhost:${self.port}`) return new Response("Falscher Host", { status: 403 });

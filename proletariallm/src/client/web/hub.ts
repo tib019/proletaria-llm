@@ -5,7 +5,7 @@ import { MAX_IMAGES, type StoredImage } from "@/core/images";
 import { killTree } from "@/runtime/tools/core/bashTool";
 import { PERMISSION_MODES, type ImageRef, type PermissionMode } from "@/shared/types";
 import type { AntiKi, AntiKiView } from "./anti-ki";
-import { parseOp, variantBriefs, type VariantBrief } from "@/core/design";
+import { parseOp, parseStyle, variantBriefs, type VariantBrief } from "@/core/design";
 import type { DesignDesk } from "./design";
 import { applyEvent, emptyState, MAX_ANALYSIS_CHARS, MIN_ANALYSIS_CHARS, type ClientMessage, type JobStep, type SessionSummary, type UiJob, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus, type UiUpload , type DesignHistory } from "./state";
 
@@ -100,7 +100,7 @@ export class UiHub {
   plan(file: string): Promise<PlanOverview> { return this.deps.plan(file); }
   antiKi(view: AntiKiView, params: URLSearchParams): Promise<unknown> { return this.deps.antiKi.read(view, params); }
 
-  get design(): Pick<DesignDesk, "list" | "preview" | "export"> { return this.deps.design; }
+  get design(): Pick<DesignDesk, "list" | "preview" | "export" | "style"> { return this.deps.design; }
 
   subscribe(listener: (event: UiEvent) => void): () => void {
     this.listeners.add(listener);
@@ -136,12 +136,21 @@ export class UiHub {
       case "design_open": return this.openDesign(input.name);
       case "design_close": return this.closeDesign();
       case "design_send": return this.sendDesign(input);
+      case "design_style": {
+        const style = input.style === null ? null : parseStyle(input.style);
+        if (style === undefined) throw new Error("Diese Angaben ergeben keinen Stil.");
+        return this.deps.design.setStyle(style);
+      }
       case "design_pick": return this.pickDesign(input.name, input.version);
       case "design_restore": return this.restoreDesign(input.name, input.version);
       case "design_edit_by_hand": {
         const op = parseOp(input.op);
         if (!op) throw new Error("Unbekannter Handgriff.");
         return this.byHand(input.name, () => this.deps.design.edit(input.name, op));
+      }
+      case "design_picture": {
+        const { name, image, selected } = input;
+        return this.byHand(name, () => this.deps.design.addPicture(name, Buffer.from(image.data, "base64"), selected));
       }
       case "design_step_by_hand": {
         const { name, direction } = input;
@@ -330,7 +339,7 @@ export class UiHub {
     this.emit({ type: "design", design: { ...design, variants: design.variants && { ready: design.variants, coming: [] }, running: false, revision: (this.revision += 1), history: this.deps.design.history() } });
   }
 
-  private async createDesign({ title, kind, purpose, audience, tone, size, blank = false, variants = kind === "logo" ? 3 : 1, check, images: uploads = [] }: Extract<ClientMessage, { type: "design_create" }>): Promise<void> {
+  private async createDesign({ title, kind, purpose, audience, tone, size, blank = false, variants = kind === "logo" ? 3 : 1, check, style, images: uploads = [] }: Extract<ClientMessage, { type: "design_create" }>): Promise<void> {
     await this.handsDone();
     const empty = blank === true && kind === "canvas";
     // Leer beginnen braucht kein Modell
@@ -345,7 +354,7 @@ export class UiHub {
     if (empty) this.assertDesignFree(); else this.assertIdle();
     this.switching = true;
     let created: string;
-    try { created = await this.deps.design.create({ title: name, kind, purpose: goal, size, blank: empty, check }); await this.loadDesign(created); }
+    try { created = await this.deps.design.create({ title: name, kind, purpose: goal, size, blank: empty, check, style }); await this.loadDesign(created); }
     finally { this.switching = false; }
     if (empty) return;
     const text = [

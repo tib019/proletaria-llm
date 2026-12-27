@@ -2,12 +2,13 @@ import type { ToolDefinition } from "@/runtime/tools";
 import { fail, ok } from "@/runtime/tools/core/util";
 import { checkDesign } from "./check";
 import { logoBox } from "./logo";
+import { withStyle } from "./style";
 import type { DesignMeta, DesignStore } from "./store";
 
 const MAX_EDITS = 12;
 const MAX_HTML = 1_000_000;
 
-type Frame = Partial<Pick<DesignMeta, "kind" | "size">>;
+type Frame = Partial<Pick<DesignMeta, "kind" | "size" | "style">>;
 
 function incomplete(html: string, { kind, size }: Frame): string | undefined {
   if (html.length > MAX_HTML) return "Der Entwurf ist größer als 1 MB.";
@@ -26,11 +27,11 @@ function incomplete(html: string, { kind, size }: Frame): string | undefined {
 
 /** Werkzeuge für genau einen Entwurf. Der Name steht fest, das Modell kann keine andere Datei nennen. */
 export function designTools(store: DesignStore, name: string, frame: Frame = {}): ToolDefinition[] {
-  const { kind, size } = frame;
+  const { kind, size, style } = frame;
   let last = "";
   /** Das Modell sieht sein Ergebnis nicht; ohne Browser entfällt nur der Hinweis */
   const measured = async (done: string) => {
-    const found = kind ? await checkDesign(await store.read(name), kind, size).catch(() => []) : [];
+    const found = kind ? await checkDesign(await store.inline(name, await store.read(name)), kind, size).catch(() => []) : [];
     const list = found.map(({ text }) => `- ${text}`).join("\n");
     // Zweimal dasselbe: Es ist Absicht oder das Modell kommt nicht weiter
     const again = list === last;
@@ -62,7 +63,7 @@ export function designTools(store: DesignStore, name: string, frame: Frame = {})
         const problem = incomplete(input.html, frame);
         if (problem) return fail(`${problem} Nichts geschrieben.`);
         if (input.replace_all_content !== true && (await store.read(name))) return fail("Es gibt schon einen Entwurf. Für Änderungen design_edit verwenden; nur für einen ganz neuen replace_all_content=true.");
-        await store.write(name, input.html);
+        await store.write(name, style && kind !== "logo" ? withStyle(input.html, style) : input.html);
         return measured("Entwurf geschrieben.");
       }
     },

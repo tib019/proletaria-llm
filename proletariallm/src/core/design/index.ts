@@ -12,4 +12,7 @@ export * from "./logo";
 export * from "./variants";
 export * from "./export";
 export * from "./check";
+export * from "./pictures";
+export * from "./fonts";
+export * from "./style";
 export * from "./review";

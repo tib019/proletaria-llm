@@ -3,6 +3,8 @@ import { createToolRegistry } from "@/runtime/tools";
 import type { HookEngine } from "@/runtime/hooks";
 import type { ImageRef } from "@/shared/types";
 import { elementSource } from "./ids";
+import { stylePrompt, type DesignStyle } from "./style";
+import type { Picture } from "./pictures";
 import type { CanvasSize, DesignKind, DesignStore } from "./store";
 import { designTools } from "./tools";
 
@@ -53,10 +55,10 @@ Canvas
 - Nichts ragt über den Rand, Texte überdecken sich nicht. Breite eines Textes mindestens Zeichenzahl × 0,6 × Schriftgröße, sonst bricht er um. Kommt etwas dazu, vorher Platz schaffen. Rand rundum mindestens ${Math.round(Math.min(width, height) / 20)} px.
 - Schriftgrößen passend zur Fläche: Hauptaussage etwa ${Math.round(Math.min(width, height) / 9)} px, kleinster Text mindestens ${Math.max(14, Math.round(Math.min(width, height) / 45))} px. Die feste Reihe oben gilt hier nicht.`;
 
-export function designSystemPrompt(kind: DesignKind, today: string, size?: CanvasSize): string {
+export function designSystemPrompt(kind: DesignKind, today: string, size?: CanvasSize, pictures: Picture[] = [], style?: DesignStyle): string {
   const fluid = size || kind === "logo" ? RULES.replace(RESPONSIVE, "") : RULES;
   const rules = kind === "logo" ? fluid.replace(WEB_ONLY, "").trimEnd() : fluid;
-  return `${rules}${kind === "app" ? APP : kind === "logo" ? LOGO : size ? canvasRules(size) : ""}\n\nHeute ist der ${today}. Art des Entwurfs: ${{ app: "App-Oberfläche", webseite: "Webseite", canvas: "Canvas", logo: "Logo" }[kind]}.`;
+  return `${rules}${kind === "app" ? APP : kind === "logo" ? LOGO : size ? canvasRules(size) : ""}\n\nHeute ist der ${today}. Art des Entwurfs: ${{ app: "App-Oberfläche", webseite: "Webseite", canvas: "Canvas", logo: "Logo" }[kind]}.${style ? stylePrompt(style, kind, style.logo && pictures.find(({ src }) => src.endsWith(".svg"))?.src) : ""}${pictures.length ? `\n\nBilder des Nutzers, einzubinden als <img src="bilder/…" alt="Beschreibung">, nur diese und nur wo sie passen; vorhandene stehen lassen:\n${pictures.map(({ src, width, height }) => `- ${src}${width && height ? ` (${width} × ${height})` : ""}`).join("\n")}` : ""}`;
 }
 
 export function designPrompt(text: string, selected?: { id: string; source: string }): string {
@@ -85,13 +87,13 @@ export interface DesignTurn extends Pick<AgentExecutionContext, "provider" | "ap
 
 /** Ein Auftrag am Entwurf. Das Gespräch steht in sessionStore, getrennt von den Sitzungen des Agenten. */
 export async function runDesignTurn({ store, name, text, selected, attached, toolHooks, today, ...context }: DesignTurn): Promise<AgentTurnResult> {
-  const { kind, size } = await store.meta(name);
+  const { kind, size, style } = await store.meta(name);
   const source = selected === undefined ? undefined : elementSource(await store.read(name), selected);
   if (selected !== undefined && source === undefined) throw new Error("Das gewählte Element gibt es nicht mehr.");
   const engine = new QueryEngine({
     ...context,
-    toolRegistry: createToolRegistry(designTools(store, name, { kind, size }), { hooks: toolHooks }),
-    systemPrompt: designSystemPrompt(kind, today ?? new Date().toLocaleDateString("de-DE"), size),
+    toolRegistry: createToolRegistry(designTools(store, name, { kind, size, style }), { hooks: toolHooks }),
+    systemPrompt: designSystemPrompt(kind, today ?? new Date().toLocaleDateString("de-DE"), size, kind === "logo" ? [] : await store.pictures(name), style),
     maxTurns: 20,
     // Ohne die Erinnerungen des Hauptagenten, die auf Dateiwerkzeuge zielen
     isSubagent: true,

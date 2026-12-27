@@ -49,6 +49,13 @@ export async function normalizeImage(bytes: Uint8Array): Promise<NormalizedImage
   return { bytes: out, width: result.width, height: result.height, ext: result.format === "jpeg" ? "jpg" : "png" };
 }
 
+export async function imageSize(bytes: Uint8Array): Promise<{ width: number; height: number }> {
+  const image = bunImage();
+  if (!image) throw new Error("Für Bilder wird Bun 1.5 oder neuer gebraucht.");
+  const { width, height } = await new image.Image(bytes).metadata();
+  return { width, height };
+}
+
 export interface StoredImage { bytes: Uint8Array; type: "image/png" | "image/jpeg" }
 
 export interface ImageStore {
