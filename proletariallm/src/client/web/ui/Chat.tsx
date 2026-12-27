@@ -65,7 +65,7 @@ export function Chat({ state, send, online, draft, vision, onSettings, onSearch,
         {state.question && <QuestionCard key={state.question.id} question={state.question} edits={asking?.edits ?? []} cwd={state.status.cwd} send={send} />}
         {active.length > 0 && <button className="working" onClick={() => onJob?.(active.at(-1)!.id)}><span className="pulse" />{runningJobsLabel(active)}</button>}
         {above}
-        <Composer running={state.running} send={send} online={online} draft={draft} vision={vision} status={state.status.model ? state.status : undefined} onSettings={onSettings} onSearch={onSearch} onSend={onSend} locked={locked} placeholder={placeholder} />
+        <Composer running={state.running} send={send} online={online} draft={draft} vision={vision} status={state.status.model && !onSend ? state.status : undefined} onSettings={onSettings} onSearch={onSearch} onSend={onSend} locked={locked} placeholder={placeholder} />
       </div>
     </div>
   );

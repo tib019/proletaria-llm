@@ -25,7 +25,8 @@ export function buildPreview(html: string, mode: PreviewMode, nonce: string): st
   const editing = mode === "bearbeiten";
   const policy = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${designPolicy(editing ? `'nonce-${nonce}'` : "'unsafe-inline'")}">`;
   const canvas = editing ? `<style>${CANVAS_STYLE}</style><script nonce="${nonce}">${CANVAS_SCRIPT}</script>` : "";
-  return `<!doctype html>${policy}${canvas}${withoutTricks(html)}`;
+  // Wie auf dem Handy: Eine Rollleiste nähme der eingestellten Breite Platz weg
+  return `<!doctype html>${policy}<style>html{scrollbar-width:none}</style>${canvas}${withoutTricks(html)}`;
 }
 
 export function exportHtml(html: string): string { return stripIds(html); }

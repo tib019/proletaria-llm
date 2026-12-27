@@ -66,7 +66,7 @@ export function DesignPreview({ design, html, mode, width, selected, onSelect }:
     <div className="stage" ref={stage}>
       <iframe
         ref={frame} title={`Vorschau: ${design.title}`} sandbox="allow-scripts" srcDoc={html} inert={design.running}
-        style={{ width, height, scale: String(scale), marginLeft: Math.max(0, (space.width - width * scale) / 2) }}
+        style={{ width, height, scale: scale < 1 ? String(scale) : undefined, marginLeft: Math.max(0, (space.width - width * scale) / 2) }}
       />
     </div>
   );
