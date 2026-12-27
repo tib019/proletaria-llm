@@ -1,10 +1,11 @@
-import type { AgentEventSink } from "@/core/agent/types";
+import type { AgentEventSink, AgentRunInfo, AgentRunSink } from "@/core/agent/types";
 import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
 import type { ToolServices } from "@/runtime/tools";
 import { MAX_IMAGES, type StoredImage } from "@/core/images";
+import { killTree } from "@/runtime/tools/core/bashTool";
 import { PERMISSION_MODES, type ImageRef, type PermissionMode } from "@/shared/types";
 import type { AntiKi, AntiKiView } from "./anti-ki";
-import { applyEvent, emptyState, MAX_ANALYSIS_CHARS, MIN_ANALYSIS_CHARS, type ClientMessage, type SessionSummary, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus, type UiUpload } from "./state";
+import { applyEvent, emptyState, MAX_ANALYSIS_CHARS, MIN_ANALYSIS_CHARS, type ClientMessage, type JobStep, type SessionSummary, type UiJob, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus, type UiUpload } from "./state";
 
 export interface HubDeps {
   services: ToolServices;
@@ -32,6 +33,9 @@ type NewQuestion = UiQuestion extends infer Q ? (Q extends UiQuestion ? Omit<Q, 
 
 export const PLAN_MODE_REFUSAL = "Im Modus „Nur planen“ wird kein Plan ausgeführt.";
 
+const SHELL_POLL_MS = 1000;
+const SHELL_OUTPUT = 20_000;
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Steht zwischen Agent und Fenstern: hält den Stand, verteilt Ereignisse und wartet auf Antworten des Nutzers. */
@@ -47,6 +51,9 @@ export class UiHub {
   /** Sitzungswechsel und Plan-Prüfung laden Dateien; solange darf kein Auftrag starten */
   private switching = false;
   private analyzing = false;
+  private readonly stops = new Map<string, () => void>();
+  private readonly stoppedShells = new Set<string>();
+  private shellTimer?: ReturnType<typeof setInterval>;
 
   constructor(private readonly deps: HubDeps) {
     this.state = this.fresh();
@@ -58,7 +65,9 @@ export class UiHub {
       onToolEnd: (_name, result) => {
         this.emit({ type: "tool_end", status: result.status, output: result.content });
         this.emitTodos();
+        this.syncShells();
       },
+      onAgentStart: (run) => this.startJob(run),
       onPlan: (event) => this.emit({ type: "plan", event })
     };
     deps.services.askPermission = async (toolName, input, reason) => {
@@ -102,6 +111,7 @@ export class UiHub {
         this.controller?.abort();
         this.pending?.resolve("no");
         return;
+      case "stop_job": return this.stopJob(input.id);
       case "answer":
         if (this.pending?.id === input.id) this.pending.resolve(input.value);
         return;
@@ -118,10 +128,10 @@ export class UiHub {
     }
   }
 
-  /** Plan-Lauf und Analyse gehören zum Ordner, nicht zur Sitzung: Sie bleiben beim Wechsel sichtbar */
-  private fresh({ plan, analysis }: Pick<UiState, "plan" | "analysis"> = { plan: null, analysis: null }): UiState {
+  /** Plan-Lauf, Analyse und Hintergrundbefehle gehören zum Ordner, nicht zur Sitzung: Sie bleiben beim Wechsel sichtbar */
+  private fresh({ plan, analysis, jobs }: Pick<UiState, "plan" | "analysis" | "jobs"> = { plan: null, analysis: null, jobs: [] }): UiState {
     const items = this.deps.items();
-    return { ...emptyState(this.deps.status()), items, plan: plan && { ...plan, from: items.length }, analysis };
+    return { ...emptyState(this.deps.status()), items, plan: plan && { ...plan, from: items.length }, analysis, jobs: jobs.filter((job) => job.kind === "shell") };
   }
 
   private emit(event: UiEvent): void {
@@ -131,6 +141,57 @@ export class UiHub {
 
   private emitTodos(): void {
     this.emit({ type: "todos", todos: this.deps.services.todos.map(({ content, status }) => ({ content, status })) });
+  }
+
+  private startJob(run: AgentRunInfo): AgentRunSink {
+    const id = crypto.randomUUID();
+    if (run.stop) this.stops.set(id, run.stop);
+    this.emit({ type: "job", job: {
+      id, kind: "agent", title: run.title, agent: run.agent, model: run.model, prompt: run.prompt, status: "running", startedAt: Date.now(), endedAt: null,
+      items: [], output: "", planned: run.planned ?? false, stoppable: Boolean(run.stop)
+    } });
+    const step = (event: JobStep) => this.emit({ type: "job_step", id, step: event });
+    return {
+      onText: (text) => step({ type: "text", text }),
+      onReasoning: (text) => step({ type: "reasoning", text }),
+      onNotice: (text) => step({ type: "notice", text, level: "info" }),
+      onToolStart: (name, input) => step({ type: "tool_start", name, input }),
+      onToolEnd: (_name, result) => { step({ type: "tool_end", status: result.status, output: result.content }); this.syncShells(); },
+      onEnd: (status, error) => {
+        this.stops.delete(id);
+        if (error) step({ type: "notice", text: error, level: "error" });
+        this.emit({ type: "job_end", id, status, at: Date.now() });
+      }
+    };
+  }
+
+  private stopJob(id: string): void {
+    const shell = this.deps.services.shells.get(id);
+    if (shell?.exitCode === null) { this.stoppedShells.add(id); killTree(shell.child); return; }
+    // Eine offene Rückfrage kann nur von diesem Agenten kommen: Es arbeitet immer nur einer
+    const stop = this.stops.get(id);
+    if (stop) { stop(); this.pending?.resolve("no"); }
+  }
+
+  /** Hintergrundbefehle melden sich nicht selbst: nachsehen, solange einer läuft. */
+  private syncShells(): void {
+    const { shells } = this.deps.services;
+    for (const shell of shells.values()) {
+      const old = this.state.jobs.find((job) => job.id === shell.id);
+      if (old && old.status !== "running") continue;
+      const status: UiJob["status"] = shell.exitCode === null ? "running" : this.stoppedShells.has(shell.id) ? "stopped" : shell.exitCode === 0 ? "done" : "failed";
+      const output = shell.output.length > SHELL_OUTPUT ? `[Anfang gekürzt]\n${shell.output.slice(-SHELL_OUTPUT)}` : shell.output;
+      if (old && old.status === status && old.output === output) continue;
+      this.emit({ type: "job", job: {
+        id: shell.id, kind: "shell", title: shell.command, agent: "", model: "", prompt: shell.command, status, startedAt: Date.parse(shell.startedAt),
+        endedAt: status === "running" ? null : Date.now(), items: [], output, planned: false, stoppable: true
+      } });
+    }
+    // Der Agent selbst hat sie mit kill_shell beendet
+    for (const job of this.state.jobs) if (job.kind === "shell" && job.status === "running" && !shells.has(job.id)) this.emit({ type: "job_end", id: job.id, status: "stopped", at: Date.now() });
+    const running = this.state.jobs.some((job) => job.kind === "shell" && job.status === "running");
+    if (running && !this.shellTimer) { this.shellTimer = setInterval(() => this.syncShells(), SHELL_POLL_MS); this.shellTimer.unref?.(); }
+    if (!running) { clearInterval(this.shellTimer); this.shellTimer = undefined; }
   }
 
   private assertIdle(): void {

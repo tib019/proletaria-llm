@@ -1,6 +1,6 @@
 import type { PermissionMode } from "@/shared/types";
 import type { PlanPhase } from "@/core/plan/events";
-import type { ToolStatus, UiPlanTask } from "../state";
+import type { JobStatus, ToolStatus, UiJob, UiPlanTask } from "../state";
 
 const TOOLS: Record<string, string> = {
   bash: "Befehl", bash_output: "Ausgabe", kill_shell: "Beenden", read: "Lesen", write: "Schreiben", edit: "Ändern", multi_edit: "Ändern",
@@ -37,6 +37,15 @@ export function shortPath(path: string, cwd: string): string {
   const clean = path.replaceAll("\\", "/");
   const base = `${cwd.replaceAll("\\", "/").replace(/\/$/, "")}/`;
   return cwd && clean.toLowerCase().startsWith(base.toLowerCase()) ? clean.slice(base.length) : clean;
+}
+
+export const JOB_STATUS_LABELS: Record<JobStatus, string> = { running: "läuft", done: "fertig", failed: "fehlgeschlagen", stopped: "angehalten" };
+
+/** „1 Subagent arbeitet · 2 Befehle laufen“ */
+export function runningJobsLabel(jobs: UiJob[]): string {
+  const agents = jobs.filter((job) => job.kind === "agent").length;
+  const shells = jobs.length - agents;
+  return [agents && `${agents} ${agents === 1 ? "Subagent arbeitet" : "Subagenten arbeiten"}`, shells && `${shells} ${shells === 1 ? "Befehl läuft" : "Befehle laufen"} im Hintergrund`].filter(Boolean).join(" · ");
 }
 
 export const PLAN_STATUS_LABELS: Record<UiPlanTask["status"], string> = { open: "offen", running: "läuft", done: "erledigt", failed: "gescheitert", stopped: "angehalten" };

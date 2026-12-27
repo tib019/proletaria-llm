@@ -96,7 +96,7 @@ export function createUiHub(runtime: AppRuntime): UiHub {
     sessions: () => listSessions(runtimeContext.cwd),
     async info() {
       const { providerId, model } = appStore.getState().config;
-      const vision = await runtime.providerRegistry.get(providerId).vision?.(model);
+      const vision = await runtime.providerRegistry.get(providerId).vision?.(runtime.settings.visionModel ?? model);
       const entry = (e: { name: string; description: string }) => ({ name: e.name, detail: clip(e.description, 160) });
       return {
         skills: runtime.skills.map(entry),

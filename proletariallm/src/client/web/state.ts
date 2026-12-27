@@ -75,6 +75,31 @@ export interface UiAnalysis {
   sentiment: string;
 }
 
+export type JobStatus = "running" | "done" | "failed" | "stopped";
+/** Etwas, das neben dem Hauptverlauf läuft: ein Subagent oder ein Befehl im Hintergrund */
+export interface UiJob {
+  id: string;
+  kind: "agent" | "shell";
+  title: string;
+  /** Art des Agenten; bei Befehlen leer */
+  agent: string;
+  model: string;
+  /** Auftrag des Agenten oder der ganze Befehl */
+  prompt: string;
+  status: JobStatus;
+  startedAt: number;
+  endedAt: number | null;
+  /** Verlauf des Agenten */
+  items: UiItem[];
+  /** Ausgabe des Befehls, nur das Ende */
+  output: string;
+  /** Schritte stehen auch im Hauptverlauf */
+  planned: boolean;
+  stoppable: boolean;
+}
+/** Was im Verlauf eines Agenten passieren kann */
+export type JobStep = Extract<UiEvent, { type: "text" | "reasoning" | "notice" | "tool_start" | "tool_end" }>;
+
 export interface UiState {
   items: UiItem[];
   running: boolean;
@@ -83,6 +108,7 @@ export interface UiState {
   status: UiStatus;
   plan: UiPlanRun | null;
   analysis: UiAnalysis | null;
+  jobs: UiJob[];
 }
 
 export type UiEvent =
@@ -99,6 +125,9 @@ export type UiEvent =
   | { type: "analysis"; analysis: UiAnalysis }
   /** abgelehnter Auftrag, kommt zurück ins Eingabefeld */
   | { type: "returned"; text: string; images?: UiUpload[] }
+  | { type: "job"; job: UiJob }
+  | { type: "job_step"; id: string; step: JobStep }
+  | { type: "job_end"; id: string; status: Exclude<JobStatus, "running">; at: number }
   | { type: "status"; status: UiStatus }
   | { type: "turn_start" }
   | { type: "turn_end" };
@@ -106,6 +135,8 @@ export type UiEvent =
 export type ClientMessage =
   | { type: "send"; text: string; images?: UiUpload[] }
   | { type: "stop" }
+  /** hält einen Subagenten oder Hintergrundbefehl an, der Rest läuft weiter */
+  | { type: "stop_job"; id: string }
   | { type: "answer"; id: string; value: string }
   /** nur im Programm: anderes Projekt öffnen */
   | { type: "choose_folder" }
@@ -140,11 +171,12 @@ const MAX_SUMMARY = 120;
 const MAX_OUTPUT = 20_000;
 /** Ausgaben fertiger Aufgaben; ein langer Lauf hat Hunderte Schritte */
 const MAX_DONE_OUTPUT = 1000;
+const MAX_JOBS = 30;
 
 const EMPTY_STATUS: UiStatus = { cwd: "", sessionId: "", model: "", mode: "default", reasoning: null, contextPercent: null };
 
 export function emptyState(status: UiStatus = EMPTY_STATUS): UiState {
-  return { items: [], running: false, question: null, todos: [], status, plan: null, analysis: null };
+  return { items: [], running: false, question: null, todos: [], status, plan: null, analysis: null, jobs: [] };
 }
 
 /** Das Wichtigste eines Werkzeugaufrufs in einer Zeile. */
@@ -203,6 +235,29 @@ function applyPlan(state: UiState, event: PlanEvent): UiState {
   }
 }
 
+/** Laufende bleiben immer, von den fertigen die neuesten. */
+function limitJobs(jobs: UiJob[]): UiJob[] {
+  let extra = jobs.length - MAX_JOBS;
+  return extra <= 0 ? jobs : jobs.filter((job) => job.status === "running" || extra-- <= 0);
+}
+
+function endJob(job: UiJob, status: Exclude<JobStatus, "running">, at: number): UiJob {
+  const items = job.items.map((item) => (item.kind !== "tool" ? item
+    : { ...item, output: cut(item.output, MAX_DONE_OUTPUT), status: item.status === "running" ? "failed" as const : item.status }));
+  return { ...job, items, status, endedAt: at };
+}
+
+/** Alle Werkzeugschritte, jeder einmal: Subagenten haben einen eigenen Verlauf. */
+export function allSteps(state: UiState): ToolItem[] {
+  return [...state.items, ...state.jobs.flatMap((job) => (job.planned ? [] : job.items))].filter((item) => item.kind === "tool");
+}
+
+/** Der Schritt, der gerade auf etwas wartet; läuft ein Subagent, ist es seiner. */
+export function runningStep(state: UiState): ToolItem | undefined {
+  const running = (items: UiItem[]) => items.findLast((item): item is ToolItem => item.kind === "tool" && item.status === "running");
+  return state.jobs.filter((job) => job.kind === "agent" && job.status === "running").map((job) => running(job.items)).findLast(Boolean) ?? running(state.items);
+}
+
 /** Server und Browser rechnen mit derselben Funktion, deshalb zeigen alle Fenster immer dasselbe. */
 export function applyEvent(state: UiState, event: UiEvent): UiState {
   const { items } = state;
@@ -233,6 +288,12 @@ export function applyEvent(state: UiState, event: UiEvent): UiState {
     case "todos": return { ...state, todos: event.todos };
     case "plan": return applyPlan(state, event.event);
     case "analysis": return { ...state, analysis: event.analysis };
+    case "job": {
+      const known = state.jobs.some((job) => job.id === event.job.id);
+      return { ...state, jobs: known ? state.jobs.map((job) => (job.id === event.job.id ? event.job : job)) : limitJobs([...state.jobs, event.job]) };
+    }
+    case "job_step": return { ...state, jobs: state.jobs.map((job) => (job.id === event.id ? { ...job, items: applyEvent({ ...state, items: job.items }, event.step).items } : job)) };
+    case "job_end": return { ...state, jobs: state.jobs.map((job) => (job.id === event.id ? endJob(job, event.status, event.at) : job)) };
     case "status": return { ...state, status: event.status };
     case "turn_start": return { ...state, running: true };
     case "turn_end": return {

@@ -18,6 +18,9 @@ const DEFAULT_MAX_TURNS = 100;
 const MAX_STOP_HOOK_RETRIES = 3;
 const MAX_LENGTH_RETRIES = 3;
 const MAX_CONNECTION_RETRIES = 2;
+/** So viele Runden ohne Dateiänderung, dann kommt der Hinweis; kleine Modelle erkunden sonst weiter, obwohl die Antwort längst feststeht */
+const LOOKUP_ROUNDS = 3;
+const WORK_TOOLS = new Set(["write", "edit", "multi_edit", "notebook_edit", "export_document", "task", "run_plan", "todo_write"]);
 const STOPPED = "[Vom Nutzer angehalten]";
 /** Verbindung weg oder Server kurz nicht da; ein neuer Versuch lohnt sich. */
 const CONNECTION_ERROR = /timed? ?out|ECONNREFUSED|ECONNRESET|socket|unable to connect|connection (closed|refused|reset)|status 50[234]/i;
@@ -82,6 +85,7 @@ export async function runQueryLoop(
   let stopRetries = 0;
   let lengthRetries = 0;
   let connectionRetries = 0;
+  let lookups = 0;
   let passes = 0;
   /** Fehler einer Anfrage mit Bildern, die gerade ohne sie wiederholt wird */
   let withoutImages: { ids: string[]; error: string } | undefined;
@@ -101,6 +105,7 @@ export async function runQueryLoop(
     const { messages } = withoutImages ? rejectImages({ ...context.sessionStore.getState(), messages: request.messages }, withoutImages.ids) : request;
     request.messages = await prepareImages(messages, imageStore, imageLimit);
     const sentImages = request.messages.flatMap((m) => m.parts).filter((part): part is ImagePart => part.type === "image");
+    if (sentImages.length && context.visionModel) request.model = context.visionModel;
     // Nach einem Abbruch am Token-Limit ohne Denken weiter, sonst verbraucht es das Budget gleich wieder.
     if (lengthRetries > 0) request.reasoning = "off";
     let text = "";
@@ -213,6 +218,10 @@ export async function runQueryLoop(
       return { assistantText: lastText, passes: passes + 1, stoppedBy: stop?.stop ? "hook" : "end" };
     }
 
+    lookups = toolCalls.some((call) => WORK_TOOLS.has(call.toolName)) ? 0 : lookups + 1;
+    const nudge = !context.isSubagent && lookups > 0 && lookups % LOOKUP_ROUNDS === 0
+      ? reminder([`Seit ${lookups} Runden wurde keine Datei geändert. Auftrag des Nutzers: „${input.prompt.slice(0, 300)}“. War das eine Frage und lässt sie sich jetzt beantworten, antworte sofort ohne weitere Aufrufe. Ist der Auftrag noch nicht erledigt, arbeite gezielt daran weiter.`])
+      : "";
     const shown: Array<{ image: NormalizedImage; name: string }> = [];
     for (const call of toolCalls) {
       // Jeder gespeicherte Aufruf braucht ein Ergebnis, sonst lehnen Server die nächste Anfrage ab
@@ -236,7 +245,7 @@ export async function runQueryLoop(
       context.sessionStore.updateState((s) =>
         appendSessionMessage(
           s,
-          createToolResultMessage(sessionId, call.toolName, call.toolCallId, result.content, result.status !== "completed", {
+          createToolResultMessage(sessionId, call.toolName, call.toolCallId, result.content + (call === toolCalls.at(-1) ? nudge : ""), result.status !== "completed", {
             source: "tool",
             visibility: "normal"
           })

@@ -14,7 +14,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const read = (id: string, file_path: string): ProviderStreamEvent => ({ type: "tool_call", toolName: "read", toolCallId: id, input: { file_path } });
 const done: ProviderStreamEvent[] = [{ type: "text_delta", text: "fertig" }, { type: "completed" }];
 
-async function setup(script: ProviderStreamEvent[][], contextTokens?: number) {
+async function setup(script: ProviderStreamEvent[][], contextTokens?: number, visionModel?: string) {
   const cwd = await tempDir();
   await Bun.write(join(cwd, "a.png"), PNG);
   await Bun.write(join(cwd, "b.png"), PNG);
@@ -28,7 +28,7 @@ async function setup(script: ProviderStreamEvent[][], contextTokens?: number) {
   const engine = new QueryEngine({
     provider: { id: "test", capabilities: { supported: [] }, async *stream(request: ProviderRequest) { requests.push(request); yield* script[Math.min(requests.length, script.length) - 1]; } },
     toolRegistry: createToolRegistry([readTool]), appStore: createStore(app), sessionStore,
-    runtimeContext: { cwd, isGitRepository: false }, services: createToolServices(), systemPrompt: "SYS", images, retryDelayMs: 1, contextTokens,
+    runtimeContext: { cwd, isGitRepository: false }, services: createToolServices(), systemPrompt: "SYS", images, retryDelayMs: 1, contextTokens, visionModel,
     events: { onNotice: (text) => { notices.push(text); } }
   });
   return { cwd, engine, requests, sessionStore, images, notices };
@@ -110,4 +110,10 @@ test("liest das Modell zu viele Bilder auf einmal, soll es die übrigen einzeln 
   const { engine, requests } = await setup([["a", "b", "a", "b", "a"].map((name, i) => read(String(i), `${name}.png`)), done]);
   await engine.runTurn({ prompt: "vergleiche" });
   expect(JSON.stringify(requests[1].messages)).toContain("[Bild: a.png, kein Platz in dieser Anfrage. Bei Bedarf einzeln noch einmal lesen]");
+});
+
+test("das Bildmodell kommt nur bei Anfragen mit Bild zum Einsatz", async () => {
+  const { engine, requests } = await setup([[read("1", "a.png")], done], undefined, "mit-bild");
+  await engine.runTurn({ prompt: "sieh dir a.png an" });
+  expect(requests.map((r) => r.model === "mit-bild")).toEqual([false, true]);
 });

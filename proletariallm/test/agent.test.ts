@@ -57,6 +57,20 @@ describe("Agent-Loop", () => {
     expect(toolMsgs[4].parts[0].type === "tool_result" && toolMsgs[4].parts[0].output).toContain("e");
   });
 
+  test("nach drei Runden ohne Dateiänderung kommt der Hinweis, zu antworten", async () => {
+    const provider = new ScriptedProvider([
+      [call("1", "echo a")], [call("2", "echo b")], [call("3", "echo c")],
+      [{ type: "text_delta", text: "fertig" }, { type: "completed" }]
+    ]);
+    await engineFor(provider, await tempDir()).runTurn({ prompt: "wo liegt X" });
+    const outputs = provider.requests.at(-1)!.messages.filter((m) => m.role === "tool")
+      .map((m) => (m.parts[0].type === "tool_result" ? String(m.parts[0].output) : ""));
+    expect(outputs).toHaveLength(3);
+    expect(outputs[1]).not.toContain("keine Datei geändert");
+    expect(outputs[2]).toContain("Seit 3 Runden wurde keine Datei geändert");
+    expect(outputs[2]).toContain("wo liegt X");
+  });
+
   test("Stop-Hook kann den Agenten weiterarbeiten lassen", async () => {
     const dir = await tempDir();
     const flag = `${dir}/stopped`;

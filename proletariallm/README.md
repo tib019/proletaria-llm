@@ -273,5 +273,28 @@ Das Fenster muss an **zwei** Stellen gleich eingestellt sein:
 
 8192 ist ein vorsichtiger Standard für das 27B-Modell in Q3 (14 GB) auf einer 16-GB-Karte. Ob es passt, zeigt `ollama ps`: Steht dort nicht `100% GPU`, ist das Fenster zu groß. Mehr Platz schafft Ollama mit `OLLAMA_FLASH_ATTENTION=1` und `OLLAMA_KV_CACHE_TYPE=q8_0`. Für das MoE-Modell über llama.cpp mit ≥ 60K Kontext entsprechend höher setzen, zum Beispiel `PROLETARIA_CONTEXT_TOKENS=60000`.
 
+### 64k auf der RX 9070 XT
+
+Gemessen mit dem 27B-Modell in Q3 (Schreibtempo in Tokens/s):
+
+| Einstellung | kurzer Verlauf | ca. 17k Tokens | ca. 42k Tokens |
+|---|---|---|---|
+| ROCm, 32k, ohne KV-Komprimierung | 36 | 20 | passt nicht |
+| Vulkan, 64k, `q8_0`, ohne Bildmodul | 39 | 33 | 26 |
+| Vulkan, 64k, `q8_0`, mit Bildmodul | 19 | nicht gemessen | 14 |
+
+Mit Bildmodul passt das Modell bei 64k nicht ganz auf die Karte. Deshalb zwei Modelle anlegen, eins ohne und eins mit
+Bildmodul, beide mit `PARAMETER num_ctx 65536`. Der Agent nimmt das zweite für Anfragen, in denen Bilder mitgeschickt werden:
+
+Ohne Bildmodul: `ollama show --modelfile <modell>` in eine Datei schreiben, die zweite `FROM`-Zeile löschen und daraus mit
+`ollama create` das Modell anlegen.
+
+```json
+{ "model": "proletaria-llm", "visionModel": "proletaria-llm-bild", "contextTokens": 65536 }
+```
+
+Ollama braucht dafür die Umgebungsvariablen `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0` und
+`OLLAMA_LLM_LIBRARY=vulkan` und danach einen Neustart. Sie gelten für alle Modelle.
+
 Wird eine Antwort trotzdem am Token-Limit abgeschnitten, arbeitet der Agent ohne Denken in kleineren Schritten weiter.
 Nach vier Abbrüchen in Folge hört er mit einer sichtbaren Meldung auf.

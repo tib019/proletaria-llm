@@ -23,6 +23,22 @@ export interface AgentTurnResult {
   stoppedBy?: "end" | "max_turns" | "hook" | "error" | "length" | "aborted";
 }
 
+/** Ein Subagent oder Plan-Agent, der gerade startet */
+export interface AgentRunInfo {
+  title: string;
+  /** Art des Agenten, z. B. general-purpose, Umsetzer, Prüfer */
+  agent: string;
+  prompt: string;
+  model: string;
+  /** Seine Schritte stehen zusätzlich im Hauptverlauf (Plan-Modus) */
+  planned?: boolean;
+  /** hält nur diesen Agenten an; fehlt, wenn das nicht einzeln geht */
+  stop?: () => void;
+}
+export interface AgentRunSink extends AgentEventSink {
+  onEnd(status: "done" | "failed" | "stopped", error?: string): void;
+}
+
 /** Rückmeldungen während eines Turns – fürs Terminal und für die Sprachausgabe (ADR-008). */
 export interface AgentEventSink {
   onText?(text: string): void;
@@ -33,6 +49,8 @@ export interface AgentEventSink {
   onPlan?(event: PlanEvent): void;
   onToolStart?(toolName: string, input: Record<string, unknown>): void;
   onToolEnd?(toolName: string, result: ToolExecutionResult): void;
+  /** Wer einen eigenen Empfänger liefert, bekommt die Schritte des Agenten getrennt; sonst kommen sie mit Vorsatz über onToolStart */
+  onAgentStart?(run: AgentRunInfo): AgentRunSink;
 }
 
 export interface AgentExecutionContext {
@@ -51,6 +69,8 @@ export interface AgentExecutionContext {
   events?: AgentEventSink;
   /** Modell für diesen Agenten (Subagent oder Router), sonst config.model */
   model?: string;
+  /** Modell für Anfragen, in denen Bilder stecken (settings.visionModel) */
+  visionModel?: string;
   isSubagent?: boolean;
   /** Pause vor einem neuen Versuch nach Verbindungsabbruch (Standard 5 s) */
   retryDelayMs?: number;

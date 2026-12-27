@@ -36,6 +36,8 @@ export interface ProletariaSettings {
   includeClaudeDirs?: boolean;
   searxngUrl?: string;
   maxTurns?: number;
+  /** Modell für Anfragen mit Bildern; so muss das Bildmodul sonst keinen Grafikspeicher belegen */
+  visionModel?: string;
   /** Kontextfenster des Modells in Tokens, muss zu PARAMETER num_ctx in der Modelfile passen (Standard 8192) */
   contextTokens?: number;
   /** Zusatz zum System-Prompt */

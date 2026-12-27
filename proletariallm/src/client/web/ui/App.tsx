@@ -18,6 +18,7 @@ export function App() {
   const [view, setView] = useState<View>("agent");
   const [analysisSeen, setAnalysisSeen] = useState(false);
   const [panel, setPanel] = useState<"left" | "right" | null>(null);
+  const [job, setJob] = useState<string>();
   const [searching, setSearching] = useState(false);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [info, setInfo] = useState<UiInfo | null>(null);
@@ -67,6 +68,8 @@ export function App() {
     return () => removeEventListener("keydown", onKey);
   }, []);
 
+  const openJob = useCallback((id: string | undefined) => { setJob(id); if (id) setPanel("right"); }, []);
+  const wide = state.jobs.some((j) => j.id === job);
   const show = useCallback((next: View) => { setView(next); setPanel(null); if (next === "analysis") setAnalysisSeen(true); }, []);
   const entries = useMemo((): PaletteEntry[] => {
     const insert = (name: string) => () => { show("agent"); setDraft((old) => ({ text: `/${name} `, n: (old?.n ?? 0) + 1 })); };
@@ -86,7 +89,7 @@ export function App() {
   const progress = state.plan?.running ? { done: state.plan.tasks.filter((t) => t.status === "done").length, total: state.plan.tasks.length } : undefined;
 
   return (
-    <div className="app" data-panel={panel ?? undefined}>
+    <div className="app" data-panel={panel ?? undefined} data-job={wide || undefined}>
       {!online && <p className="offline" role="alert">{denied ? "Diese Adresse gilt nicht mehr. Starte ProletariaLLM neu." : "Verbindung unterbrochen, verbinde neu …"}</p>}
       <Sidebar view={view} current={status.sessionId} sessions={sessions} running={busy} plan={progress} folder={info?.folders ? status.cwd : undefined} onView={show} send={send} onSearch={() => { setPanel(null); setSearching(true); }} />
       <main>
@@ -94,12 +97,12 @@ export function App() {
           <button className="round open-left" aria-label="Navigation" aria-expanded={panel === "left"} onClick={() => setPanel(panel === "left" ? null : "left")}><Icon name="menu" /></button>
           <button className="round open-right" aria-label="Änderungen und Aufgaben" aria-expanded={panel === "right"} onClick={() => setPanel(panel === "right" ? null : "right")}><Icon name="panel" /></button>
         </header>
-        <div className="view" hidden={view !== "agent"}><Chat state={state} send={send} online={online} draft={draft} vision={info?.vision} onSettings={() => show("settings")} onSearch={() => setSearching(true)} /></div>
+        <div className="view" hidden={view !== "agent"}><Chat state={state} send={send} online={online} draft={draft} vision={info?.vision} onSettings={() => show("settings")} onSearch={() => setSearching(true)} onJob={openJob} /></div>
         {view === "plans" && <div className="view scroll"><Plans key={status.cwd} state={state} send={send} online={online} onAgent={() => show("agent")} /></div>}
         {analysisSeen && <div className="view scroll" hidden={view !== "analysis"}><Analysis key={status.cwd} state={state} send={send} online={online} /></div>}
         {view === "settings" && <div className="view scroll">{info ? <Settings info={info} status={status} send={send} /> : <p className="hint settings">Lädt …</p>}</div>}
       </main>
-      <Inspector state={state} />
+      <Inspector state={state} job={job} onJob={openJob} send={send} />
       {panel && <button className="backdrop" aria-label="Schließen" onClick={() => setPanel(null)} />}
       {searching && <Palette entries={entries} onClose={() => setSearching(false)} />}
     </div>

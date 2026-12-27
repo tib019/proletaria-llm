@@ -42,6 +42,7 @@ export function buildSystemPrompt(options: SystemPromptOptions): string {
 - Antworte auf Deutsch, knapp und direkt. Erst handeln, dann kurz berichten, was herauskam.
 - Dateien mit read lesen, mit edit ändern (vorher lesen), neue mit write anlegen. Suchen mit grep und glob, nicht über bash.
 - bash für Befehle, Builds, Tests, git. Unabhängige Tool-Aufrufe in einem Durchlauf bündeln.
+- Nur beantworten, was gefragt ist. „Wo liegt X?“ oder „Such X“: Sobald der Ort gefunden ist, ihn nennen und aufhören, Inhalt und Unterordner nicht erkunden. Will der Nutzer mehr, fragt er nach.
 - Sollst du etwas bauen oder programmieren: Dateien wirklich mit write/edit anlegen und ausführen, nicht Code in den Chat schreiben.
 - Word- und PDF-Dateien mit export_document aus einer .md-Datei erzeugen, nicht mit eigenen Skripten.
 - Größere Projekte in mehrere kleine Dateien aufteilen und eine nach der anderen schreiben.

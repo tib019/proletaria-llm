@@ -39,7 +39,7 @@ import { QueryEngine } from "@/core/agent/queryEngine";
 import { runPlan, type AgentJob } from "@/core/plan/runner";
 import { PLAN_SYSTEM_PROMPTS, planTools } from "@/core/plan/tools";
 import { bashTool } from "@/runtime/tools/core/bashTool";
-import type { AgentEventSink } from "@/core/agent/types";
+import type { AgentEventSink, AgentRunSink, AgentTurnResult } from "@/core/agent/types";
 import { loadOrCreateRuntimeState } from "@/persistence/session";
 import type { LocalStateRepository } from "@/persistence/storage";
 import type { AppConfig } from "@/config/defaults";
@@ -237,8 +237,24 @@ export async function createAppRuntime(
   const eventSink: { current?: AgentEventSink } = {};
   const images = createImageStore(join(runtimeContext.cwd, ".proletaria", "images"));
 
+  const labelled = (label: string): AgentEventSink => ({
+    onNotice: (text) => eventSink.current?.onNotice?.(text),
+    onToolStart: (name, input) => eventSink.current?.onToolStart?.(`${label}: ${name}`, input),
+    onToolEnd: (name, toolResult) => eventSink.current?.onToolEnd?.(name, toolResult)
+  });
+  const reported = async (run: AgentRunSink | undefined, turn: () => Promise<AgentTurnResult>): Promise<AgentTurnResult> => {
+    try {
+      const result = await turn();
+      run?.onEnd(result.stoppedBy === "aborted" ? "stopped" : result.stoppedBy === "length" || result.stoppedBy === "max_turns" ? "failed" : "done");
+      return result;
+    } catch (error) {
+      run?.onEnd("failed", error instanceof Error ? error.message : String(error));
+      throw error;
+    }
+  };
+
   // Subagenten: frischer Kontext, eigenes Tool-Set ohne task (keine Rekursion), gleiche Hooks und Rechte
-  services.runSubagent = async ({ prompt, subagentType }) => {
+  services.runSubagent = async ({ description, prompt, subagentType }) => {
     const definition = subagentType && subagentType !== "general-purpose"
       ? agents.find((a) => a.name === subagentType)
       : undefined;
@@ -250,6 +266,7 @@ export async function createAppRuntime(
       : undefined;
     const subTools = allTools.filter((t) => t.name !== "task" && t.name !== "run_plan" && (!allowed || allowed.has(t.name) || [...allowed].some((a) => t.name.startsWith(`${a}__`))));
     const subSession = createStore(createSessionState(asSessionId(crypto.randomUUID()), runtimeContext.cwd, runtimeContext.projectRoot));
+    const own = new AbortController();
     const subServices = createToolServices({
       skills: services.skills,
       webSearchUrl: services.webSearchUrl,
@@ -257,9 +274,14 @@ export async function createAppRuntime(
       askUser: services.askUser,
       shellCwd: services.shellCwd,
       seenUrls: services.seenUrls,
-      signal: services.signal
+      // Gemeinsame Liste: sonst sieht niemand die Hintergrundbefehle eines Subagenten, und sie überleben das Programmende
+      shells: services.shells,
+      signal: services.signal ? AbortSignal.any([services.signal, own.signal]) : own.signal
     });
     const model = definition?.data.model && definition.data.model !== "inherit" && !CLAUDE_MODELS.test(definition.data.model) ? definition.data.model : undefined;
+    const run = eventSink.current?.onAgentStart?.({
+      title: description, agent: subagentType ?? "general-purpose", prompt, model: model ?? appStore.getState().config.model, stop: () => own.abort()
+    });
     const engine = new QueryEngine({
       provider: providerRegistry.get(appStore.getState().config.providerId),
       toolRegistry: createToolRegistry(subTools, { hooks }),
@@ -272,21 +294,23 @@ export async function createAppRuntime(
       systemPrompt: [systemPrompt, definition?.body ?? "Du bist ein Subagent. Erledige die Aufgabe vollständig und schließe mit einem knappen Bericht der Ergebnisse ab."].join("\n\n"),
       maxTurns,
       contextTokens: settings.contextTokens,
+      visionModel: settings.visionModel,
       model,
       isSubagent: true,
-      events: {
-        onNotice: (text) => eventSink.current?.onNotice?.(text),
-        onToolStart: (name, input) => eventSink.current?.onToolStart?.(`Subagent: ${name}`, input),
-        onToolEnd: (name, toolResult) => eventSink.current?.onToolEnd?.(name, toolResult)
-      }
+      events: run ?? labelled("Subagent")
     });
-    const result = await engine.runTurn({ prompt });
+    const result = await reported(run, () => engine.runTurn({ prompt }));
+    if (own.signal.aborted) return `[Der Nutzer hat diesen Subagenten angehalten.]\n${result.assistantText}`.trim();
     return result.assistantText;
   };
 
   // Plan-Modus: jede Aufgabe und jede Prüfung bekommt einen Agenten mit leerem Kontext und nur den nötigen Werkzeugen
   const runPlanAgent = async (job: AgentJob): Promise<string> => {
-    const label = `${job.taskId} ${job.role === "pruefer" ? "Prüfer" : "Umsetzer"}`;
+    const agent = job.role === "pruefer" ? "Prüfer" : "Umsetzer";
+    const label = `${job.taskId} ${agent}`;
+    // Der Bereich Pläne liest die Schritte aus dem Hauptverlauf, deshalb gehen sie an beide
+    const run = eventSink.current?.onAgentStart?.({ title: label, agent, prompt: job.prompt, model: appStore.getState().config.model, planned: true });
+    const main = labelled(label);
     const engine = new QueryEngine({
       provider: providerRegistry.get(appStore.getState().config.providerId),
       toolRegistry: createToolRegistry(planTools(job), { hooks }),
@@ -298,15 +322,18 @@ export async function createAppRuntime(
       images,
       maxTurns: 60,
       contextTokens: settings.contextTokens,
+      visionModel: settings.visionModel,
       isSubagent: true,
       reasoning: job.role === "pruefer" ? "on" : "off",
       events: {
-        onNotice: (text) => eventSink.current?.onNotice?.(text),
-        onToolStart: (name, input) => eventSink.current?.onToolStart?.(`${label}: ${name}`, input),
-        onToolEnd: (name, toolResult) => eventSink.current?.onToolEnd?.(name, toolResult)
+        onText: (text) => run?.onText?.(text),
+        onReasoning: (text) => run?.onReasoning?.(text),
+        onNotice: (text) => { main.onNotice?.(text); run?.onNotice?.(text); },
+        onToolStart: (name, input) => { main.onToolStart?.(name, input); run?.onToolStart?.(name, input); },
+        onToolEnd: (name, toolResult) => { main.onToolEnd?.(name, toolResult); run?.onToolEnd?.(name, toolResult); }
       }
     });
-    const result = await engine.runTurn({ prompt: job.prompt });
+    const result = await reported(run, () => engine.runTurn({ prompt: job.prompt }));
     // Als Fehler melden: der Plan bleibt dann unterbrochen stehen, statt Halbfertiges zu prüfen
     if (result.stoppedBy === "aborted") throw new Error("Vom Nutzer angehalten.");
     return result.assistantText;
@@ -367,6 +394,7 @@ export function createEngineForRuntime(runtime: AppRuntime, events?: AgentEventS
     systemPrompt: runtime.systemPrompt,
     maxTurns: runtime.maxTurns,
     contextTokens: runtime.contextTokens,
+    visionModel: runtime.settings.visionModel,
     events
   });
 }
