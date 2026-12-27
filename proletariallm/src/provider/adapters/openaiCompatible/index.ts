@@ -123,6 +123,16 @@ function toOpenAICompatibleMessages(messages: RuntimeMessage[]): OpenAICompatibl
   return normalizedMessages;
 }
 
+const PROGRESS_INTERVAL_MS = 250;
+/** Der Pfad steht vorn; danach kommt der Inhalt, den niemand bei jedem Stück durchsuchen soll */
+const PATH_SEARCH_CHARS = 1000;
+
+/** Dateipfad aus noch unvollständigen Argumenten */
+function filePathOf(args: string): string | undefined {
+  const found = /"file_path"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(args.slice(0, PATH_SEARCH_CHARS))?.[1];
+  try { return found && JSON.parse(found); } catch { return undefined; }
+}
+
 export class OpenAICompatibleAdapter implements ProviderAdapter {
   id: string;
 
@@ -258,7 +268,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         return;
       }
 
-      const calls = new Map<number, { id: string; name: string; args: string }>();
+      const calls = new Map<number, { id: string; name: string; args: string; path?: string; reportedAt?: number }>();
       const decoder = new TextDecoder();
       let buffer = "";
       let finishReason: string | undefined;
@@ -299,6 +309,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             if (tc.function?.name) current.name += tc.function.name;
             if (tc.function?.arguments) current.args += tc.function.arguments;
             calls.set(index, current);
+            const known = current.path;
+            current.path ??= filePathOf(current.args);
+            if (!current.name || (current.path === known && Date.now() - (current.reportedAt ?? 0) < PROGRESS_INTERVAL_MS)) continue;
+            current.reportedAt = Date.now();
+            yield { type: "tool_progress", toolName: current.name, path: current.path, chars: current.args.replace(/\\./g, "_").length };
           }
         }
       }

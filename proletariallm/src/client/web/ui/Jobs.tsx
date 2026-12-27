@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ClientMessage, UiJob } from "../state";
+import { Activity } from "./Activity";
 import { Entry } from "./Entry";
 import { Icon, type IconName } from "./Icon";
 import { formatDuration, JOB_STATUS_LABELS } from "./labels";
@@ -78,7 +79,7 @@ export function JobDetail({ job, cwd, send, onBack }: { job: UiJob; cwd: string;
         {job.kind === "shell"
           ? <pre className="job-output">{job.output || (running ? "Noch keine Ausgabe." : "Keine Ausgabe.")}</pre>
           : job.items.map((item) => <Entry key={item.id} item={item} cwd={cwd} />)}
-        {waiting && <p className="busy"><span className="pulse" />{last?.kind === "assistant" ? "Schreibt" : last?.kind === "thinking" ? "Denkt nach" : "Überlegt den nächsten Schritt"}</p>}
+        {waiting && <p className="busy"><Activity items={job.items} writing={job.writing} /></p>}
       </div>
     </div>
   );

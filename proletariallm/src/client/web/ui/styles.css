@@ -95,6 +95,7 @@ details[open] > summary .chevron { rotate: 90deg; }
 .pulse { flex: none; width: 8px; height: 8px; margin: 0 3px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .25; } }
 .busy { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 13px; color: var(--muted); }
+.busy .value { margin-left: 0; }
 
 .file { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; color: var(--text); }
 .file figcaption { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }

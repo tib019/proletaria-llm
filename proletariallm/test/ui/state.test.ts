@@ -52,3 +52,11 @@ test("Kurzfassung eines Aufrufs", () => {
 test("Kurzfassung der Aufgabenliste nennt Fortschritt statt JSON", () => {
   expect(summarize({ todos: [{ content: "eins", status: "completed" }, { content: "zwei", status: "in_progress" }] })).toBe("1 von 2 erledigt");
 });
+test("was gerade geschrieben wird, steht da bis der Aufruf startet oder der Lauf endet", () => {
+  const writing: UiEvent = { type: "tool_progress", name: "write", path: "C:\\p\\stil.css", chars: 2048 };
+  expect(run({ type: "turn_start" }, writing).writing).toEqual({ name: "write", path: "C:\\p\\stil.css", chars: 2048 });
+  expect(run(writing).items).toEqual([]);
+  for (const end of [{ type: "tool_start", name: "write", input: {} }, { type: "turn_end" }, { type: "notice", text: "neu", level: "info" }, { type: "text", text: "x" }] as UiEvent[]) {
+    expect(run({ type: "turn_start" }, writing, end).writing).toBeUndefined();
+  }
+});

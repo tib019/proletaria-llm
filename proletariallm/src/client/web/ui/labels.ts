@@ -1,6 +1,6 @@
 import type { PermissionMode } from "@/shared/types";
 import type { PlanPhase } from "@/core/plan/events";
-import type { JobStatus, ToolStatus, UiJob, UiPlanTask } from "../state";
+import type { JobStatus, ToolStatus, UiJob, UiPlanTask, UiWriting } from "../state";
 
 const TOOLS: Record<string, string> = {
   bash: "Befehl", bash_output: "Ausgabe", kill_shell: "Beenden", read: "Lesen", write: "Schreiben", edit: "Ändern", multi_edit: "Ändern",
@@ -61,6 +61,17 @@ export function formatDuration(seconds: number): string {
   if (minutes < 60) return `${minutes} min`;
   return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
 }
+
+/** „Schreibt stil.css · 8 KB“; Zeichen statt Bytes, für einen Eindruck genügt das */
+export function writingLabel({ name, path, chars }: UiWriting): string {
+  const file = path?.split(/[\\/]/).at(-1) ?? (name === "write" ? "eine Datei" : undefined);
+  const what = file ? `${name === "write" ? "Schreibt" : "Ändert"} ${file}` : `Schreibt: ${toolLabel(name)}`;
+  return chars < 1000 ? what : `${what} · ${Math.round(chars / 1000)} KB`;
+}
+
+/** Kurze Schritte sollen nicht mit einer Uhr flackern */
+export const elapsedLabel = (seconds: number): string =>
+  seconds < 5 ? "" : seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} min`;
 
 /** Selbsteinschätzung des Modells in Worten; eine Prozentzahl wirkte genauer, als sie ist */
 export function certainty(value: number | null): string {

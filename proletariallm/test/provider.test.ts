@@ -52,3 +52,24 @@ test("Ollama meldet, ob das Modell Bilder kann; andere Server bleiben offen", as
   expect(await ask(() => Response.json({ capabilities: ["completion"] }))).toBe(false);
   expect(await ask(() => new Response("", { status: 404 }))).toBeUndefined();
 });
+test("Werkzeugaufruf im Entstehen: Name, Datei und Umfang kommen vor dem fertigen Aufruf", async () => {
+  const part = (args: string, name?: string) => `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, ...(name ? { id: "c" } : {}), function: { name, arguments: args } }] } }] })}\n\n`;
+  const server = Bun.serve({ port: 0, fetch: () => new Response([part("{", "write"), part("\"file_path\":\"C:\\\\a\\\\stil"), part(".css\",\"content\":\""), part("a\\nb\"}"), "data: [DONE]\n\n"].join("")) });
+  const events: ProviderStreamEvent[] = [];
+  for await (const e of new OpenAICompatibleAdapter({ baseUrl: `http://localhost:${server.port}/v1` }).stream({ model: "m", messages: [], allowTools: true })) events.push(e);
+  server.stop();
+  const progress = events.filter((e) => e.type === "tool_progress");
+  expect(progress[0]).toEqual({ type: "tool_progress", toolName: "write", path: undefined, chars: 1 });
+  // Der Pfad erscheint erst, wenn er vollständig ist
+  expect(progress[1]).toMatchObject({ toolName: "write", path: "C:\\a\\stil.css" });
+  expect(events.findLastIndex((e) => e.type === "tool_progress")).toBeLessThan(events.findIndex((e) => e.type === "tool_call"));
+});
+test("tausend kleine Stücke werden nicht tausend Meldungen", async () => {
+  const part = (args: string, name?: string) => `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { name, arguments: args } }] } }] })}\n\n`;
+  const server = Bun.serve({ port: 0, fetch: () => new Response(part("{\"content\":\"", "write") + part("x").repeat(1000) + part("\"}")) });
+  let count = 0;
+  for await (const e of new OpenAICompatibleAdapter({ baseUrl: `http://localhost:${server.port}/v1` }).stream({ model: "m", messages: [], allowTools: true })) if (e.type === "tool_progress") count += 1;
+  server.stop();
+  expect(count).toBeGreaterThan(0);
+  expect(count).toBeLessThan(50);
+});

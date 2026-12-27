@@ -330,6 +330,7 @@ export async function createAppRuntime(
       events: {
         onText: (text) => run?.onText?.(text),
         onReasoning: (text) => run?.onReasoning?.(text),
+        onToolProgress: (progress) => run?.onToolProgress?.(progress),
         onNotice: (text) => { main.onNotice?.(text); run?.onNotice?.(text); },
         onToolStart: (name, input) => { main.onToolStart?.(name, input); run?.onToolStart?.(name, input); },
         onToolEnd: (name, toolResult) => { main.onToolEnd?.(name, toolResult); run?.onToolEnd?.(name, toolResult); }

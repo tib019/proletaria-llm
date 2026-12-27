@@ -56,6 +56,14 @@ export type ProviderStreamEvent =
       input: Record<string, unknown>;
     }
   | {
+      /** Der Aufruf entsteht noch. Ollama liefert ihn erst fertig, dort bleibt diese Meldung aus */
+      type: "tool_progress";
+      toolName: string;
+      path?: string;
+      /** bisher geschriebene Zeichen */
+      chars: number;
+    }
+  | {
       type: "reasoning_delta";
       text: string;
     }

@@ -203,7 +203,7 @@ function Workspace({ onStyle, onHandover, state, design, send, online, vision, r
     } catch (error) { setProblem((error as Error).message); }
     finally { setExporting(false); }
   };
-  const talk: UiState = { ...state, items: design.items, running: design.running, question: design.running ? state.question : null, jobs: [], todos: [] };
+  const talk: UiState = { ...state, items: design.items, writing: design.writing, running: design.running, question: design.running ? state.question : null, jobs: [], todos: [] };
   const chip = selected && !old && (
     <p className="chosen"><span>gewählt: {selected.label}</span><button className="round" aria-label="Auswahl aufheben" title="Auswahl aufheben" onClick={() => setSelected(null)}><Icon name="cross" /></button></p>
   );

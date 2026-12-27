@@ -15,6 +15,9 @@ export type UiItem =
   | { id: string; kind: "notice"; text: string; level: "info" | "error" }
   | { id: string; kind: "tool"; name: string; summary: string; status: ToolStatus; output: string; edits: FileEdit[] };
 
+/** Ein Aufruf, den das Modell gerade schreibt */
+export interface UiWriting { name: string; path?: string; chars: number }
+
 export type UiQuestion =
   | { id: string; kind: "permission"; toolName: string; detail: string; reason: string; canAlways: boolean }
   | { id: string; kind: "question"; text: string; options: string[] };
@@ -92,6 +95,7 @@ export interface UiJob {
   endedAt: number | null;
   /** Verlauf des Agenten */
   items: UiItem[];
+  writing?: UiWriting;
   /** Ausgabe des Befehls, nur das Ende */
   output: string;
   /** Schritte stehen auch im Hauptverlauf */
@@ -99,7 +103,7 @@ export interface UiJob {
   stoppable: boolean;
 }
 /** Was im Verlauf eines Agenten passieren kann */
-export type JobStep = Extract<UiEvent, { type: "text" | "reasoning" | "notice" | "tool_start" | "tool_end" }>;
+export type JobStep = Extract<UiEvent, { type: "text" | "reasoning" | "tool_progress" | "notice" | "tool_start" | "tool_end" }>;
 
 export type UiDesignKind = "webseite" | "app" | "canvas" | "logo";
 /** Der offene Entwurf im Bereich Design */
@@ -111,6 +115,7 @@ export interface UiDesign {
   size?: { width: number; height: number };
   /** eigenes Gespräch, getrennt von der Sitzung */
   items: UiItem[];
+  writing?: UiWriting;
   running: boolean;
   versions: number[];
   /** steigt bei jeder Änderung der Datei, daran lädt die Vorschau neu */
@@ -128,6 +133,7 @@ export interface DesignEntry { name: string; title: string; kind: UiDesignKind; 
 
 export interface UiState {
   items: UiItem[];
+  writing?: UiWriting;
   running: boolean;
   question: UiQuestion | null;
   todos: UiTodo[];
@@ -143,6 +149,7 @@ export type UiEvent =
   | { type: "user"; text: string; images?: ImageRef[] }
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }
+  | { type: "tool_progress"; name: string; path?: string; chars: number }
   | { type: "notice"; text: string; level: "info" | "error" }
   | { type: "tool_start"; name: string; input: Record<string, unknown> }
   | { type: "tool_end"; status: Exclude<ToolStatus, "running">; output: string }
@@ -295,7 +302,7 @@ function limitJobs(jobs: UiJob[]): UiJob[] {
 function endJob(job: UiJob, status: Exclude<JobStatus, "running">, at: number): UiJob {
   const items = job.items.map((item) => (item.kind !== "tool" ? item
     : { ...item, output: cut(item.output, MAX_DONE_OUTPUT), status: item.status === "running" ? "failed" as const : item.status }));
-  return { ...job, items, status, endedAt: at };
+  return { ...job, items, writing: undefined, status, endedAt: at };
 }
 
 /** Ein Schritt ohne Ende soll nicht für immer als laufend dastehen. */
@@ -316,10 +323,15 @@ export function runningStep(state: UiState): ToolItem | undefined {
 export function applyEvent(state: UiState, event: UiEvent): UiState {
   const { items } = state;
   const id = String(Number(items.at(-1)?.id ?? 0) + 1);
-  const add = (item: UiItem): UiState => ({ ...state, items: [...items, item] });
+  const add = (item: UiItem): UiState => ({ ...state, writing: undefined, items: [...items, item] });
   const grow = (kind: "assistant" | "thinking", text: string): UiState => {
     const last = items.at(-1);
-    return last?.kind === kind ? { ...state, items: [...items.slice(0, -1), { ...last, text: last.text + text }] } : add({ id, kind, text });
+    return last?.kind === kind ? { ...state, writing: undefined, items: [...items.slice(0, -1), { ...last, text: last.text + text }] } : add({ id, kind, text });
+  };
+  /** Ein Schritt im eigenen Verlauf eines Agenten oder Entwurfs */
+  const within = <T extends { items: UiItem[]; writing?: UiWriting }>(owner: T, step: UiEvent): T => {
+    const next = applyEvent({ ...state, items: owner.items, writing: owner.writing }, step);
+    return { ...owner, items: next.items, writing: next.writing };
   };
 
   switch (event.type) {
@@ -327,6 +339,7 @@ export function applyEvent(state: UiState, event: UiEvent): UiState {
     case "user": return add({ id, kind: "user", text: event.text, ...(event.images?.length ? { images: event.images } : {}) });
     case "text": return grow("assistant", event.text);
     case "reasoning": return grow("thinking", event.text);
+    case "tool_progress": return { ...state, writing: { name: event.name, path: event.path, chars: event.chars } };
     case "notice": return add({ id, kind: "notice", text: event.text, level: event.level });
     case "tool_start": return add({ id, kind: "tool", name: event.name, summary: event.name.startsWith("design_") ? designSummary(event.input) : summarize(event.input), status: "running", output: "", edits: editsOf(event.name, event.input) });
     case "tool_end": {
@@ -346,21 +359,21 @@ export function applyEvent(state: UiState, event: UiEvent): UiState {
       const known = state.jobs.some((job) => job.id === event.job.id);
       return { ...state, jobs: known ? state.jobs.map((job) => (job.id === event.job.id ? event.job : job)) : limitJobs([...state.jobs, event.job]) };
     }
-    case "job_step": return { ...state, jobs: state.jobs.map((job) => (job.id === event.id ? { ...job, items: applyEvent({ ...state, items: job.items }, event.step).items } : job)) };
+    case "job_step": return { ...state, jobs: state.jobs.map((job) => (job.id === event.id ? within(job, event.step) : job)) };
     case "job_end": return { ...state, jobs: state.jobs.map((job) => (job.id === event.id ? endJob(job, event.status, event.at) : job)) };
     case "design": return { ...state, design: event.design };
-    case "design_step": return state.design ? { ...state, design: { ...state.design, items: applyEvent({ ...state, items: state.design.items }, event.step).items } } : state;
+    case "design_step": return state.design ? { ...state, design: within(state.design, event.step) } : state;
     case "design_changed": return state.design ? { ...state, design: { ...state.design, versions: event.versions, revision: event.revision, history: event.history } } : state;
     case "design_refused": return state;
     case "status": return { ...state, status: event.status };
-    case "turn_start": return { ...state, running: true };
+    case "turn_start": return { ...state, running: true, writing: undefined };
     case "turn_end": return {
-      ...state, running: false, question: null,
+      ...state, running: false, question: null, writing: undefined,
       // Meldet der Plan kein Ende, soll er nicht für immer als laufend dastehen
       plan: state.plan?.running
         ? { ...state.plan, running: false, outcome: "failed", report: "Der Lauf wurde unerwartet beendet.", tasks: state.plan.tasks.map((t) => (t.status === "running" ? { ...t, status: "failed" as const, phase: null } : t)) }
         : state.plan,
-      design: state.design?.running ? { ...state.design, running: false, items: endSteps(state.design.items) } : state.design,
+      design: state.design?.running ? { ...state.design, running: false, writing: undefined, items: endSteps(state.design.items) } : state.design,
       items: endSteps(items)
     };
   }

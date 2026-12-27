@@ -69,6 +69,7 @@ export class UiHub {
     this.events = {
       onText: (text) => this.emit({ type: "text", text }),
       onReasoning: (text) => this.emit({ type: "reasoning", text }),
+      onToolProgress: ({ toolName, path, chars }) => this.emit({ type: "tool_progress", name: toolName, path, chars }),
       onNotice: (text) => this.emit({ type: "notice", text, level: "info" }),
       onToolStart: (name, input) => this.emit({ type: "tool_start", name, input }),
       onToolEnd: (_name, result) => {
@@ -190,6 +191,7 @@ export class UiHub {
     return {
       onText: (text) => step({ type: "text", text }),
       onReasoning: (text) => step({ type: "reasoning", text }),
+      onToolProgress: ({ toolName, path, chars }) => step({ type: "tool_progress", name: toolName, path, chars }),
       onNotice: (text) => step({ type: "notice", text, level: "info" }),
       onToolStart: (name, input) => step({ type: "tool_start", name, input }),
       onToolEnd: (_name, result) => { step({ type: "tool_end", status: result.status, output: result.content }); this.syncShells(); },
@@ -421,6 +423,7 @@ export class UiHub {
       await this.deps.design.run(name, turn, {
         onText: (text) => step({ type: "text", text }),
         onReasoning: (text) => step({ type: "reasoning", text }),
+        onToolProgress: ({ toolName, path, chars }) => step({ type: "tool_progress", name: toolName, path, chars }),
         onNotice: (text) => step({ type: "notice", text, level: "info" }),
         onToolStart: (tool, input) => step({ type: "tool_start", name: tool, input }),
         onToolEnd: (tool, result) => {

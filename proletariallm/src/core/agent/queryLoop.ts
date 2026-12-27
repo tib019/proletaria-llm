@@ -122,6 +122,8 @@ export async function runQueryLoop(
         context.events?.onText?.(event.text);
       } else if (event.type === "reasoning_delta") {
         context.events?.onReasoning?.(event.text);
+      } else if (event.type === "tool_progress") {
+        context.events?.onToolProgress?.({ toolName: event.toolName, path: event.path, chars: event.chars });
       } else if (event.type === "tool_call") {
         toolCalls.push({ toolName: event.toolName, toolCallId: event.toolCallId, input: event.input });
       } else if (event.type === "completed") {

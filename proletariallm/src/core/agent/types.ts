@@ -43,6 +43,8 @@ export interface AgentRunSink extends AgentEventSink {
 export interface AgentEventSink {
   onText?(text: string): void;
   onReasoning?(text: string): void;
+  /** Das Modell schreibt gerade an einem Aufruf, er startet erst danach */
+  onToolProgress?(progress: { toolName: string; path?: string; chars: number }): void;
   /** Hinweis der Runtime an den Nutzer, nicht vom Modell */
   onNotice?(text: string): void;
   /** Fortschritt des Plan-Modus */

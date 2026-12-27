@@ -99,3 +99,14 @@ test("Hub: Beendet der Agent den Befehl selbst, bleibt er nicht als laufend steh
   await hub.handle({ type: "send", text: "los" });
   await until(() => hub.snapshot().jobs[0]?.status === "stopped");
 }, 15_000);
+test("der Schreibstand eines Subagenten steht bei ihm und endet mit seinem Aufruf", () => {
+  const events: UiEvent[] = [{ type: "job", job: job("a") }, { type: "job_step", id: "a", step: { type: "tool_progress", name: "write", path: "b.ts", chars: 10 } }];
+  expect(state(...events).writing).toBeUndefined();
+  expect(state(...events).jobs[0].writing).toMatchObject({ path: "b.ts" });
+  expect(state(...events, { type: "job_step", id: "a", step: { type: "tool_start", name: "write", input: {} } }).jobs[0].writing).toBeUndefined();
+});
+test("der Hub reicht den Schreibstand an die Oberfläche weiter", () => {
+  const { hub } = setup(async () => undefined);
+  hub.events.onToolProgress?.({ toolName: "write", path: "c.ts", chars: 5 });
+  expect(hub.snapshot().writing).toEqual({ name: "write", path: "c.ts", chars: 5 });
+});

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { runningStep, type ClientMessage, type UiState, type UiUpload } from "../state";
+import { Activity } from "./Activity";
 import { Composer, type Draft } from "./Composer";
 import { Entry } from "./Entry";
 import { Icon } from "./Icon";
@@ -7,14 +8,6 @@ import { runningJobsLabel } from "./labels";
 import { QuestionCard } from "./QuestionCard";
 
 const NEAR_BOTTOM = 80;
-
-function activity(state: UiState): string | undefined {
-  if (!state.running || state.question) return undefined;
-  const last = state.items.at(-1);
-  if (last?.kind === "thinking") return "Denkt nach";
-  if (last?.kind === "tool" && last.status === "running") return "Arbeitet";
-  return last?.kind === "assistant" ? "Schreibt" : "Überlegt den nächsten Schritt";
-}
 
 export function Chat({ state, send, online, draft, vision, onSettings, onSearch, onJob, onSend, locked, placeholder, intro, above }: {
   state: UiState; send: (message: ClientMessage) => void; online?: boolean; draft?: Draft; vision?: boolean; onSettings?: () => void; onSearch?: () => void; onJob?: (id: string) => void;
@@ -40,7 +33,7 @@ export function Chat({ state, send, online, draft, vision, onSettings, onSearch,
     return () => observer.disconnect();
   }, [following]);
 
-  const busy = activity(state);
+  const busy = state.running && !state.question;
   const active = state.jobs.filter((job) => job.status === "running");
   const asking = state.question?.kind === "permission" ? runningStep(state) : undefined;
   const empty = state.items.length === 0 && !state.running;
@@ -57,7 +50,7 @@ export function Chat({ state, send, online, draft, vision, onSettings, onSearch,
             </div>
           )}
           {state.items.map((item) => <Entry key={item.id} item={item} cwd={state.status.cwd} />)}
-          <p className="busy" role="status">{busy && <><span className="pulse" />{busy}</>}</p>
+          <p className="busy" role="status">{busy && <Activity items={state.items} writing={state.writing} />}</p>
         </div>
       </div>
       <div className="dock column">
