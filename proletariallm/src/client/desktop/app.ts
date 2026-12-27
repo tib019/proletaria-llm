@@ -90,6 +90,7 @@ export class FolderSwitch implements UiBackend {
       // Was beim ersten Stopp noch geprüft wurde, kann inzwischen angelaufen sein
       await this.hub.handle({ type: "stop" });
     }
+    await this.hub.handle({ type: "design_close" }).catch(() => undefined);
     await this.deps.close(this.runtime);
   }
 
@@ -107,6 +108,8 @@ export class FolderSwitch implements UiBackend {
         return this.deps.open(folder);
       });
       const old = this.runtime;
+      // Handarbeit an einem offenen Entwurf bekommt noch ihre Fassung
+      await this.hub.handle({ type: "design_close" }).catch(() => undefined);
       this.unsubscribe();
       this.runtime = next;
       this.hub = createUiHub(next);

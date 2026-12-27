@@ -8,7 +8,7 @@ import { canvasMessage, DesignPreview, fitFrame } from "@/client/web/ui/DesignPr
 import { Sidebar } from "@/client/web/ui/Sidebar";
 
 const none = () => undefined;
-const design: UiDesign = { name: "kreis", title: "Lesekreis", kind: "webseite", items: [{ id: "1", kind: "user", text: "größer" }], running: false, versions: [1, 2, 3], revision: 4 };
+const design: UiDesign = { name: "kreis", title: "Lesekreis", kind: "webseite", items: [{ id: "1", kind: "user", text: "größer" }], running: false, versions: [1, 2, 3], revision: 4, history: { undo: false, redo: false } };
 const state = (extra: Partial<UiState> = {}): UiState => ({ ...emptyState(), design, ...extra });
 const view = (s: UiState) => renderToStaticMarkup(<Design state={s} send={none} />);
 

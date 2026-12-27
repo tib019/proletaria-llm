@@ -5,8 +5,9 @@ import { MAX_IMAGES, type StoredImage } from "@/core/images";
 import { killTree } from "@/runtime/tools/core/bashTool";
 import { PERMISSION_MODES, type ImageRef, type PermissionMode } from "@/shared/types";
 import type { AntiKi, AntiKiView } from "./anti-ki";
+import { parseOp } from "@/core/design";
 import type { DesignDesk } from "./design";
-import { applyEvent, emptyState, MAX_ANALYSIS_CHARS, MIN_ANALYSIS_CHARS, type ClientMessage, type JobStep, type SessionSummary, type UiJob, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus, type UiUpload } from "./state";
+import { applyEvent, emptyState, MAX_ANALYSIS_CHARS, MIN_ANALYSIS_CHARS, type ClientMessage, type JobStep, type SessionSummary, type UiJob, type UiEvent, type UiInfo, type UiItem, type UiQuestion, type UiState, type UiStatus, type UiUpload , type DesignHistory } from "./state";
 
 export interface HubDeps {
   services: ToolServices;
@@ -57,6 +58,8 @@ export class UiHub {
   private switching = false;
   private analyzing = false;
   private revision = 0;
+  /** Handgriffe an einem Entwurf, einer nach dem anderen */
+  private hands: Promise<unknown> = Promise.resolve();
   private readonly stops = new Map<string, () => void>();
   private readonly stoppedShells = new Set<string>();
   private shellTimer?: ReturnType<typeof setInterval>;
@@ -131,9 +134,19 @@ export class UiHub {
       case "start_database": return this.deps.startDatabase();
       case "design_create": return this.createDesign(input);
       case "design_open": return this.openDesign(input.name);
-      case "design_close": this.assertDesignFree(); this.emit({ type: "design", design: null }); return;
+      case "design_close": return this.closeDesign();
       case "design_send": return this.sendDesign(input);
       case "design_restore": return this.restoreDesign(input.name, input.version);
+      case "design_edit_by_hand": {
+        const op = parseOp(input.op);
+        if (!op) throw new Error("Unbekannter Handgriff.");
+        return this.byHand(input.name, () => this.deps.design.edit(input.name, op));
+      }
+      case "design_step_by_hand": {
+        const { name, direction } = input;
+        if (direction !== "undo" && direction !== "redo") throw new Error("Unbekannter Handgriff.");
+        return this.byHand(name, () => this.deps.design.step(name, direction));
+      }
       case "set_mode":
         if (!PERMISSION_MODES.includes(input.mode)) throw new Error("Unbekannter Modus.");
         this.deps.setMode(input.mode); this.emit({ type: "status", status: this.deps.status() }); return;
@@ -264,7 +277,44 @@ export class UiHub {
     if (this.deps.status().mode === "plan") throw new Error("Im Modus „Nur planen“ wird nichts entworfen. Den Modus änderst du im Bereich „Agent“.");
   }
 
+  /** Braucht kein Modell und geht deshalb auch, während der Agent woanders arbeitet. */
+  private byHand(name: string, change: () => Promise<DesignHistory>): Promise<void> {
+    const done = this.hands.then(async () => {
+      this.assertDesignFree();
+      if (this.state.design?.name !== name) throw new Error("Dieser Entwurf ist nicht mehr offen.");
+      try { this.designChanged(this.state.design.versions, await change()); }
+      catch (error) {
+        // Der Verlauf kann dabei hinfällig geworden sein
+        this.emit({ type: "design", design: this.state.design && { ...this.state.design, history: this.deps.design.history() } });
+        throw error;
+      }
+    });
+    this.hands = done.catch(() => { /* bekommt, wer den Handgriff geschickt hat */ });
+    return done;
+  }
+
+  /** Danach steht jeder Handgriff in der Datei. Bis zum nächsten await kommt kein neuer dazwischen. */
+  private async handsDone(): Promise<void> {
+    for (let last; last !== this.hands; ) { last = this.hands; await last; }
+  }
+
+  private designChanged(versions: number[], history = this.deps.design.history()): void {
+    this.emit({ type: "design_changed", versions, revision: (this.revision += 1), history });
+  }
+
+  private async closeDesign(): Promise<void> {
+    await this.handsDone();
+    this.assertDesignFree();
+    const { design } = this.state;
+    if (!design) return;
+    this.switching = true;
+    // Scheitert die Fassung, etwa weil der Ordner gelöscht wurde, muss Schließen trotzdem gehen; Handarbeit steht in der Datei
+    try { await this.deps.design.save(design.name).catch(() => undefined); this.deps.design.forget(); this.emit({ type: "design", design: null }); }
+    finally { this.switching = false; }
+  }
+
   private async openDesign(name: string): Promise<void> {
+    await this.handsDone();
     this.assertDesignFree();
     this.switching = true;
     try { await this.loadDesign(name); }
@@ -273,7 +323,10 @@ export class UiHub {
 
   private async loadDesign(name: string): Promise<void> {
     const design = await this.deps.design.open(name);
-    this.emit({ type: "design", design: { ...design, running: false, revision: (this.revision += 1) } });
+    // Wechsel ohne Schließen: Auch dann bekommt Handarbeit am bisherigen ihre Fassung
+    if (this.state.design && this.state.design.name !== name) await this.deps.design.save(this.state.design.name).catch(() => undefined);
+    this.deps.design.forget();
+    this.emit({ type: "design", design: { ...design, running: false, revision: (this.revision += 1), history: this.deps.design.history() } });
   }
 
   private async createDesign({ title, kind, purpose, audience, tone, images: uploads = [] }: Extract<ClientMessage, { type: "design_create" }>): Promise<void> {
@@ -299,6 +352,7 @@ export class UiHub {
   private async sendDesign({ name, text: raw, selected, images: uploads = [] }: Extract<ClientMessage, { type: "design_send" }>): Promise<void> {
     const text = raw.trim();
     if (!text && uploads.length === 0) return;
+    await this.handsDone();
     this.assertDesignTurn();
     if (this.state.design?.name !== name) throw new Error("Dieser Entwurf ist nicht mehr offen.");
     this.switching = true;
@@ -312,10 +366,11 @@ export class UiHub {
   }
 
   private async restoreDesign(name: string, version: number): Promise<void> {
+    await this.handsDone();
     this.assertIdle();
     if (this.state.design?.name !== name) throw new Error("Dieser Entwurf ist nicht mehr offen.");
     this.switching = true;
-    try { this.emit({ type: "design_changed", versions: await this.deps.design.restore(name, version), revision: (this.revision += 1) }); }
+    try { const versions = await this.deps.design.restore(name, version); this.deps.design.forget(); this.designChanged(versions); }
     finally { this.switching = false; }
   }
 
@@ -325,7 +380,7 @@ export class UiHub {
     const controller = this.controller = new AbortController();
     this.deps.services.signal = controller.signal;
     const step = (event: Extract<UiEvent, { type: "design_step" }>["step"]) => this.emit({ type: "design_step", step: event });
-    const changed = (versions: number[]) => this.emit({ type: "design_changed", versions, revision: (this.revision += 1) });
+    const changed = (versions: number[]) => { this.deps.design.forget(); this.designChanged(versions); };
     this.emit({ type: "turn_start" });
     this.emit({ type: "design", design: { ...design, running: true } });
     step({ type: "user", text: turn.text, ...(turn.images.length ? { images: turn.images } : {}) });

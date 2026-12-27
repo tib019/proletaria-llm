@@ -111,7 +111,10 @@ export interface UiDesign {
   versions: number[];
   /** steigt bei jeder Änderung der Datei, daran lädt die Vorschau neu */
   revision: number;
+  /** gibt es Handgriffe zum Zurücknehmen oder Wiederholen? */
+  history: DesignHistory;
 }
+export interface DesignHistory { undo: boolean; redo: boolean }
 export interface DesignEntry { name: string; title: string; kind: "webseite" | "app"; purpose: string; updatedAt: string; versions: number }
 
 export interface UiState {
@@ -145,7 +148,7 @@ export type UiEvent =
   | { type: "job_end"; id: string; status: Exclude<JobStatus, "running">; at: number }
   | { type: "design"; design: UiDesign | null }
   | { type: "design_step"; step: JobStep | Extract<UiEvent, { type: "user" }> }
-  | { type: "design_changed"; versions: number[]; revision: number }
+  | { type: "design_changed"; versions: number[]; revision: number; history: DesignHistory }
   /** abgelehnt; text und images kommen zurück ins Eingabefeld des Entwurfs */
   | { type: "design_refused"; message: string; text?: string; images?: UiUpload[] }
   | { type: "status"; status: UiStatus }
@@ -171,6 +174,9 @@ export type ClientMessage =
   /** selected: Kennung des gewählten Elements */
   | { type: "design_send"; name: string; text: string; selected?: string; images?: UiUpload[] }
   | { type: "design_restore"; name: string; version: number }
+  /** op kommt aus dem Rahmen mit fremdem Code und wird erst im Hub geprüft */
+  | { type: "design_edit_by_hand"; name: string; op: unknown }
+  | { type: "design_step_by_hand"; name: string; direction: "undo" | "redo" }
   /** Neo4j von anti-ki läuft in Docker */
   | { type: "start_database" }
   | { type: "set_mode"; mode: PermissionMode }
@@ -331,7 +337,7 @@ export function applyEvent(state: UiState, event: UiEvent): UiState {
     case "job_end": return { ...state, jobs: state.jobs.map((job) => (job.id === event.id ? endJob(job, event.status, event.at) : job)) };
     case "design": return { ...state, design: event.design };
     case "design_step": return state.design ? { ...state, design: { ...state.design, items: applyEvent({ ...state, items: state.design.items }, event.step).items } } : state;
-    case "design_changed": return state.design ? { ...state, design: { ...state.design, versions: event.versions, revision: event.revision } } : state;
+    case "design_changed": return state.design ? { ...state, design: { ...state.design, versions: event.versions, revision: event.revision, history: event.history } } : state;
     case "design_refused": return state;
     case "status": return { ...state, status: event.status };
     case "turn_start": return { ...state, running: true };

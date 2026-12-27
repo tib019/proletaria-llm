@@ -2,16 +2,22 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { AgentEventSink } from "@/core/agent/types";
 import type { AppRuntime } from "@/core/app/runtime";
-import { buildPreview, capturePng, createDesignStore, exportHtml, elementSource, runDesignTurn, typedDesignText, type DesignKind, type DesignSummary, type PreviewMode } from "@/core/design";
+import { applyOp, buildPreview, capturePng, createDesignStore, exportHtml, elementSource, runDesignTurn, typedDesignText, type CanvasOp, type DesignKind, type DesignSummary, type PreviewMode } from "@/core/design";
 import { createToolServices } from "@/runtime/tools";
 import { asSessionId, type ImageRef } from "@/shared/types";
 import { createSessionState, type SessionState } from "@/state/session";
 import { createStore } from "@/state/store";
 import { itemsFromMessages } from "./history";
-import type { UiItem } from "./state";
+import type { DesignHistory, UiItem } from "./state";
 
 export interface OpenDesign { name: string; title: string; kind: DesignKind; items: UiItem[]; versions: number[] }
 export interface DesignExport { bytes: Uint8Array | string; type: string; file: string }
+
+const MAX_STEPS = 50;
+/** So lange zählt derselbe Handgriff als einer, etwa wiederholtes Schieben mit der Tastatur */
+const SAME_MS = 1000;
+/** Ganze Stände im Speicher. now: was zuletzt geschrieben wurde; weicht die Datei ab, war jemand anders daran */
+interface Steps { undo: string[]; redo: string[]; now?: string; last?: { key: string; at: number } }
 
 /** Alles, was die Oberfläche mit Entwürfen tut. Das Gespräch zu jedem Entwurf liegt getrennt von den Sitzungen des Agenten. */
 export interface DesignDesk {
@@ -20,6 +26,12 @@ export interface DesignDesk {
   open(name: string): Promise<OpenDesign>;
   has(name: string, id: string): Promise<boolean>;
   run(name: string, turn: { text: string; selected?: string; images: ImageRef[] }, events: AgentEventSink, signal: AbortSignal): Promise<void>;
+  /** Handgriff des Nutzers, ohne Modell */
+  edit(name: string, op: CanvasOp): Promise<DesignHistory>;
+  step(name: string, direction: "undo" | "redo"): Promise<DesignHistory>;
+  history(): DesignHistory;
+  /** Rückgängig reicht nur bis hierher */
+  forget(): void;
   /** hält den Stand als Fassung fest, wenn er sich geändert hat */
   save(name: string): Promise<number[]>;
   restore(name: string, version: number): Promise<number[]>;
@@ -30,6 +42,9 @@ export interface DesignDesk {
 export function createDesignDesk(runtime: AppRuntime): DesignDesk {
   const { cwd, projectRoot } = runtime.runtimeContext;
   const store = createDesignStore(cwd);
+  // Es ist immer nur ein Entwurf offen
+  let steps: Steps = { undo: [], redo: [] };
+  const history = (): DesignHistory => ({ undo: steps.undo.length > 0, redo: steps.redo.length > 0 });
   const talkFile = (name: string) => join(cwd, ".proletaria", "design", `${name}.json`);
 
   /** Nur nach store.meta aufrufen: Das prüft den Namen */
@@ -75,6 +90,33 @@ export function createDesignDesk(runtime: AppRuntime): DesignDesk {
         }
       }
     },
+    history,
+    async edit(name, op) {
+      const before = await store.read(name);
+      if (steps.now !== before) steps = { undo: [], redo: [] };
+      const next = applyOp(before, op);
+      if (next === before) return history();
+      await store.write(name, next);
+      const key = op.op === "style" || op.op === "text" ? JSON.stringify([op.op, op.id, op.op === "style" ? Object.keys(op.set).sort() : op.part]) : "";
+      const at = Date.now();
+      const same = key !== "" && steps.last?.key === key && at - steps.last.at < SAME_MS;
+      steps = { undo: same ? steps.undo : [...steps.undo, before].slice(-MAX_STEPS), redo: [], now: await store.read(name), last: { key, at } };
+      return history();
+    },
+    async step(name, direction) {
+      const before = await store.read(name);
+      if (steps.now !== undefined && steps.now !== before) {
+        steps = { undo: [], redo: [] };
+        throw new Error("Die Datei wurde inzwischen geändert. Ältere Stände findest du bei den Fassungen.");
+      }
+      const target = steps[direction].at(-1);
+      if (target === undefined) throw new Error(direction === "undo" ? "Nichts mehr rückgängig zu machen." : "Nichts mehr zu wiederholen.");
+      await store.write(name, target);
+      const [undo, redo] = direction === "undo" ? [steps.undo.slice(0, -1), [...steps.redo, before]] : [[...steps.undo, before], steps.redo.slice(0, -1)];
+      steps = { undo, redo, now: await store.read(name) };
+      return history();
+    },
+    forget() { steps = { undo: [], redo: [] }; },
     async save(name) { await store.saveVersion(name); return store.versions(name); },
     async restore(name, version) { await store.restore(name, version); return store.versions(name); },
     async preview(name, mode, version) {
