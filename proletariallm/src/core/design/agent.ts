@@ -40,7 +40,7 @@ Canvas
 - Eine feste Fläche von ${width} × ${height} px, zum Beispiel ein Plakat oder eine Kachel. Keine Skripte, body ohne Außenabstand.
 - Alles liegt in genau einem <main data-flaeche style="position:relative;width:${width}px;height:${height}px;overflow:hidden">.
 - Jedes Element ist ein direktes Kind davon mit style="position:absolute;left:…px;top:…px", Texte zusätzlich mit width in px. Keine Hüllen um mehrere Elemente.
-- Nichts ragt über den Rand, Texte überdecken sich nicht. Rand rundum mindestens ${Math.round(Math.min(width, height) / 20)} px.
+- Nichts ragt über den Rand, Texte überdecken sich nicht. Breite eines Textes mindestens Zeichenzahl × 0,6 × Schriftgröße, sonst bricht er um. Kommt etwas dazu, vorher Platz schaffen. Rand rundum mindestens ${Math.round(Math.min(width, height) / 20)} px.
 - Schriftgrößen passend zur Fläche: Hauptaussage etwa ${Math.round(Math.min(width, height) / 9)} px, kleinster Text mindestens ${Math.max(14, Math.round(Math.min(width, height) / 45))} px. Die feste Reihe oben gilt hier nicht.`;
 
 export function designSystemPrompt(kind: DesignKind, today: string, size?: CanvasSize): string {

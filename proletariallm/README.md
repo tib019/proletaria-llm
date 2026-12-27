@@ -149,7 +149,7 @@ Unter „Bearbeiten“ geht vieles auch ohne Modell, sofort und auch während de
 - Rechts daneben: Text, Farben, Schrift, Abstände, Ecken. Bei Webseiten und Apps gelten sie für alle Breiten.
 - `Strg+D` dupliziert, `Entf` löscht, `Alt+Pfeil` verschiebt, `Strg+Z` und `Strg+Y` nehmen zurück und wiederholen.
 
-Eine Canvas lässt sich auch leer beginnen und mit Text, Rechteck und Kreis selbst füllen. Ihr PNG hat genau die gewählte Größe.
+Eine Canvas lässt sich auch leer beginnen und mit Text, Rechteck und Kreis selbst füllen. Ihr PNG hat genau die gewählte Größe. Überdecken sich Texte, misst das Programm nach und das Modell bessert nach.
 Handänderungen werden zur Fassung, sobald das Modell den nächsten Auftrag bekommt oder du den Entwurf schließt. Zurücknehmen geht bis dahin; ältere Stände holst du über die Fassungen.
 
 Jeder Auftrag ergibt eine Fassung. Eine alte zurückzuholen legt eine neue an und löscht nichts. Gespeichert wird als HTML oder als PNG

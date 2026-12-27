@@ -4,6 +4,7 @@ import { createDesignStore, designPrompt, designSystemPrompt, designTools, runDe
 import { createImageStore, normalizeImage } from "@/core/images";
 import type { ProviderRequest, ProviderStreamEvent } from "@/provider/core/contracts";
 import { createToolServices } from "@/runtime/tools";
+import { findBrowser } from "@/runtime/documents/render";
 import { asSessionId } from "@/shared/types";
 import { createAppState } from "@/state/app";
 import { createSessionState } from "@/state/session";
@@ -135,3 +136,21 @@ test("Canvas: Regeln nennen die Größe, und ohne die feste Fläche wird nichts 
   const edit = await tools.get("design_edit")!.execute({ edits: [{ old_string: "width: 1080px", new_string: "width: 90px" }] }, ctx(cwd));
   expect(edit.status).toBe("failed");
 });
+
+test.skipIf(!findBrowser())("Canvas: Überlappende und abgeschnittene Texte werden nachgemessen und zurückgemeldet", async () => {
+  const cwd = await tempDir();
+  const store = createDesignStore(cwd);
+  const size = { width: 1080, height: 1080 };
+  const { name } = await store.create({ title: "Kachel", kind: "canvas", purpose: "x", size });
+  const tools = new Map(designTools(store, name, size).map((t) => [t.name, t]));
+  const text = (left: number, top: number, width: number, value: string) => `<p style="position:absolute;margin:0;left:${left}px;top:${top}px;width:${width}px;font:28px/36px serif">${value}</p>`;
+  const write = async (inner: string) => (await tools.get("design_write")!.execute({ replace_all_content: true, html: page(`<main data-flaeche style="position:relative;width:1080px;height:1080px;overflow:hidden">${inner}</main>`) }, ctx(cwd))).content;
+  // „Live-Musik“ bricht um, dadurch rutscht „im Hof“ in die Zeile darunter
+  const bad = await write(text(400, 900, 100, "Live-Musik<br>im Hof") + text(100, 970, 800, "Bringt gern etwas mit, wir freuen uns auf alle aus dem Haus") + text(900, 100, 400, "Ganz am Rand steht zu viel Text"));
+  expect(bad).toContain("„Live-Musik im Hof“ und „Bringt gern etwas mit");
+  expect(bad).toMatch(/„Ganz am Rand[^“]*“ ragt über den Rand/);
+  // Berührt sich fast: 8 von 32 Pixeln Zeilenhöhe
+  expect(await write(text(100, 100, 700, "Oben") + text(100, 124, 700, "Unten"))).toContain("„Oben“ und „Unten“");
+  // Dicht untereinander, auf einer Farbfläche und mit Hervorhebung im Text ist alles in Ordnung
+  expect(await write(`<div style="position:absolute;left:0;top:0;width:900px;height:400px;background:#eee"></div>${text(100, 100, 700, "Eins <b>fett</b> zwei")}${text(100, 136, 700, "Zwei")}`)).toBe("Entwurf geschrieben.");
+}, 30_000);

@@ -1,5 +1,6 @@
 import type { ToolDefinition } from "@/runtime/tools";
 import { fail, ok } from "@/runtime/tools/core/util";
+import { textClashes } from "./capture";
 import type { CanvasSize, DesignStore } from "./store";
 
 const MAX_EDITS = 12;
@@ -21,6 +22,11 @@ function incomplete(html: string, size?: CanvasSize): string | undefined {
 
 /** Werkzeuge für genau einen Entwurf. Der Name steht fest, das Modell kann keine andere Datei nennen. */
 export function designTools(store: DesignStore, name: string, size?: CanvasSize): ToolDefinition[] {
+  /** Das Modell sieht sein Ergebnis nicht; ohne Browser entfällt nur der Hinweis */
+  const measured = async (done: string) => {
+    const clashes = size ? await textClashes(await store.read(name), size.width).catch(() => []) : [];
+    return ok(clashes.length ? `${done}\nNachgemessen im Browser:\n${clashes.map((line) => `- ${line}`).join("\n")}\nMit design_edit beheben: Texte breiter machen, verschieben oder Platz schaffen.` : done);
+  };
   return [
     {
       name: "design_read",
@@ -47,7 +53,7 @@ export function designTools(store: DesignStore, name: string, size?: CanvasSize)
         if (problem) return fail(`${problem} Nichts geschrieben.`);
         if (input.replace_all_content !== true && (await store.read(name))) return fail("Es gibt schon einen Entwurf. Für Änderungen design_edit verwenden; nur für einen ganz neuen replace_all_content=true.");
         await store.write(name, input.html);
-        return ok("Entwurf geschrieben.");
+        return measured("Entwurf geschrieben.");
       }
     },
     {
@@ -83,7 +89,7 @@ export function designTools(store: DesignStore, name: string, size?: CanvasSize)
         const problem = incomplete(html, size);
         if (problem) return fail(`${problem} Nichts geändert.`);
         await store.write(name, html);
-        return ok(`${edits.length} ${edits.length === 1 ? "Änderung" : "Änderungen"} geschrieben.`);
+        return measured(`${edits.length} ${edits.length === 1 ? "Änderung" : "Änderungen"} geschrieben.`);
       }
     }
   ];
