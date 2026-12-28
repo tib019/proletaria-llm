@@ -4,12 +4,12 @@ import { folderKey } from "@/client/desktop/instance";
 import { runProcess } from "@/runtime/tools/core/util";
 import { inspectPlan, listPlans, planDigest, type PlanOverview, type PlanSummary } from "@/core/plan/overview";
 import { proposeAgent, proposeFirm, type Ask } from "./ask";
-import { orderPlan } from "./order";
+import { orderPlan, roomPlan } from "./order";
 import { diffFirmPlan, parseFirmPlan, type FirmDiff, type FirmPlan, type Room } from "./plan";
 import type { StartWorker, Worker } from "./process";
 import { ProjectSetups, type ProjectSetup } from "./projects";
 import type { WorkerEvent, WorkOrder } from "./protocol";
-import { JobQueue, type Job, type PlanRef, type PlanStand } from "./queue";
+import { inPlan, JobQueue, nextStand, type Job, type PlanRef, type PlanStand } from "./queue";
 import { missingStaff, roleDescription } from "./roles";
 import { Staff, summarize, type Agent, type NewAgent, type RecordSummary } from "./staff";
 import { acceptWorkspace, createWorkspace, discardWorkspace, saveDiff, saveWorkspace, workspaceDiff } from "./workspace";
@@ -341,7 +341,10 @@ export class Firma {
   private async work(job: Job): Promise<void> {
     const started = Date.now();
     const problems: string[] = [];
-    let attempt = 0;
+    /** Höchster Versuch je Aufgabe */
+    const attempts = new Map<string, number>();
+    const planned = inPlan(job);
+    let stand = job.stand;
     /** Hat der Ablauf überhaupt begonnen? Sonst gehört der Lauf nicht in die Akte */
     let begun = false;
     let end: Extract<WorkerEvent, { type: "ende" }> | undefined;
@@ -364,12 +367,17 @@ export class Firma {
           if (event.type === "ende") end = event;
           if (event.type === "notizen") updates = updates.then(() => this.staff.setNotes(person.id, event.text)).catch(() => undefined);
           if (event.type !== "plan") return;
+          const next = planned && stand ? nextStand(stand, event.event) : stand;
+          if (next !== stand) {
+            stand = next;
+            updates = updates.then(() => this.queue.update(job.id, { stand: next })).then(() => this.deps.changed()).catch(() => undefined);
+          }
           // Der Ablauf beginnt erst, wenn das Einrichten geklappt hat
           if (event.event.type === "start") updates = updates.then(() => this.queue.update(job.id, { eingerichtet: true })).catch(() => undefined);
           if (event.event.type === "problem") problems.push(event.event.text.slice(0, 1000));
           if (event.event.type !== "phase") return;
           begun = true;
-          attempt = Math.max(attempt, event.event.attempt);
+          attempts.set(event.event.task, Math.max(attempts.get(event.event.task) ?? 0, event.event.attempt));
           const status = event.event.phase === "umsetzen" ? "arbeitet" as const : "prueft" as const;
           updates = updates.then(() => this.queue.setStatus(job.id, status)).then(() => this.deps.changed()).catch(() => undefined);
         });
@@ -387,9 +395,10 @@ export class Firma {
     const { outcome, report } = end;
     if (agent && begun) {
       const ergebnis = outcome === "done" ? "bestanden" as const : outcome === "failed" ? "gescheitert" as const : "angehalten" as const;
-      await this.staff.record(agent.id, { auftrag: job.id, ergebnis, nachbesserungen: attempt, dauerMs: Date.now() - started, einwaende: problems, at: Date.now() }).catch(() => undefined);
+      await this.staff.record(agent.id, { auftrag: job.id, ergebnis, nachbesserungen: [...attempts.values()].reduce((sum, n) => sum + n, 0), dauerMs: Date.now() - started, einwaende: problems, at: Date.now() }).catch(() => undefined);
     }
-    await this.queue.update(job.id, { status: outcome === "done" ? "zur_abnahme" : outcome === "failed" ? "gescheitert" : "angehalten", bericht: report });
+    const finished = planned && outcome === "done" && job.plan && stand ? { plan: { ...job.plan, fertig: true }, stand: { erledigt: stand.gesamt, gesamt: stand.gesamt } } : {};
+    await this.queue.update(job.id, { status: outcome === "done" ? "zur_abnahme" : outcome === "failed" ? "gescheitert" : "angehalten", bericht: report, ...finished });
     // Erst jetzt ist der Lauf nicht mehr aktiv: Ein Klick bis hierher darf die nächste Runde nicht treffen
     this.halted.delete(job.id);
     this.deps.changed();
@@ -410,7 +419,8 @@ export class Firma {
     const folder = this.folder(job.id);
     await mkdir(folder, { recursive: true });
     const plan = join(folder, `runde-${job.runde}.md`);
-    await writeFile(plan, orderPlan({ id: job.id, runde: job.runde, auftrag: job.auftrag, hinweis: job.hinweis, pruefen: setup.pruefen }));
+    const auftrag = job.plan ? `Nachbessern am fertigen Plan „${job.plan.titel}“.\nAlle Aufgaben sind umgesetzt, ändere nur, was die Rückmeldung verlangt.` : job.auftrag;
+    await writeFile(plan, inPlan(job) ? roomPlan(await readFile(join(folder, "plan.md"), "utf8"), setup.pruefen) : orderPlan({ id: job.id, runde: job.runde, auftrag, hinweis: job.hinweis, pruefen: setup.pruefen }));
     const notizen = await this.staff.notes(agent.id);
     const introduce = ({ name, beschreibung }: Agent) => `Du heißt ${name}. ${beschreibung}`;
     const order: WorkOrder = {

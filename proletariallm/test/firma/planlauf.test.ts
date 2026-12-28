@@ -7,7 +7,12 @@ import { inPlan, nextStand } from "@/core/firma/queue";
 import { setAside } from "@/core/firma/workspace";
 import { parsePlan } from "@/core/plan/parse";
 import { tempDir } from "../helpers";
+import { Firma } from "@/core/firma/firma";
+import type { WorkerEvent } from "@/core/firma/protocol";
+import type { PlanEvent } from "@/core/plan/events";
+import { planDigest } from "@/core/plan/overview";
 import { git, project } from "./model";
+import { office } from "./office";
 
 const F = "```";
 const PLAN = `# Regeln
@@ -64,4 +69,68 @@ test("Der Stand zählt mit, auch nach einer Unterbrechung", () => {
   expect(nextStand(stand, { type: "done", task: "T02", commit: "abc", at: 4 }).erledigt).toBe(2);
   const plan = { datei: "p.md", titel: "P", digest: "x" };
   expect([inPlan({}), inPlan({ plan }), inPlan({ plan: { ...plan, fertig: true } })]).toEqual([false, true, false]);
+});
+
+/** Ein Büro, dessen Raum „eins“ gerade den Plan bekommen hat. */
+async function planned() {
+  const o = await office();
+  await writeFile(join(o.folders[0], "plan.md"), PLAN);
+  const { id } = await o.firma.assignPlan("eins", "plan.md", planDigest(PLAN));
+  return { ...o, id, first: await o.run(1) };
+}
+type Run = { emit(event: WorkerEvent): void };
+const tell = (run: Run, ...events: PlanEvent[]) => { for (const event of events) run.emit({ type: "plan", event }); };
+const start = (...ids: string[]): PlanEvent => ({ type: "start", file: "plan.md", tasks: ids.map((id) => ({ id, title: id })), at: 1 });
+const phase = (task: string, attempt = 0): PlanEvent => ({ type: "phase", task, phase: "umsetzen", attempt, at: 1 });
+const done = (task: string): PlanEvent => ({ type: "done", task, commit: "abc", at: 1 });
+const lastCommits = (dir: string) => Bun.spawnSync(["git", "-C", dir, "log", "--format=%s"]).stdout.toString();
+
+test("Ein Plan läuft Aufgabe für Aufgabe und wird als Ganzes abgenommen", async () => {
+  const { firma, folders, id, first, commit, wait } = await planned();
+  expect(parsePlan(first.plan).tasks.map((task) => task.id)).toEqual(["T01", "T02"]);
+  tell(first, start("T01", "T02"), phase("T01"), phase("T01", 2), done("T01"), phase("T02", 1));
+  await commit(first.order, "eins\n", "eins.txt");
+  await Bun.sleep(100);
+  expect((await firma.view()).auftraege[0].stand).toEqual({ erledigt: 1, gesamt: 2, aufgabe: "T02" });
+  await commit(first.order, "zwei\n", "zwei.txt");
+  tell(first, done("T02"));
+  first.end("done");
+  const job = await wait(id, "zur_abnahme");
+  expect(job.stand).toEqual({ erledigt: 2, gesamt: 2 });
+  expect(job.plan?.fertig).toBe(true);
+  expect((await firma.view()).agenten[0].akte.nachbesserungen).toBe(3);
+  await firma.accept(id);
+  expect(existsSync(join(folders[0], "eins.txt")) && existsSync(join(folders[0], "zwei.txt"))).toBe(true);
+});
+
+test("Nach dem Neustart geht es mit demselben Plan im selben Workspace weiter", async () => {
+  const { firma, deps, id, first, commit, run, wait } = await planned();
+  tell(first, start("T01", "T02"), phase("T01"), done("T01"), phase("T02"));
+  await commit(first.order, "eins\n", "eins.txt");
+  firma.stop(id);
+  await wait(id, "angehalten");
+  const again = new Firma(deps);
+  await again.load();
+  await again.resume(id);
+  const second = await run(2);
+  expect(second.order.plan).toBe(first.order.plan);
+  expect(second.order.workspace).toBe(first.order.workspace);
+  expect(lastCommits(second.order.workspace)).toContain("Arbeit");
+  second.end("stopped");
+  await again.close();
+});
+
+test("Ein bestandener Plan kommt als eine Aufgabe zurück", async () => {
+  const { firma, id, first, commit, run, wait } = await planned();
+  await commit(first.order);
+  tell(first, start("T01", "T02"), phase("T01"));
+  first.end("done");
+  await wait(id, "zur_abnahme");
+  await firma.sendBack(id, "Mach die Schrift größer.");
+  const second = await run(2);
+  expect(parsePlan(second.plan).tasks.map((task) => task.id)).toEqual(["A1"]);
+  expect(second.plan).toContain("Mach die Schrift größer.");
+  tell(second, start("A1"), phase("A1"));
+  second.end("done");
+  expect((await wait(id, "zur_abnahme")).stand).toEqual({ erledigt: 2, gesamt: 2 });
 });
