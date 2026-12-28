@@ -3,12 +3,15 @@ import { startUiServer } from "@/client/web/server";
 import { closeRuntime, openRuntime } from "@/core/app/lifecycle";
 import type { AppRuntime } from "@/core/app/runtime";
 import { chooseStart, FolderSwitch, keepClaims, openFirst, untilClosed } from "./app";
+import { openFirma } from "./firma";
 import { AlreadyOpen, type Claim } from "./instance";
 import { askTrust, ensureOllama, isLocalOllama, knownProjects, openWindow, pickFolder, rememberedFolder, rememberFolder, showError } from "./system";
 import { ensureTrust, UntrustedFolder } from "@/core/app/trust";
 
 /** Startet Modellserver, Agent und Fenster zusammen und beendet sich mit dem letzten Fenster. */
 export async function runDesktop(args: string[]): Promise<void> {
+  // Bevor ein Projekt seine Umgebungswerte setzt: So beginnt später jeder Auftrag der Firma
+  const env = { ...process.env };
   const claims = new Map<AppRuntime, Claim>();
   const claimFolder = keepClaims();
   let address: string | undefined;
@@ -46,6 +49,7 @@ export async function runDesktop(args: string[]): Promise<void> {
   const ui = startOnFreePort((port) => startUiServer(app, { port, onWindows: windows.count }));
   address = ui.url;
   await claims.get(runtime)?.publish(address);
+  await openFirma(app, { env, address, claim: claimFolder });
 
   const opened = await openWindow(address);
   const { providerId, providerSettings } = runtime.appStore.getState().config;

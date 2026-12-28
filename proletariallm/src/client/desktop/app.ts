@@ -3,7 +3,9 @@ import { resolve } from "node:path";
 import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
 import type { AppRuntime } from "@/core/app/runtime";
 import type { StoredImage } from "@/core/images";
+import { complete } from "@/core/app/complete";
 import { createUiHub } from "@/client/web";
+import type { FirmaDesk } from "@/client/web/firma";
 import type { ExtensionBackend, UiBackend } from "@/client/web/server";
 import type { ClientMessage, IssueList, ProjectSummary, SessionSummary, UiEvent, UiInfo, UiState } from "@/client/web/state";
 import { currentBranch } from "@/core/context/git";
@@ -89,6 +91,7 @@ export class FolderSwitch implements UiBackend {
   private readonly listeners = new Set<(event: UiEvent) => void>();
   private picking = false;
   private switching = false;
+  private office: { desk?: FirmaDesk; hinweis?: string } = {};
 
   constructor(private runtime: AppRuntime, private readonly deps: FolderDeps) {
     this.hub = createUiHub(runtime, deps.extensions);
@@ -110,7 +113,14 @@ export class FolderSwitch implements UiBackend {
     const others = ((await this.deps.projects?.()) ?? []).filter((folder) => folderKey(folder) !== folderKey(here));
     return [...(await this.hub.projects()), ...(await Promise.all(others.map(async (folder) => ({ folder, branch: await currentBranch(folder), sessions: await listSessions(folder) }))))];
   }
-  async info(): Promise<UiInfo> { return { ...(await this.hub.info()), folders: true }; }
+  async info(): Promise<UiInfo> { return { ...(await this.hub.info()), folders: true, firma: { hinweis: this.office.hinweis } }; }
+
+  /** Die Firma steht über den Projekten: Ein Ordnerwechsel lässt sie unberührt. */
+  get firma(): FirmaDesk | undefined { return this.office.desk; }
+  useFirma(office: { desk?: FirmaDesk; hinweis?: string }): void { this.office = office; }
+  /** Ist das Modell frei? */
+  get idle(): boolean { return !this.switching && !this.hub.busy; }
+  ask(system: string, prompt: string): Promise<string> { return complete(this.runtime, system, prompt); }
   image(id: string): Promise<StoredImage | undefined> { return this.hub.image(id); }
   plans(): Promise<PlanSummary[]> { return this.hub.plans(); }
   plan(file: string): Promise<PlanOverview> { return this.hub.plan(file); }
@@ -169,6 +179,7 @@ export class FolderSwitch implements UiBackend {
 
   /** Hält laufende Arbeit an und wartet kurz, damit nichts halb geschrieben zurückbleibt. */
   async close(): Promise<void> {
+    await this.office.desk?.close();
     // Sonst bliebe die gerade entstehende Laufzeit offen
     for (let i = 0; i < 300 && this.switching; i += 1) await Bun.sleep(100);
     await this.hub.handle({ type: "stop" });

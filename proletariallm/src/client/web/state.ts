@@ -248,6 +248,8 @@ export interface UiInfo {
   installed?: InstalledExtension[];
   /** Der Ordner hat ein Repo auf GitHub */
   github?: boolean;
+  /** Bereich Firma, nur im Programm. hinweis: warum er gerade nicht geht */
+  firma?: { hinweis?: string };
   /** Der Projektordner lässt sich im Fenster wechseln */
   folders?: boolean;
   /** Kann das Modell Bilder sehen? Fehlt, wenn der Server es nicht verrät */

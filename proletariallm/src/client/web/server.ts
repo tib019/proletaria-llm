@@ -5,6 +5,8 @@ import type { StoredImage } from "@/core/images";
 import { MAX_FILE_BYTES } from "./attachments";
 import { AntiKiError, isAntiKiView, type AntiKiView } from "./anti-ki";
 import type { DesignDesk } from "./design";
+import type { FirmaDesk } from "./firma";
+import type { FirmaMessage } from "./firma-state";
 import type { ClientMessage, ExtensionPreview, InstalledExtension, IssueList, ProjectSummary, SessionSummary, UiEvent, UiInfo, UiState } from "./state";
 
 export interface UploadedFile { path: string; bytes: Uint8Array }
@@ -32,6 +34,8 @@ export interface UiBackend {
   plan(file: string): Promise<PlanOverview>;
   antiKi(view: AntiKiView, params: URLSearchParams): Promise<unknown>;
   readonly design: Pick<DesignDesk, "list" | "preview" | "export" | "style">;
+  /** nur im Programm */
+  readonly firma?: Pick<FirmaDesk, "snapshot" | "subscribe" | "handle" | "diff">;
 }
 
 const MIN_WIDTH = 320;
@@ -107,6 +111,7 @@ async function servePost(backend: UiBackend, url: URL, request: Request, wait: (
 }
 
 interface SocketData { unsubscribe?: () => void }
+const isFirma = (message: ClientMessage | FirmaMessage): message is FirmaMessage => message.type.startsWith("firma_");
 
 /** Wer hier hereinkommt, kann Befehle auf dem Rechner ausführen lassen: nur dieser Rechner, nur mit Schlüssel, nie von fremden Seiten aus. */
 export function startUiServer(backend: UiBackend, options: { port?: number; key?: string; onWindows?: (count: number) => void } = {}) {
@@ -157,6 +162,10 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
         try { return Response.json(await backend.plan(url.searchParams.get("file") ?? "")); }
         catch (error) { return new Response(error instanceof Error ? error.message : String(error), { status: 404 }); }
       }
+      if (request.method === "GET" && url.pathname === "/api/firma/diff" && backend.firma) {
+        try { return Response.json({ diff: await backend.firma.diff(url.searchParams.get("id") ?? "") }); }
+        catch (error) { return rejected(error instanceof Error ? error.message : String(error), 404); }
+      }
       const design = request.method === "GET" && url.pathname.startsWith("/api/design") && await serveDesign(backend.design, url.pathname, url.searchParams);
       if (design) return design;
       const view = /^\/api\/anti-ki\/([a-z]+)$/.exec(url.pathname)?.[1];
@@ -174,13 +183,21 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
       open(socket) {
         options.onWindows?.(windows += 1);
         socket.send(JSON.stringify({ type: "reset", state: backend.snapshot() }));
-        socket.data.unsubscribe = backend.subscribe((event) => socket.send(JSON.stringify(event)));
+        const send = (event: unknown) => { socket.send(JSON.stringify(event)); };
+        const leave = [backend.subscribe(send)];
+        if (backend.firma) { send({ type: "firma", state: backend.firma.snapshot() }); leave.push(backend.firma.subscribe(send)); }
+        socket.data.unsubscribe = () => { for (const end of leave) end(); };
       },
       async message(socket, raw) {
-        let message: ClientMessage | undefined;
-        try { message = JSON.parse(String(raw)) as ClientMessage; await backend.handle(message); }
-        catch (error) {
+        let message: ClientMessage | FirmaMessage | undefined;
+        try {
+          message = JSON.parse(String(raw)) as ClientMessage | FirmaMessage;
+          if (!isFirma(message)) await backend.handle(message);
+          else if (backend.firma) await backend.firma.handle(message);
+          else throw new Error("Die Firma ist hier nicht offen.");
+        } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
+          if (message && isFirma(message)) { socket.send(JSON.stringify({ type: "firma_refused", message: reason, request: message })); return; }
           if (message?.type.startsWith("design_")) {
             socket.send(JSON.stringify({ type: "design_refused", message: reason, ...(message.type === "design_send" ? { text: message.text, images: message.images } : {}) }));
             return;
