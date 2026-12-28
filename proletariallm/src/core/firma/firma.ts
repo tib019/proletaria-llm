@@ -1,13 +1,15 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { folderKey } from "@/client/desktop/instance";
 import { runProcess } from "@/runtime/tools/core/util";
+import { inspectPlan, listPlans, planDigest, type PlanOverview, type PlanSummary } from "@/core/plan/overview";
 import { proposeAgent, proposeFirm, type Ask } from "./ask";
 import { orderPlan } from "./order";
 import { diffFirmPlan, parseFirmPlan, type FirmDiff, type FirmPlan, type Room } from "./plan";
 import type { StartWorker, Worker } from "./process";
 import { ProjectSetups, type ProjectSetup } from "./projects";
 import type { WorkerEvent, WorkOrder } from "./protocol";
-import { JobQueue, type Job } from "./queue";
+import { JobQueue, type Job, type PlanRef, type PlanStand } from "./queue";
 import { missingStaff, roleDescription } from "./roles";
 import { Staff, summarize, type Agent, type NewAgent, type RecordSummary } from "./staff";
 import { acceptWorkspace, createWorkspace, discardWorkspace, saveDiff, saveWorkspace, workspaceDiff } from "./workspace";
@@ -151,6 +153,18 @@ export class Firma {
     this.deps.changed();
   }
 
+  // --- Pläne
+
+  async plans(projekt: string): Promise<PlanSummary[]> {
+    if (!this.plan?.raeume.some((room) => room.projekt && folderKey(room.projekt) === folderKey(projekt))) throw new Error("Dieses Projekt gehört zu keinem Raum.");
+    return listPlans(projekt);
+  }
+
+  async planOverview(projekt: string, datei: string): Promise<PlanOverview> {
+    if (!this.plan?.raeume.some((room) => room.projekt && folderKey(room.projekt) === folderKey(projekt))) throw new Error("Dieses Projekt gehört zu keinem Raum.");
+    return inspectPlan(projekt, datei);
+  }
+
   // --- Leute
 
   async search(satz: string): Promise<void> {
@@ -191,6 +205,15 @@ export class Firma {
 
   /** an: Kennung einer Person oder eines Raums. Beim Raum bekommt ihn, wer am wenigsten zu tun hat. */
   async assign(an: string, auftrag: string): Promise<Job> {
+    const agent = await this.pick(an);
+    const job = await this.queue.add({ raum: agent.raum, agent: agent.id, auftrag });
+    this.deps.changed();
+    this.kick();
+    return job;
+  }
+
+  /** Wählt die Person und fragt nach Vertrauen; der gemeinsame Teil von assign und assignPlan. */
+  private async pick(an: string): Promise<Agent> {
     const staff = await this.staff.list();
     const load = (agent: Agent) => this.open().filter((job) => job.agent === agent.id).length;
     // Tester prüfen, sie bekommen Aufträge nur persönlich
@@ -204,7 +227,25 @@ export class Firma {
     const still = (await this.staff.list()).some((a) => a.id === agent.id && a.raum === agent.raum);
     if (this.staffing) throw new Error("Am Team wird gerade etwas geändert. Warte, bis das fertig ist.");
     if (!still || this.room(agent.raum)?.projekt !== projekt) throw new Error(`${agent.name} ist nicht mehr in diesem Raum. Gib den Auftrag noch einmal.`);
-    const job = await this.queue.add({ raum: agent.raum, agent: agent.id, auftrag });
+    return agent;
+  }
+
+  /** Ein fertiger Plan wird zu einem Auftrag, der dort Aufgabe für Aufgabe durchläuft. */
+  async assignPlan(an: string, datei: string, digest: string): Promise<Job> {
+    const agent = await this.pick(an);
+    const projekt = this.room(agent.raum)?.projekt!;
+    const overview = await inspectPlan(projekt, datei);
+    const markdown = await readFile(join(projekt, overview.file), "utf8");
+    if (planDigest(markdown) !== digest) throw new Error("Der Plan hat sich geändert, seit du ihn angesehen hast. Sieh ihn dir noch einmal an.");
+    const stand: PlanStand = { erledigt: overview.tasks.filter((t) => t.committed).length, gesamt: overview.tasks.length };
+    if (stand.erledigt === stand.gesamt) throw new Error("In diesem Plan ist nichts mehr offen.");
+    const same = this.open().find((job) => job.plan && job.plan.datei === overview.file && this.room(job.raum)?.projekt && folderKey(this.room(job.raum)!.projekt!) === folderKey(projekt));
+    if (same) throw new Error(`Dieser Plan liegt schon bei ${(await this.staff.list()).find((a) => a.id === same.agent)?.name ?? "jemandem"}.`);
+    const id = crypto.randomUUID().slice(0, 8);
+    // Erst die Kopie, dann der Auftrag: Sonst könnte ein kick() dazwischen einen Auftrag ohne Datei starten
+    await mkdir(this.folder(id), { recursive: true });
+    await writeFile(join(this.folder(id), "plan.md"), markdown);
+    const job = await this.queue.add({ raum: agent.raum, agent: agent.id, auftrag: `Plan: ${overview.title}`, id, plan: { datei: overview.file, titel: overview.title, digest }, stand });
     this.deps.changed();
     this.kick();
     return job;

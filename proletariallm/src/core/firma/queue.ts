@@ -3,9 +3,11 @@ import { dirname } from "node:path";
 import type { Workspace } from "./workspace";
 
 export type JobStatus = "wartet" | "arbeitet" | "prueft" | "braucht_dich" | "zur_abnahme" | "gescheitert" | "angehalten" | "fertig";
-export interface NewJob { raum: string; agent: string; auftrag: string }
+export interface PlanRef { datei: string; titel: string; /** angesehene Fassung */ digest: string; /** alle Aufgaben bestanden */ fertig?: boolean }
+export interface PlanStand { erledigt: number; gesamt: number; aufgabe?: string }
+export interface NewJob { raum: string; agent: string; auftrag: string; id?: string; plan?: PlanRef; stand?: PlanStand }
 /** runde: steigt, wenn die Arbeit zurückgeht. hinweis: was der Agent dabei wissen muss. bericht: Ergebnis der letzten Runde */
-export interface JobDetails { status: JobStatus; agent: string; runde: number; workspace?: Workspace; /** Einrichtungsbefehl ist durchgelaufen */ eingerichtet?: boolean; hinweis?: string; bericht?: string }
+export interface JobDetails { status: JobStatus; agent: string; runde: number; workspace?: Workspace; /** Einrichtungsbefehl ist durchgelaufen */ eingerichtet?: boolean; hinweis?: string; bericht?: string; plan?: PlanRef; stand?: PlanStand }
 export interface Job extends NewJob, JobDetails { id: string; createdAt: number }
 
 const ACTIVE: ReadonlySet<JobStatus> = new Set(["arbeitet", "prueft", "braucht_dich"]);
@@ -30,7 +32,7 @@ export class JobQueue {
   add(job: NewJob): Promise<Job> {
     return this.change((jobs) => {
       if (!job.auftrag.trim()) throw new Error("Der Auftrag ist leer.");
-      const added: Job = { ...job, id: crypto.randomUUID().slice(0, 8), status: "wartet", runde: 1, createdAt: Date.now() };
+      const added: Job = { ...job, id: job.id ?? crypto.randomUUID().slice(0, 8), status: "wartet", runde: 1, createdAt: Date.now() };
       jobs.push(added);
       return added;
     });
