@@ -14,15 +14,12 @@ export const roleDescription = (rolle: string): string =>
 /** Die fehlenden Stellen je Raum und Rolle, mit freien Namen und passender Beschreibung. */
 export function missingStaff(plan: FirmPlan, staff: Agent[]): NewAgent[] {
   const used = new Set(staff.map((a) => a.name.toLowerCase()));
-  const free = NAMES.filter((n) => !used.has(n.toLowerCase()));
-  let extra = 0;
+  // Sind alle Namen vergeben, geht es mit Jette 2, Hein 2 und so weiter
   const nextName = (): string => {
-    if (extra < free.length) return free[extra++];
-    // Alle Namen sind vergeben: Jette 2, Hein 2, … dann Jette 3, …
-    const basis = NAMES[(extra - free.length) % NAMES.length];
-    const runde = Math.floor((extra - free.length) / NAMES.length) + 2;
-    extra++;
-    return `${basis} ${runde}`;
+    for (let runde = 1; ; runde++) {
+      const name = NAMES.map((n) => (runde > 1 ? `${n} ${runde}` : n)).find((n) => !used.has(n.toLowerCase()));
+      if (name) { used.add(name.toLowerCase()); return name; }
+    }
   };
   const people: NewAgent[] = [];
   for (const room of plan.raeume) {

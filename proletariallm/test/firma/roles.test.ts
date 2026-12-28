@@ -18,3 +18,8 @@ test("wer zu viel ist, wird nicht angetastet", () => {
   const crowd = ["1", "2", "3"].map((n) => ({ id: n, name: n, rolle: "tester", raum: "stuur", beschreibung: "x" }));
   expect(missingStaff({ ...plan, raeume: [plan.raeume[0]] }, crowd).map((p) => p.rolle)).toEqual(["entwickler", "entwickler"]);
 });
+test("auch ein Name mit Nummer wird nicht doppelt vergeben", () => {
+  const all = missingStaff({ ...plan, raeume: [{ ...plan.raeume[1], stellen: [{ rolle: "segler", anzahl: 20 }] }] }, []).map((p, i) => ({ ...p, id: String(i) }));
+  const more = missingStaff({ ...plan, raeume: [plan.raeume[0]] }, all).map((p) => p.name);
+  expect(new Set([...all.map((p) => p.name), ...more]).size).toBe(23);
+});
