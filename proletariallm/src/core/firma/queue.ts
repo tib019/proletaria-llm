@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { PlanEvent } from "@/core/plan/events";
 import type { Workspace } from "./workspace";
 
 export type JobStatus = "wartet" | "arbeitet" | "prueft" | "braucht_dich" | "zur_abnahme" | "gescheitert" | "angehalten" | "fertig";
@@ -108,4 +109,15 @@ function find(jobs: Job[], id: string): Job {
   const job = jobs.find((j) => j.id === id);
   if (!job) throw new Error(`Auftrag nicht gefunden: ${id}`);
   return job;
+}
+
+/** Arbeitet der Auftrag noch die Aufgaben eines Plans ab? */
+export const inPlan = (job: Pick<Job, "plan">): boolean => Boolean(job.plan && !job.plan.fertig);
+
+/** Der Stand nach einem Ereignis. „start“ nennt nur die Aufgaben, die noch offen sind. */
+export function nextStand(stand: PlanStand, event: PlanEvent): PlanStand {
+  if (event.type === "start") return { ...stand, erledigt: stand.gesamt - event.tasks.length };
+  if (event.type === "phase") return { ...stand, aufgabe: event.task };
+  if (event.type === "done") return { ...stand, erledigt: stand.erledigt + 1 };
+  return stand;
 }
