@@ -166,3 +166,47 @@ test("Der Hinweis fällt weg, sobald seine Aufgabe bestanden ist", async () => {
   await firma.resume(id);
   expect((await run(3)).order.umsetzer).not.toContain("Nimm die kurze Form.");
 });
+
+test("Zurückgeben mit korrigiertem Plan: nur in der angesehenen Fassung", async () => {
+  const { firma, root, folders, id, first, run, wait } = await planned();
+  tell(first, start("T01", "T02"), phase("T01"), done("T01"), phase("T02"));
+  first.end("failed", "Plan falsch");
+  await wait(id, "gescheitert");
+  const fixed = `${PLAN}\n# T03 – Dritte Aufgabe\nNoch etwas.\n\n${F}bash\ngit add c.txt\ngit commit -m "feat: Drei"\n${F}\n`;
+  await writeFile(join(folders[0], "plan.md"), fixed);
+  await expect(firma.sendBack(id, "", "0".repeat(64))).rejects.toThrow("geändert, seit du ihn angesehen hast");
+  expect((await firma.view()).auftraege[0].status).toBe("gescheitert");
+  expect(await readFile(join(root, "auftraege", id, "plan.md"), "utf8")).toBe(PLAN);
+  await firma.sendBack(id, "", planDigest(fixed));
+  expect((await run(2)).plan).toBe(fixed);
+  const job = (await firma.view()).auftraege[0];
+  expect(job.stand?.gesamt).toBe(3);
+  expect(job.plan?.digest).toBe(planDigest(fixed));
+});
+
+test("Bei einem Konflikt geht von einem Plan nichts verloren", async () => {
+  const { firma, folders, id, first, commit, wait } = await planned();
+  await commit(first.order, "vom Agenten\n", "a.txt");
+  tell(first, start("T01", "T02"), phase("T01"));
+  first.end("done");
+  await wait(id, "zur_abnahme");
+  await writeFile(join(folders[0], "a.txt"), "von Hand\n");
+  await git(folders[0], "commit", "-am", "Von Hand");
+  await expect(firma.accept(id)).rejects.toThrow("Sie bleibt im Branch firma/");
+  const [job] = (await firma.view()).auftraege;
+  expect(job.status).toBe("zur_abnahme");
+  expect(existsSync(first.order.workspace)).toBe(true);
+  await git(folders[0], "merge", "-X", "theirs", "--no-edit", job.workspace!.branch);
+  await firma.accept(id);
+  expect((await firma.view()).auftraege[0].status).toBe("fertig");
+});
+
+test("Ein Doppelklick übergibt den Plan nur einmal", async () => {
+  const { firma, folders, state } = await office();
+  state.free = false;
+  await writeFile(join(folders[0], "plan.md"), PLAN);
+  const give = () => firma.assignPlan("eins", "plan.md", planDigest(PLAN));
+  const results = await Promise.allSettled([give(), give()]);
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  expect((await firma.view()).auftraege).toHaveLength(1);
+});

@@ -77,6 +77,8 @@ export class Firma {
   private readonly running = new Set<Promise<void>>();
   /** Aufträge, an denen gerade ein Klick arbeitet */
   private readonly locked = new Set<string>();
+  /** Pläne, die gerade übergeben werden: Ein Doppelklick gibt keinen zweimal */
+  private readonly assigning = new Set<string>();
   /** Angehalten, bevor es einen Prozess gab */
   private readonly halted = new Set<string>();
 
@@ -234,21 +236,34 @@ export class Firma {
   async assignPlan(an: string, datei: string, digest: string): Promise<Job> {
     const agent = await this.pick(an);
     const projekt = this.room(agent.raum)?.projekt!;
-    const overview = await inspectPlan(projekt, datei);
-    const markdown = await readFile(join(projekt, overview.file), "utf8");
-    if (planDigest(markdown) !== digest) throw new Error("Der Plan hat sich geändert, seit du ihn angesehen hast. Sieh ihn dir noch einmal an.");
-    const stand: PlanStand = { erledigt: overview.tasks.filter((t) => t.committed).length, gesamt: overview.tasks.length };
-    if (stand.erledigt === stand.gesamt) throw new Error("In diesem Plan ist nichts mehr offen.");
-    const same = this.open().find((job) => job.plan && job.plan.datei === overview.file && this.room(job.raum)?.projekt && folderKey(this.room(job.raum)!.projekt!) === folderKey(projekt));
-    if (same) throw new Error(`Dieser Plan liegt schon bei ${(await this.staff.list()).find((a) => a.id === same.agent)?.name ?? "jemandem"}.`);
+    const { markdown, plan, stand } = await this.readPlan(projekt, datei, digest);
+    const staff = await this.staff.list();
+    if (this.staffing || !staff.some((a) => a.id === agent.id && a.raum === agent.raum)) throw new Error("Am Team hat sich gerade etwas geändert. Gib den Plan noch einmal.");
+    const key = `${folderKey(projekt)}|${plan.datei}`;
+    if (this.assigning.has(key)) throw new Error("Dieser Plan wird gerade übergeben.");
+    const same = this.open().find((job) => job.plan?.datei === plan.datei && folderKey(this.room(job.raum)?.projekt ?? "") === folderKey(projekt));
+    if (same) throw new Error(`Dieser Plan liegt schon bei ${staff.find((a) => a.id === same.agent)?.name ?? "jemandem"}.`);
+    this.assigning.add(key);
     const id = crypto.randomUUID().slice(0, 8);
     // Erst die Kopie, dann der Auftrag: Sonst könnte ein kick() dazwischen einen Auftrag ohne Datei starten
-    await mkdir(this.folder(id), { recursive: true });
-    await writeFile(join(this.folder(id), "plan.md"), markdown);
-    const job = await this.queue.add({ raum: agent.raum, agent: agent.id, auftrag: `Plan: ${overview.title}`, id, plan: { datei: overview.file, titel: overview.title, digest }, stand });
-    this.deps.changed();
-    this.kick();
-    return job;
+    try {
+      await mkdir(this.folder(id), { recursive: true });
+      await writeFile(join(this.folder(id), "plan.md"), markdown);
+      const job = await this.queue.add({ raum: agent.raum, agent: agent.id, auftrag: `Plan: ${plan.titel}`, id, plan, stand });
+      this.deps.changed();
+      this.kick();
+      return job;
+    } finally { this.assigning.delete(key); }
+  }
+
+  /** Liest einen Plan genau in der Fassung, die der Nutzer gesehen hat. */
+  private async readPlan(projekt: string, datei: string, digest: string): Promise<{ markdown: string; plan: PlanRef; stand: PlanStand }> {
+    const { file, title, tasks } = await inspectPlan(projekt, datei);
+    const markdown = await readFile(join(projekt, file), "utf8");
+    if (planDigest(markdown) !== digest) throw new Error("Der Plan hat sich geändert, seit du ihn angesehen hast. Sieh ihn dir noch einmal an.");
+    const stand: PlanStand = { erledigt: tasks.filter((t) => t.committed).length, gesamt: tasks.length };
+    if (stand.erledigt === stand.gesamt) throw new Error("In diesem Plan ist nichts mehr offen.");
+    return { markdown, plan: { datei: file, titel: title, digest }, stand };
   }
 
   stop(id: string): void {
@@ -267,11 +282,14 @@ export class Firma {
 
   async moveToFront(id: string): Promise<void> { await this.queue.moveToFront(id); this.deps.changed(); }
 
-  /** Zurück an den Agenten, mit einem Hinweis, was fehlt. */
-  async sendBack(id: string, text: string): Promise<void> {
+  /** Zurück an den Agenten, mit einem Hinweis, was fehlt. digest: korrigierte Fassung des Plans übernehmen */
+  async sendBack(id: string, text: string, digest?: string): Promise<void> {
     await this.exclusive(id, async (job) => {
       if (!["zur_abnahme", "gescheitert", "angehalten"].includes(job.status)) throw new Error("Dieser Auftrag lässt sich gerade nicht zurückgeben.");
       if (job.status === "zur_abnahme" && !text.trim()) throw new Error("Schreib dazu, was anders werden soll.");
+      const projekt = this.room(job.raum)?.projekt;
+      // Zuerst lesen: Passt die Fassung nicht, bleibt alles beim Alten
+      const fresh = digest && projekt && job.plan && inPlan(job) ? await this.readPlan(projekt, job.plan.datei, digest) : undefined;
       if (job.workspace && inPlan(job)) await setAside(job.workspace, join(this.folder(id), `runde-${job.runde}.diff`));
       else if (job.workspace) await saveWorkspace(job.workspace, `Zwischenstand ${id}.${job.runde}`);
       const why = job.status === "gescheitert" ? `${FAILURE}${job.bericht ?? ""}`.slice(0, MAX_HINT / 2) : "";
@@ -279,8 +297,10 @@ export class Firma {
       const previous = job.hinweis ?? "";
       const before = text.trim() || (why ? previous.split(FAILURE)[0].trim() : previous);
       const hinweis = [before.slice(0, MAX_HINT - why.length - 2), why].filter(Boolean).join("\n\n");
-      const plan = job.plan && { ...job.plan, zurueck: job.stand?.aufgabe };
-      await this.queue.update(id, { status: "wartet", runde: job.runde + 1, hinweis, ...(plan ? { plan } : {}) });
+      const plan = job.plan && { ...job.plan, ...fresh?.plan, zurueck: job.stand?.aufgabe };
+      const stand = fresh && job.stand ? { ...job.stand, gesamt: fresh.stand.gesamt } : job.stand;
+      if (fresh) await writeFile(join(this.folder(id), "plan.md"), fresh.markdown);
+      await this.queue.update(id, { status: "wartet", runde: job.runde + 1, hinweis, ...(plan ? { plan, stand } : {}) });
     });
     this.kick();
   }
@@ -295,6 +315,8 @@ export class Firma {
         return;
       }
       if (result.reason !== "konflikt") throw new Error(REASONS[result.reason]);
+      // In einem Plan stecken Stunden, den fängt niemand wegen eines Konflikts von vorn an
+      if (job.plan) throw new Error(`Das Projekt hat sich inzwischen geändert, und die Arbeit passt nicht mehr dazu. Sie bleibt im Branch ${job.workspace.branch}. Führe ihn selbst zusammen und nimm danach ab, oder verwirf den Auftrag.`);
       // Neu ansetzen auf dem heutigen Stand; die alte Arbeit bleibt als Datei und als Vorlage
       const diff = await workspaceDiff(job.workspace);
       await saveDiff(job.workspace, join(this.folder(id), `runde-${job.runde}.diff`));
