@@ -344,7 +344,9 @@ export async function createAppRuntime(
     const result = await reported(run, () => engine.runTurn({ prompt: job.prompt }));
     // Als Fehler melden: der Plan bleibt dann unterbrochen stehen, statt Halbfertiges zu prüfen
     if (result.stoppedBy === "aborted") throw new Error("Vom Nutzer angehalten.");
-    if (job.role === "umsetzer") {
+    // Der Plan kann in einem anderen Repo arbeiten als dem Startordner: Dessen Einstellung zählt auch
+    if (job.role === "umsetzer" && (result.stoppedBy !== "end" || (await loadSettings(job.repo)).collectTraces === false)) traces?.drop(job.taskId);
+    else if (job.role === "umsetzer") {
       const { messages, context } = planSession.getState();
       traces?.hold({ taskId: job.taskId, repo: job.repo, model: appStore.getState().config.model, system: PLAN_SYSTEM_PROMPTS.umsetzer, tools, messages, compacted: Boolean(context.lastCompactedAt) });
     }

@@ -1,9 +1,10 @@
-import { mkdir } from "node:fs/promises";
+import { lstat, mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { runProcess } from "@/runtime/tools/core/util";
 
 export interface Workspace { repo: string; path: string; branch: string; target: string }
-export type MergeResult = { ok: true } | { ok: false; reason: "offene_aenderungen" | "anderer_branch" | "konflikt" };
+/** `uebrig`: gemergt, aber der Ordner ließ sich nicht löschen, z. B. weil dort noch ein Prozess läuft. */
+export type MergeResult = { ok: true; uebrig?: string } | { ok: false; reason: "offene_aenderungen" | "anderer_branch" | "datei_im_weg" | "konflikt" };
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const r = await runProcess("git", ["-C", cwd, ...args], { timeoutMs: 120_000 });
@@ -23,21 +24,62 @@ export async function createWorkspace(options: { repo: string; root: string; age
   return { repo, path, branch, target };
 }
 
+const branchOf = (dir: string) => git(dir, "symbolic-ref", "--short", "HEAD").catch(() => "");
+
+/** Git überschreibt ignorierte Dateien beim Merge ohne Rückfrage, z. B. eine .env. */
+async function untrackedInTheWay(ws: Workspace): Promise<boolean> {
+  const list = async (...args: string[]) => (await git(ws.repo, ...args)).split("\0").filter(Boolean);
+  const ignoreCase = (await git(ws.repo, "config", "--get", "core.ignorecase").catch(() => "")) === "true";
+  const fold = (path: string) => (ignoreCase ? path.toLowerCase() : path);
+  const parents = (path: string) => path.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/"));
+  // Ganz unversionierte Ordner nennt git nur einmal, mit / am Ende: node_modules/
+  const own = (await list("ls-files", "-z", "--others", "--directory", "--no-empty-directory")).map(fold);
+  const files = new Set(own.filter((p) => !p.endsWith("/")));
+  const folders = new Set(own.filter((p) => p.endsWith("/")).map((p) => p.slice(0, -1)));
+  const above = new Set(own.flatMap((p) => parents(p.replace(/\/$/, ""))));
+  for (const path of await list("diff", "-z", "--no-renames", "--name-only", "--diff-filter=d", `HEAD...${ws.branch}`)) {
+    const key = fold(path);
+    if (files.has(key) || folders.has(key) || above.has(key) || parents(key).some((p) => files.has(p))) return true;
+    if (!parents(key).some((p) => folders.has(p))) continue;
+    // In einem unversionierten Ordner entscheidet, was dort wirklich liegt
+    for (const step of [...parents(path), path]) {
+      const found = await lstat(join(ws.repo, step)).catch(() => undefined);
+      if (!found) break;
+      if (step === path || !found.isDirectory()) return true;
+    }
+  }
+  return false;
+}
+
+const merging = async (repo: string) => (await git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").catch(() => "")) !== "";
+
 export async function acceptWorkspace(ws: Workspace): Promise<MergeResult> {
-  if (await git(ws.path, "status", "--porcelain")) return { ok: false, reason: "offene_aenderungen" };
+  // Sonst würde der falsche Stand gemergt und die eigentliche Arbeit danach gelöscht
+  if ((await branchOf(ws.path)) !== ws.branch) return { ok: false, reason: "anderer_branch" };
+  if (await git(ws.path, "status", "--porcelain", "--untracked-files=normal")) return { ok: false, reason: "offene_aenderungen" };
   if (await git(ws.repo, "status", "--porcelain", "--untracked-files=no")) return { ok: false, reason: "offene_aenderungen" };
-  if ((await git(ws.repo, "symbolic-ref", "--short", "HEAD").catch(() => "")) !== ws.target) return { ok: false, reason: "anderer_branch" };
+  // Ein offener Merge des Nutzers kann bei leerem Status bestehen; er gehört nicht uns
+  if (await merging(ws.repo)) return { ok: false, reason: "offene_aenderungen" };
+  if ((await branchOf(ws.repo)) !== ws.target) return { ok: false, reason: "anderer_branch" };
+  if (await untrackedInTheWay(ws)) return { ok: false, reason: "datei_im_weg" };
   try { await git(ws.repo, "merge", "--no-ff", "--no-edit", ws.branch); }
   catch (error) {
-    if (!(await git(ws.repo, "ls-files", "--unmerged"))) throw error;
-    await git(ws.repo, "merge", "--abort");
+    const conflict = await git(ws.repo, "ls-files", "--unmerged");
+    // Auch ein Hook kann den Merge auf halbem Weg stoppen
+    if (await merging(ws.repo)) await git(ws.repo, "merge", "--abort");
+    if (!conflict) throw error;
     return { ok: false, reason: "konflikt" };
   }
-  await discardWorkspace(ws);
+  // Gemergt ist gemergt: Ein gesperrter Ordner macht die Abnahme nicht ungültig
+  try { await discardWorkspace(ws); } catch { return { ok: true, uebrig: ws.path }; }
   return { ok: true };
 }
 
+/** Lässt sich wiederholen, falls beim ersten Mal noch etwas gesperrt war. */
 export async function discardWorkspace(ws: Workspace): Promise<void> {
-  await git(ws.repo, "worktree", "remove", "--force", ws.path);
-  await git(ws.repo, "branch", "-D", ws.branch);
+  // Zweimal --force: auch gesperrte Worktrees. Scheitert git, räumt rm den Rest weg oder meldet, was klemmt
+  await git(ws.repo, "worktree", "remove", "--force", "--force", ws.path).catch(() => undefined);
+  await rm(ws.path, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+  await git(ws.repo, "worktree", "prune");
+  if (await git(ws.repo, "branch", "--list", ws.branch)) await git(ws.repo, "branch", "-D", ws.branch);
 }

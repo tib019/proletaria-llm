@@ -12,7 +12,16 @@ export interface TrainingMessage {
 }
 
 /** Zugangsdaten gehören nicht ins Training: Das Modell könnte sie später wörtlich ausgeben. */
-const SECRETS = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[\w-]{20,}|gh[pousr]_\w{30,}|github_pat_\w{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[\w-]{10,}|hf_[A-Za-z]{30,})/;
+const SECRETS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/,
+  /(?<![A-Za-z0-9])(?:sk-[\w-]{20,}|gh[pousr]_\w{30,}|github_pat_\w{30,}|A[KS]IA[0-9A-Z]{16}|xox[abprs]-[\w-]{10,}|xapp-[\w-]{20,}|hf_[A-Za-z0-9]{30,}|AIza[\w-]{35}|GOCSPX-[\w-]{20,}|ya29\.[\w-]{20,}|(?:sk|rk)_(?:live|test)_\w{20,}|whsec_\w{20,}|npm_\w{36}|glpat-[\w-]{20,}|sb_secret_[\w-]{20,}|eyJ[\w-]{8,}\.eyJ[\w-]+\.[\w-]{10,})/,
+  /hooks\.slack\.com\/services\/[\w/]{20,}/,
+  // Adresse mit Passwort, Zuweisung im Code, Zeile in einer .env – Platzhalter wie $NAME oder <hier> zählen nicht
+  /:\/\/[^\s/:@?#"'`]+:[^\s/@?#"'`$<{]+@/,
+  /(?:password|passwd|passwort)["']?\s*[:=]\s*["'][^"'\s$<{]{8,}["']/i,
+  /(?:secret|token|api[_-]?key)["']?\s*[:=]\s*["'](?=[^"']*\d)[^"'\s$<{]{8,}["']/i,
+  /(?:PASSWORD|SECRET|TOKEN|API_KEY|ACCESS_KEY)=(?!process\.env|import\.meta|os\.|\d+(?:\s|$))[^\s$"'<{]{8,}/
+];
 
 export function toTrainingMessages(system: string, messages: RuntimeMessage[]): TrainingMessage[] {
   const visible = messages.filter((m) => m.metadata?.visibility !== "hidden_from_model");
@@ -32,17 +41,24 @@ export class TraceCollector {
 
   hold(trace: TraceInput): void { this.open.set(trace.taskId, trace); }
 
+  drop(taskId: string): void { this.open.delete(taskId); }
+
   passed(taskId: string, commit: string): void {
     const trace = this.open.get(taskId);
     this.open.delete(taskId);
     if (!trace) return;
-    const line = JSON.stringify({
-      messages: toTrainingMessages(trace.system, trace.messages),
-      tools: trace.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema ?? { type: "object", properties: {} } } })),
-      meta: { task: taskId, repo: trace.repo, commit, model: trace.model, compacted: trace.compacted, at: new Date().toISOString() }
-    });
-    if (SECRETS.test(line)) { this.notice(`${taskId}: Verlauf nicht fürs Training gespeichert, er enthält Zugangsdaten.`); return; }
     try {
+      let secret = false;
+      const line = JSON.stringify({
+        messages: toTrainingMessages(trace.system, trace.messages),
+        tools: trace.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema ?? { type: "object", properties: {} } } })),
+        meta: { task: taskId, repo: trace.repo, commit, model: trace.model, compacted: trace.compacted, at: new Date().toISOString() }
+      }, (_key, value: unknown) => {
+        // Den echten Text prüfen: In der fertigen Zeile stünde vor einem Schlüssel am Zeilenanfang das „n“ aus „\\n“
+        if (typeof value === "string" && SECRETS.some((pattern) => pattern.test(value))) secret = true;
+        return value;
+      });
+      if (secret) { this.notice(`${taskId}: Verlauf nicht fürs Training gespeichert, er enthält Zugangsdaten.`); return; }
       mkdirSync(dirname(this.file), { recursive: true });
       appendFileSync(this.file, `${line}\n`);
     } catch (error) {

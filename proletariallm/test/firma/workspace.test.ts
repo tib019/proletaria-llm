@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { acceptWorkspace, createWorkspace, discardWorkspace } from "@/core/firma/workspace";
 import { runProcess } from "@/runtime/tools/core/util";
@@ -55,4 +56,99 @@ test("zwei Agenten im selben Projekt, einer wird verworfen", async () => {
 test("Kennung kann den Ordner nicht verlassen", async () => {
   const { repo, root } = await setup();
   await expect(createWorkspace({ repo, root, agent: "../x", job: "j1" })).rejects.toThrow("Ungültige Kennung");
+});
+async function ready() {
+  const { repo, root } = await setup();
+  const ws = await createWorkspace({ repo, root, agent: "jette", job: "j1" });
+  return { repo, ws };
+}
+test("nicht committete Arbeit im Workspace verhindert die Abnahme", async () => {
+  const { repo, ws } = await ready();
+  await git(repo, "config", "status.showUntrackedFiles", "no");
+  await writeFile(join(ws.path, "neu.txt"), "offen\n");
+  expect(await acceptWorkspace(ws)).toEqual({ ok: false, reason: "offene_aenderungen" });
+  expect(existsSync(join(ws.path, "neu.txt"))).toBe(true);
+});
+test("ignorierte Datei im Projekt wird nicht überschrieben", async () => {
+  for (const name of [".env", ".env/innen.txt"]) {
+    const { repo, ws } = await ready();
+    await writeFile(join(repo, ".git", "info", "exclude"), ".env\n");
+    await writeFile(join(repo, ".env"), "von Tobi\n");
+    if (name.includes("/")) await mkdir(join(ws.path, ".env"));
+    await writeFile(join(ws.path, name), "vom Agenten\n"); await git(ws.path, "add", "-f", name); await git(ws.path, "commit", "-m", "env");
+    expect(await acceptWorkspace(ws)).toEqual({ ok: false, reason: "datei_im_weg" });
+    expect(await readFile(join(repo, ".env"), "utf8")).toBe("von Tobi\n");
+  }
+});
+test("Workspace nicht auf seinem Branch: nichts geht verloren", async () => {
+  const { ws } = await ready();
+  await git(ws.path, "checkout", "--detach"); await commit(ws.path, "zwei\n");
+  expect(await acceptWorkspace(ws)).toEqual({ ok: false, reason: "anderer_branch" });
+  expect(await readFile(join(ws.path, "a.txt"), "utf8")).toBe("zwei\n");
+});
+test("Hook lehnt den Merge ab: Projekt bleibt sauber", async () => {
+  const { repo, ws } = await ready();
+  await commit(ws.path, "zwei\n");
+  await writeFile(join(repo, ".git", "hooks", "commit-msg"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  await expect(acceptWorkspace(ws)).rejects.toThrow("git merge");
+  expect(await git(repo, "status", "--porcelain")).toBe("");
+  expect(await readFile(join(repo, "a.txt"), "utf8")).toBe("eins\n");
+  expect(existsSync(join(repo, ".git", "MERGE_HEAD"))).toBe(false);
+});
+test.if(process.platform === "win32")("gesperrter Ordner: gemergt ist gemergt, Aufräumen lässt sich wiederholen", async () => {
+  const { repo, ws } = await ready();
+  await commit(ws.path, "zwei\n");
+  const blocker = Bun.spawn([process.execPath, "-e", "console.log('da'); setTimeout(() => {}, 60000)"], { cwd: ws.path, stdout: "pipe" });
+  await blocker.stdout.getReader().read();
+  try {
+    expect(await acceptWorkspace(ws)).toEqual({ ok: true, uebrig: ws.path });
+    expect(await readFile(join(repo, "a.txt"), "utf8")).toBe("zwei\n");
+  } finally { blocker.kill(); await blocker.exited; }
+  await discardWorkspace(ws);
+  expect(existsSync(ws.path)).toBe(false);
+  expect(await git(repo, "branch", "--list", "firma/*")).toBe("");
+}, 30_000);
+test("Aufräumen folgt keiner Verknüpfung nach draußen", async () => {
+  const { ws } = await ready();
+  const outside = await tempDir(); await writeFile(join(outside, "wichtig.txt"), "bleibt");
+  await symlink(outside, join(ws.path, "node_modules"), "junction");
+  // Git kennt den Workspace nicht mehr: der eigene Löschweg greift
+  await rm(join(ws.path, ".git"));
+  await discardWorkspace(ws);
+  expect(existsSync(ws.path)).toBe(false);
+  expect(await readFile(join(outside, "wichtig.txt"), "utf8")).toBe("bleibt");
+});
+test("ignorierte Datei in einem Ordner, den der Agent durch eine Datei ersetzt", async () => {
+  const { repo, root } = await setup();
+  await mkdir(join(repo, "d")); await writeFile(join(repo, "d", "x"), "x"); await git(repo, "add", "d/x"); await git(repo, "commit", "-m", "d");
+  await writeFile(join(repo, ".git", "info", "exclude"), "geheim.env\n"); await writeFile(join(repo, "d", "geheim.env"), "von Tobi");
+  const ws = await createWorkspace({ repo, root, agent: "jette", job: "j1" });
+  await rm(join(ws.path, "d"), { recursive: true }); await writeFile(join(ws.path, "d"), "jetzt Datei"); await git(ws.path, "add", "-A"); await git(ws.path, "commit", "-m", "d ist Datei");
+  expect(await acceptWorkspace(ws)).toEqual({ ok: false, reason: "datei_im_weg" });
+  expect(await readFile(join(repo, "d", "geheim.env"), "utf8")).toBe("von Tobi");
+});
+test("neue Datei in einem ignorierten Ordner stört nur, wenn es sie dort schon gibt", async () => {
+  for (const mine of ["andere.txt", "neu.txt"]) {
+    const { repo, ws } = await ready();
+    await writeFile(join(repo, ".git", "info", "exclude"), "out/\n");
+    await mkdir(join(repo, "out")); await writeFile(join(repo, "out", mine), "von Tobi");
+    await mkdir(join(ws.path, "out")); await writeFile(join(ws.path, "out", "neu.txt"), "Agent"); await git(ws.path, "add", "-f", "out/neu.txt"); await git(ws.path, "commit", "-m", "neu");
+    expect(await acceptWorkspace(ws)).toEqual(mine === "neu.txt" ? { ok: false, reason: "datei_im_weg" } : { ok: true });
+    expect(await readFile(join(repo, "out", mine), "utf8")).toBe("von Tobi");
+  }
+});
+test("offener Merge des Nutzers wird nicht abgebrochen", async () => {
+  const { repo, ws } = await ready();
+  await commit(ws.path, "zwei\n");
+  await git(repo, "checkout", "-b", "andere"); await commit(repo, "drei\n"); await git(repo, "checkout", "main");
+  await git(repo, "merge", "-s", "ours", "--no-commit", "--no-ff", "andere");
+  expect(existsSync(join(repo, ".git", "MERGE_HEAD"))).toBe(true);
+  expect(await acceptWorkspace(ws)).toEqual({ ok: false, reason: "offene_aenderungen" });
+  expect(existsSync(join(repo, ".git", "MERGE_HEAD"))).toBe(true);
+});
+test("nur Groß- und Kleinschreibung geändert ist kein Hindernis", async () => {
+  const { repo, ws } = await ready();
+  await git(ws.path, "mv", "a.txt", "A.txt"); await git(ws.path, "commit", "-m", "umbenannt");
+  expect(await acceptWorkspace(ws)).toEqual({ ok: true });
+  expect(await git(repo, "ls-files")).toBe("A.txt");
 });

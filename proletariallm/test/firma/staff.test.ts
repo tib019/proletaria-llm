@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appendFile } from "node:fs/promises";
+import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Staff, summarize, type RecordEntry } from "@/core/firma/staff";
 import { tempDir } from "../helpers";
@@ -32,6 +32,8 @@ test("halbe letzte Zeile der Akte stört nicht", async () => {
   await staff.record(id, entry("bestanden"));
   await appendFile(join(root, "agenten", id, "akte.jsonl"), '{"auftrag":');
   expect(await staff.records(id)).toHaveLength(1);
+  await staff.record(id, entry("gescheitert"));
+  expect((await staff.records(id)).map((e) => e.ergebnis)).toEqual(["bestanden", "gescheitert"]);
 });
 test("Kennung kann den Ordner nicht verlassen", async () => {
   const staff = new Staff(await tempDir());
@@ -41,4 +43,10 @@ test("Quote erst ab fünf Aufträgen, Angehaltenes zählt nicht", () => {
   const four = [entry("bestanden", 2), entry("bestanden"), entry("bestanden"), entry("gescheitert", 2)];
   expect(summarize([...four, entry("angehalten")])).toEqual({ auftraege: 4, quote: null, nachbesserungen: 4 });
   expect(summarize([...four, entry("bestanden")]).quote).toBe(0.8);
+});
+test("kaputter Agent verdeckt die anderen nicht", async () => {
+  const root = await tempDir(); const staff = new Staff(root); const hired = await staff.hire(person); await staff.hire({ ...person, name: "Hein" });
+  await mkdir(join(root, "agenten", "0123abcd")); await writeFile(join(root, "agenten", "0123abcd", "agent.json"), "{}");
+  const names = (await staff.list()).map((a) => a.name);
+  expect(names).toEqual(["Hein", hired.name]);
 });

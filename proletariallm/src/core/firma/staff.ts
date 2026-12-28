@@ -32,7 +32,7 @@ export class Staff {
     const agents = await Promise.all(ids.map(async (id) => {
       try { return JSON.parse(await readFile(join(this.dir(id), "agent.json"), "utf8")) as Agent; } catch { return undefined; }
     }));
-    return agents.filter((a): a is Agent => a !== undefined).sort((a, b) => a.name.localeCompare(b.name, "de"));
+    return agents.filter((a): a is Agent => typeof a?.id === "string" && typeof a.name === "string").sort((a, b) => a.name.localeCompare(b.name, "de"));
   }
 
   async fire(id: string): Promise<void> {
@@ -48,7 +48,8 @@ export class Staff {
   }
 
   async record(id: string, entry: RecordEntry): Promise<void> {
-    await appendFile(join(this.dir(id), "akte.jsonl"), `${JSON.stringify(entry)}\n`);
+    // Neue Zeile zuerst: Nach einem Absturz klebt der Eintrag sonst an der halben Zeile davor
+    await appendFile(join(this.dir(id), "akte.jsonl"), `\n${JSON.stringify(entry)}\n`);
   }
 
   async records(id: string): Promise<RecordEntry[]> {

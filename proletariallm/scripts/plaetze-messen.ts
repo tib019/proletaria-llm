@@ -12,7 +12,9 @@ async function ask(n: number): Promise<Run> {
   });
   if (!response.ok) throw new Error(`Server antwortet mit ${response.status}: ${(await response.text()).slice(0, 300)}`);
   const body = (await response.json()) as { usage?: { completion_tokens?: number } };
-  return { tokens: body.usage?.completion_tokens ?? 0, ms: Date.now() - started };
+  const tokens = body.usage?.completion_tokens;
+  if (!tokens) throw new Error("Der Server meldet keine Token-Zahl (usage.completion_tokens), so lässt sich nichts messen.");
+  return { tokens, ms: Date.now() - started };
 }
 
 await ask(0);

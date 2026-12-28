@@ -81,7 +81,9 @@ export function mergeSettings(base: ProletariaSettings, next: ProletariaSettings
     mcpServers: { ...(base.mcpServers ?? {}), ...(next.mcpServers ?? {}) },
     env: { ...(base.env ?? {}), ...(next.env ?? {}) },
     enabledPlugins: { ...(base.enabledPlugins ?? {}), ...(next.enabledPlugins ?? {}) },
-    guard: { ...(base.guard ?? {}), ...(next.guard ?? {}) }
+    guard: { ...(base.guard ?? {}), ...(next.guard ?? {}) },
+    // Einmal abgeschaltet bleibt abgeschaltet: Ein Projekt darf das Sammeln nicht gegen den Nutzer einschalten
+    collectTraces: [base.collectTraces, next.collectTraces].some((v) => v !== undefined && v !== true) ? false : next.collectTraces ?? base.collectTraces
   };
 }
 

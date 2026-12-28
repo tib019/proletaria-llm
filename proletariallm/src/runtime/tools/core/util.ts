@@ -65,8 +65,11 @@ export function runProcess(
         }, options.timeoutMs)
       : undefined;
 
-    child.stdout.on("data", (chunk) => (stdout += chunk.toString()));
-    child.stderr.on("data", (chunk) => (stderr += chunk.toString()));
+    // Sonst zerfallen Umlaute, die auf der Grenze zweier Blöcke liegen
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => (stdout += chunk));
+    child.stderr.on("data", (chunk: string) => (stderr += chunk));
     child.on("error", (error) => {
       if (timer) clearTimeout(timer);
       resolvePromise({ stdout, stderr: stderr + error.message, code: 127, timedOut });

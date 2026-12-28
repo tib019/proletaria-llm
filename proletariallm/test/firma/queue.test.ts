@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { JobQueue } from "@/core/firma/queue";
 import { tempDir } from "../helpers";
 
@@ -42,4 +43,22 @@ test("vorziehen", async () => {
   await expect(queue.moveToFront(b.id)).rejects.toThrow("Nur wartende");
   await expect(queue.setStatus("fehlt", "fertig")).rejects.toThrow("nicht gefunden");
   expect(queue.list().map((j) => j.id)).toEqual([b.id, a.id]);
+});
+test("Schreibfehler: nichts bleibt halb geändert", async () => {
+  const { queue, file } = await open();
+  const a = await queue.add(job("a"));
+  await rm(dirname(file), { recursive: true }); await writeFile(dirname(file), "im Weg");
+  await expect(queue.next()).rejects.toThrow();
+  await expect(queue.add(job("b"))).rejects.toThrow();
+  const both = await Promise.allSettled([queue.setStatus(a.id, "prueft"), queue.setStatus(a.id, "fertig"), queue.moveToFront(a.id)]);
+  expect(both.map((r) => r.status)).toEqual(["rejected", "rejected", "rejected"]);
+  expect(queue.list()).toEqual([a]);
+  await rm(dirname(file));
+  expect((await queue.next())?.id).toBe(a.id);
+});
+test("kaputte Datei nennt ihren Pfad", async () => {
+  for (const text of ["", "{}"]) {
+    const file = join(await tempDir(), "firma", "auftraege.json"); await mkdir(dirname(file)); await writeFile(file, text);
+    await expect(new JobQueue(file).load()).rejects.toThrow("auftraege.json");
+  }
 });

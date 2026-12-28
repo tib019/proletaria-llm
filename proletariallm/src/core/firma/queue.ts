@@ -9,65 +9,82 @@ const ACTIVE: ReadonlySet<JobStatus> = new Set(["arbeitet", "prueft", "braucht_d
 
 export class JobQueue {
   private jobs: Job[] = [];
-  private saving: Promise<void> = Promise.resolve();
+  private last: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly file: string, public slots = 1) {}
 
   async load(): Promise<void> {
     const raw = await readFile(this.file, "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return "[]"; throw error; });
+    let saved: unknown;
+    try { saved = JSON.parse(raw); } catch { /* gleich gemeldet */ }
+    if (!Array.isArray(saved)) throw new Error(`Aufträge nicht lesbar: ${this.file}`);
     // Nach einem Neustart läuft nichts mehr: nicht von selbst weitermachen
-    this.jobs = (JSON.parse(raw) as Job[]).map((job) => (ACTIVE.has(job.status) ? { ...job, status: "angehalten" } : job));
+    this.jobs = (saved as Job[]).map((job) => (ACTIVE.has(job.status) ? { ...job, status: "angehalten" } : job));
   }
 
   list(): Job[] { return this.jobs.map((job) => ({ ...job })); }
 
-  async add(job: NewJob): Promise<Job> {
-    if (!job.auftrag.trim()) throw new Error("Der Auftrag ist leer.");
-    const added: Job = { ...job, id: crypto.randomUUID().slice(0, 8), status: "wartet", createdAt: Date.now() };
-    this.jobs.push(added);
-    await this.save();
-    return { ...added };
+  add(job: NewJob): Promise<Job> {
+    return this.change((jobs) => {
+      if (!job.auftrag.trim()) throw new Error("Der Auftrag ist leer.");
+      const added: Job = { ...job, id: crypto.randomUUID().slice(0, 8), status: "wartet", createdAt: Date.now() };
+      jobs.push(added);
+      return added;
+    });
   }
 
-  async next(): Promise<Job | undefined> {
-    const active = this.jobs.filter((job) => ACTIVE.has(job.status));
-    if (active.length >= this.slots) return undefined;
-    const busy = new Set(active.map((job) => job.agent));
-    const job = this.jobs.find((j) => j.status === "wartet" && !busy.has(j.agent));
-    if (!job) return undefined;
-    job.status = "arbeitet";
-    await this.save();
-    return { ...job };
+  next(): Promise<Job | undefined> {
+    return this.change((jobs) => {
+      const active = jobs.filter((job) => ACTIVE.has(job.status));
+      if (active.length >= this.slots) return undefined;
+      const busy = new Set(active.map((job) => job.agent));
+      const job = jobs.find((j) => j.status === "wartet" && !busy.has(j.agent));
+      if (job) job.status = "arbeitet";
+      return job;
+    });
   }
 
   async setStatus(id: string, status: JobStatus): Promise<void> {
-    this.find(id).status = status;
-    await this.save();
+    await this.change((jobs) => {
+      const job = find(jobs, id);
+      job.status = status;
+      return job;
+    });
   }
 
   async moveToFront(id: string): Promise<void> {
-    const job = this.find(id);
-    if (job.status !== "wartet") throw new Error("Nur wartende Aufträge lassen sich vorziehen.");
-    this.jobs = [job, ...this.jobs.filter((j) => j !== job)];
-    await this.save();
+    await this.change((jobs) => {
+      const job = find(jobs, id);
+      if (job.status !== "wartet") throw new Error("Nur wartende Aufträge lassen sich vorziehen.");
+      jobs.splice(jobs.indexOf(job), 1);
+      jobs.unshift(job);
+      return job;
+    });
   }
 
-  private find(id: string): Job {
-    const job = this.jobs.find((j) => j.id === id);
-    if (!job) throw new Error(`Auftrag nicht gefunden: ${id}`);
-    return job;
-  }
-
-  /** Nacheinander schreiben, erst daneben, dann umbenennen: ein Absturz hinterlässt keine halbe Datei. */
-  private save(): Promise<void> {
-    const text = JSON.stringify(this.jobs, null, 2);
-    const write = async () => {
+  /**
+   * Änderungen laufen nacheinander auf einer Kopie und gelten erst, wenn sie gespeichert sind.
+   * So vergeben zwei Abfragen nie denselben Platz, und ein Schreibfehler lässt alles beim Alten.
+   */
+  private change<T extends Job | undefined>(edit: (jobs: Job[]) => T): Promise<T> {
+    const done = this.last.then(async () => {
+      const jobs = this.list();
+      const job = edit(jobs);
+      if (!job) return job;
       await mkdir(dirname(this.file), { recursive: true });
-      await writeFile(`${this.file}.tmp`, text);
+      // Erst daneben, dann umbenennen: ein Absturz hinterlässt keine halbe Datei
+      await writeFile(`${this.file}.tmp`, JSON.stringify(jobs, null, 2));
       await rename(`${this.file}.tmp`, this.file);
-    };
-    const done = this.saving.then(write);
-    this.saving = done.catch(() => undefined);
+      this.jobs = jobs;
+      return { ...job };
+    });
+    this.last = done.catch(() => undefined);
     return done;
   }
+}
+
+function find(jobs: Job[], id: string): Job {
+  const job = jobs.find((j) => j.id === id);
+  if (!job) throw new Error(`Auftrag nicht gefunden: ${id}`);
+  return job;
 }

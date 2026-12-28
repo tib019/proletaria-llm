@@ -9,6 +9,6 @@ export function throughput(runs: Run[], wallMs: number): number {
 export function recommendSlots(results: Array<{ slots: number; tps: number }>): number {
   const sorted = [...results].sort((a, b) => a.slots - b.slots);
   let best = sorted[0];
-  for (const r of sorted.slice(1)) if (r.tps >= best.tps * 1.2) best = r;
+  for (const r of sorted.slice(1)) if (r.tps > best.tps && r.tps >= best.tps * 1.2) best = r;
   return best?.slots ?? 1;
 }

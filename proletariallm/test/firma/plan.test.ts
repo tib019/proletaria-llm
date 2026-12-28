@@ -35,3 +35,12 @@ test("Unterschied zweier Baupläne", () => {
   const next: FirmPlan = { ...old, raeume: [{ ...old.raeume[0], name: "Stuur 2" }, { id: "web", name: "Web", art: "gemeinschaft", stellen: [] }] };
   expect(diffFirmPlan(old, next)).toEqual({ added: ["web"], removed: ["treff"], changed: ["stuur"] });
 });
+test("Objekte statt Text ergeben Meldungen, keinen Absturz", () => {
+  const bad = { toString: 1 };
+  const errors = errorsOf({ ...valid(), stil: bad, raeume: [{ id: "a", art: bad, stellen: [{ rolle: "x", anzahl: bad }, { rolle: "y", anzahl: true }] }] });
+  expect(errors).toContain("stil unbekannt"); expect(errors).toContain("art unbekannt");
+  expect(errors.match(/anzahl muss/g)).toHaveLength(2);
+});
+test("stellen ohne Liste wird gemeldet", () => {
+  expect(errorsOf({ ...valid(), raeume: [{ id: "a", art: "gemeinschaft", stellen: { rolle: "x", anzahl: 2 } }] })).toContain("stellen muss eine Liste sein");
+});

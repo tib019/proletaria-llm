@@ -9,4 +9,5 @@ test("zweiter Platz erst ab 20 % mehr Durchsatz", () => {
   expect(recommendSlots([{ slots: 1, tps: 30 }, { slots: 2, tps: 33 }])).toBe(1);
   expect(recommendSlots([{ slots: 1, tps: 30 }, { slots: 2, tps: 45 }])).toBe(2);
   expect(recommendSlots([])).toBe(1);
+  expect(recommendSlots([{ slots: 1, tps: 0 }, { slots: 2, tps: 0 }])).toBe(1);
 });

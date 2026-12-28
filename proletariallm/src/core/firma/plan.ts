@@ -9,6 +9,8 @@ export interface FirmPlan { name: string; stil: (typeof STYLES)[number]; raeume:
 export interface FirmDiff { added: string[]; removed: string[]; changed: string[] }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+/** String() stürzt bei manchen Objekten ab, und das Modell liefert alles Mögliche. */
+const show = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v) ?? "fehlt");
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
 export function parseFirmPlan(raw: unknown, projects: string[]): { plan?: FirmPlan; errors: string[] } {
@@ -17,7 +19,7 @@ export function parseFirmPlan(raw: unknown, projects: string[]): { plan?: FirmPl
   const name = text(raw.name);
   if (!name) errors.push("name fehlt.");
   const stil = STYLES.find((s) => s === raw.stil);
-  if (!stil) errors.push(`stil unbekannt: ${String(raw.stil)}. Erlaubt: ${STYLES.join(", ")}.`);
+  if (!stil) errors.push(`stil unbekannt: ${show(raw.stil)}. Erlaubt: ${STYLES.join(", ")}.`);
   const list = Array.isArray(raw.raeume) ? raw.raeume : [];
   if (list.length === 0) errors.push("raeume ist leer.");
   if (list.length > MAX_ROOMS) errors.push(`Höchstens ${MAX_ROOMS} Räume.`);
@@ -30,13 +32,14 @@ export function parseFirmPlan(raw: unknown, projects: string[]): { plan?: FirmPl
     if (seen.has(id)) errors.push(`${at}: id doppelt.`);
     seen.add(id);
     const art = ROOM_KINDS.find((k) => k === room.art);
-    if (!art) errors.push(`${at}: art unbekannt: ${String(room.art)}.`);
+    if (!art) errors.push(`${at}: art unbekannt: ${show(room.art)}.`);
     const projekt = text(room.projekt) || undefined;
     if (art === "workspace" && !projekt) errors.push(`${at}: projekt fehlt.`);
     if (projekt && !projects.includes(projekt)) errors.push(`${at}: Projekt nicht bekannt: ${projekt}.`);
+    if (room.stellen !== undefined && !Array.isArray(room.stellen)) errors.push(`${at}: stellen muss eine Liste sein.`);
     const stellen = (Array.isArray(room.stellen) ? room.stellen : []).map((p: unknown): Position => {
       const rolle = isObject(p) ? text(p.rolle) : "";
-      const anzahl = isObject(p) ? Number(p.anzahl) : NaN;
+      const anzahl = isObject(p) && typeof p.anzahl === "number" ? p.anzahl : NaN;
       if (!rolle) errors.push(`${at}: rolle fehlt.`);
       if (!Number.isInteger(anzahl) || anzahl < 1 || anzahl > MAX_PER_ROLE) errors.push(`${at}: anzahl muss zwischen 1 und ${MAX_PER_ROLE} liegen.`);
       return { rolle, anzahl };
