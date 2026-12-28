@@ -12,7 +12,7 @@ import type { WorkerEvent, WorkOrder } from "./protocol";
 import { inPlan, JobQueue, nextStand, type Job, type PlanRef, type PlanStand } from "./queue";
 import { missingStaff, roleDescription } from "./roles";
 import { Staff, summarize, type Agent, type NewAgent, type RecordSummary } from "./staff";
-import { acceptWorkspace, createWorkspace, discardWorkspace, saveDiff, saveWorkspace, workspaceDiff } from "./workspace";
+import { acceptWorkspace, createWorkspace, discardWorkspace, saveDiff, saveWorkspace, setAside, workspaceDiff } from "./workspace";
 
 /** Was mit den Leuten eines wegfallenden Raums geschieht: Kennung eines anderen Raums oder „entlassen“ */
 export type Moves = Record<string, string>;
@@ -272,13 +272,15 @@ export class Firma {
     await this.exclusive(id, async (job) => {
       if (!["zur_abnahme", "gescheitert", "angehalten"].includes(job.status)) throw new Error("Dieser Auftrag lässt sich gerade nicht zurückgeben.");
       if (job.status === "zur_abnahme" && !text.trim()) throw new Error("Schreib dazu, was anders werden soll.");
-      if (job.workspace) await saveWorkspace(job.workspace, `Zwischenstand ${id}.${job.runde}`);
+      if (job.workspace && inPlan(job)) await setAside(job.workspace, join(this.folder(id), `runde-${job.runde}.diff`));
+      else if (job.workspace) await saveWorkspace(job.workspace, `Zwischenstand ${id}.${job.runde}`);
       const why = job.status === "gescheitert" ? `${FAILURE}${job.bericht ?? ""}`.slice(0, MAX_HINT / 2) : "";
       // Ohne neuen Text bleibt der bisherige Hinweis, nur ein alter Fehlergrund weicht dem neuen
       const previous = job.hinweis ?? "";
       const before = text.trim() || (why ? previous.split(FAILURE)[0].trim() : previous);
       const hinweis = [before.slice(0, MAX_HINT - why.length - 2), why].filter(Boolean).join("\n\n");
-      await this.queue.update(id, { status: "wartet", runde: job.runde + 1, hinweis });
+      const plan = job.plan && { ...job.plan, zurueck: job.stand?.aufgabe };
+      await this.queue.update(id, { status: "wartet", runde: job.runde + 1, hinweis, ...(plan ? { plan } : {}) });
     });
     this.kick();
   }
@@ -405,6 +407,17 @@ export class Firma {
     this.kick();
   }
 
+  /** Rückmeldung mitten im Plan. Der Plan bleibt unverändert, deshalb steht sie vor der Aufgabe. */
+  private async feedback(job: Job): Promise<{ umsetzer: string; pruefer: string }> {
+    // Ist die Aufgabe inzwischen bestanden, hat sich der Hinweis erledigt
+    if (!inPlan(job) || !job.hinweis || job.plan?.zurueck !== job.stand?.aufgabe) return { umsetzer: "", pruefer: "" };
+    const head = `Rückmeldung zu ${job.plan?.zurueck ?? "der nächsten Aufgabe"}, gilt nur für sie:\n`;
+    const own = job.hinweis.split(FAILURE)[0].trim();
+    const diff = await readFile(join(this.folder(job.id), `runde-${job.runde - 1}.diff`), "utf8").catch(() => "");
+    const umsetzer = [head + job.hinweis, diff && `So sah der letzte Versuch aus. Er wurde zurückgenommen:\n${diff}`].filter(Boolean).join("\n\n").slice(0, MAX_HINT);
+    return { umsetzer, pruefer: own && head + own };
+  }
+
   /** Legt Workspace, Plan und Auftragsdatei an. */
   private async prepare(job: Job, agent: Agent, projekt: string, tester?: Agent): Promise<string> {
     const setup = await this.setups.get(projekt);
@@ -423,10 +436,11 @@ export class Firma {
     await writeFile(plan, inPlan(job) ? roomPlan(await readFile(join(folder, "plan.md"), "utf8"), setup.pruefen) : orderPlan({ id: job.id, runde: job.runde, auftrag, hinweis: job.hinweis, pruefen: setup.pruefen }));
     const notizen = await this.staff.notes(agent.id);
     const introduce = ({ name, beschreibung }: Agent) => `Du heißt ${name}. ${beschreibung}`;
+    const back = await this.feedback(job);
     const order: WorkOrder = {
       projekt, workspace: workspace.path, plan, einrichten, notizen, home: this.deps.home,
-      umsetzer: [introduce(agent), notizen && `Deine Notizen aus früheren Aufträgen:\n${notizen}`].filter(Boolean).join("\n\n"),
-      pruefer: tester ? introduce(tester) : ""
+      umsetzer: [introduce(agent), notizen && `Deine Notizen aus früheren Aufträgen:\n${notizen}`, back.umsetzer].filter(Boolean).join("\n\n"),
+      pruefer: [tester ? introduce(tester) : "", back.pruefer].filter(Boolean).join("\n\n")
     };
     const file = join(folder, "auftrag.json");
     await writeFile(file, JSON.stringify(order, null, 2));

@@ -134,3 +134,35 @@ test("Ein bestandener Plan kommt als eine Aufgabe zurück", async () => {
   second.end("done");
   expect((await wait(id, "zur_abnahme")).stand).toEqual({ erledigt: 2, gesamt: 2 });
 });
+
+test("Zurückgeben mitten im Plan: Fertiges bleibt, Angefangenes beginnt sauber", async () => {
+  const { firma, root, id, first, commit, run, wait } = await planned();
+  tell(first, start("T01", "T02"), phase("T01"), done("T01"), phase("T02"));
+  await commit(first.order, "eins\n", "eins.txt");
+  await writeFile(join(first.order.workspace, "halb.txt"), "halbfertig\n");
+  first.end("failed", "Test rot");
+  await wait(id, "gescheitert");
+  await firma.sendBack(id, "Nimm die kurze Form.");
+  const { order } = await run(2);
+  expect(existsSync(join(order.workspace, "eins.txt"))).toBe(true);
+  expect(existsSync(join(order.workspace, "halb.txt"))).toBe(false);
+  expect(await readFile(join(root, "auftraege", id, "runde-1.diff"), "utf8")).toContain("+halbfertig");
+  for (const text of ["Rückmeldung zu T02", "Nimm die kurze Form.", "Test rot", "+halbfertig"]) expect(order.umsetzer).toContain(text);
+  expect(order.pruefer).toContain("Nimm die kurze Form.");
+  expect(order.pruefer).not.toContain("Test rot");
+  expect(order.pruefer).not.toContain("halbfertig");
+});
+
+test("Der Hinweis fällt weg, sobald seine Aufgabe bestanden ist", async () => {
+  const { firma, id, first, run, wait } = await planned();
+  tell(first, start("T01", "T02"), phase("T01"));
+  first.end("failed", "Test rot");
+  await wait(id, "gescheitert");
+  await firma.sendBack(id, "Nimm die kurze Form.");
+  const second = await run(2);
+  tell(second, start("T01", "T02"), phase("T01"), done("T01"), phase("T02"));
+  second.end("stopped");
+  await wait(id, "angehalten");
+  await firma.resume(id);
+  expect((await run(3)).order.umsetzer).not.toContain("Nimm die kurze Form.");
+});

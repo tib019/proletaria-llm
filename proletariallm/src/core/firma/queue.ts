@@ -4,7 +4,7 @@ import type { PlanEvent } from "@/core/plan/events";
 import type { Workspace } from "./workspace";
 
 export type JobStatus = "wartet" | "arbeitet" | "prueft" | "braucht_dich" | "zur_abnahme" | "gescheitert" | "angehalten" | "fertig";
-export interface PlanRef { datei: string; titel: string; /** angesehene Fassung */ digest: string; /** alle Aufgaben bestanden */ fertig?: boolean }
+export interface PlanRef { datei: string; titel: string; /** angesehene Fassung */ digest: string; /** alle Aufgaben bestanden */ fertig?: boolean; /** zu dieser Aufgabe gehört der Hinweis */ zurueck?: string }
 export interface PlanStand { erledigt: number; gesamt: number; aufgabe?: string }
 export interface NewJob { raum: string; agent: string; auftrag: string; id?: string; plan?: PlanRef; stand?: PlanStand }
 /** runde: steigt, wenn die Arbeit zurückgeht. hinweis: was der Agent dabei wissen muss. bericht: Ergebnis der letzten Runde */
