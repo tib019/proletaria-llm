@@ -120,3 +120,12 @@ async function discard(ws: Workspace): Promise<void> {
   await git(ws.repo, "worktree", "prune");
   if (await git(ws.repo, "branch", "--list", ws.branch)) await git(ws.repo, "branch", "-D", ws.branch);
 }
+
+/** Sichert als Datei, was nicht committet ist, und leert den Workspace. Committetes bleibt. */
+export async function setAside(ws: Pick<Workspace, "path">, file: string): Promise<void> {
+  await git(ws.path, "add", "-A");
+  // Beim zweiten Versuch ist nichts mehr offen: die gesicherte Datei nicht mit einer leeren überschreiben
+  if (!(await git(ws.path, "diff", "--cached", "--name-only"))) return;
+  await git(ws.path, "diff", "--cached", "--binary", `--output=${file}`);
+  await resetWorkspace(ws);
+}
