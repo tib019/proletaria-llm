@@ -125,6 +125,9 @@ proletaria --plan PLAN.md                # alle offenen Aufgaben
 proletaria --plan PLAN.md --tasks T04-T06
 ```
 
+Verläufe bestandener Aufgaben landen als Trainingsdaten in `~/.proletaria/training/verlaeufe.jsonl` (nur auf diesem Rechner,
+Verläufe mit erkannten Zugangsdaten werden übersprungen). Abschalten je Projekt: `"collectTraces": false` in den Settings.
+
 In der REPL: `/plan PLAN.md T04`. Aufgaben stehen als `# T04 – Titel` im Plan, mit `git add …` und `git commit -m "…"` am Ende.
 
 1. **Umsetzer:** frischer Subagent, sieht nur die Regeln und seine Aufgabe im Wortlaut, hat keine Shell und darf nur die Dateien aus `git add` ändern.

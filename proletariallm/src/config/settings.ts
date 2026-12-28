@@ -40,6 +40,8 @@ export interface ProletariaSettings {
   visionModel?: string;
   /** Kontextfenster des Modells in Tokens, muss zu PARAMETER num_ctx in der Modelfile passen (Standard 8192) */
   contextTokens?: number;
+  /** Verläufe bestandener Plan-Aufgaben in ~/.proletaria/training sammeln, Standard an */
+  collectTraces?: boolean;
   /** Zusatz zum System-Prompt */
   appendSystemPrompt?: string;
 }

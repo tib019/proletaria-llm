@@ -41,6 +41,7 @@ import { buildSystemPrompt } from "@/core/agent/systemPrompt";
 import { QueryEngine } from "@/core/agent/queryEngine";
 import { runPlan, type AgentJob } from "@/core/plan/runner";
 import { PLAN_SYSTEM_PROMPTS, planTools } from "@/core/plan/tools";
+import { TraceCollector } from "@/core/training/traces";
 import { bashTool } from "@/runtime/tools/core/bashTool";
 import type { AgentEventSink, AgentRunSink, AgentTurnResult } from "@/core/agent/types";
 import { loadOrCreateRuntimeState } from "@/persistence/session";
@@ -303,6 +304,11 @@ export async function createAppRuntime(
     return result.assistantText;
   };
 
+  // Bestandene Aufgaben sind Trainingsdaten für ein eigenes Modell; sie bleiben auf diesem Rechner
+  const traces = settings.collectTraces === false
+    ? undefined
+    : new TraceCollector(join(home, "training", "verlaeufe.jsonl"), (text) => eventSink.current?.onNotice?.(text));
+
   // Plan-Modus: jede Aufgabe und jede Prüfung bekommt einen Agenten mit leerem Kontext und nur den nötigen Werkzeugen
   const runPlanAgent = async (job: AgentJob): Promise<string> => {
     const agent = job.role === "pruefer" ? "Prüfer" : "Umsetzer";
@@ -310,11 +316,13 @@ export async function createAppRuntime(
     // Der Bereich Pläne liest die Schritte aus dem Hauptverlauf, deshalb gehen sie an beide
     const run = eventSink.current?.onAgentStart?.({ title: label, agent, prompt: job.prompt, model: appStore.getState().config.model, planned: true });
     const main = labelled(label);
+    const tools = planTools(job);
+    const planSession = createStore(createSessionState(asSessionId(crypto.randomUUID()), job.repo, job.repo));
     const engine = new QueryEngine({
       provider: providerRegistry.get(appStore.getState().config.providerId),
-      toolRegistry: createToolRegistry(planTools(job), { hooks }),
+      toolRegistry: createToolRegistry(tools, { hooks }),
       appStore,
-      sessionStore: createStore(createSessionState(asSessionId(crypto.randomUUID()), job.repo, job.repo)),
+      sessionStore: planSession,
       runtimeContext: { ...runtimeContext, cwd: job.repo, projectRoot: job.repo },
       services: createToolServices({ askPermission: services.askPermission, signal: services.signal }),
       systemPrompt: PLAN_SYSTEM_PROMPTS[job.role],
@@ -336,12 +344,18 @@ export async function createAppRuntime(
     const result = await reported(run, () => engine.runTurn({ prompt: job.prompt }));
     // Als Fehler melden: der Plan bleibt dann unterbrochen stehen, statt Halbfertiges zu prüfen
     if (result.stoppedBy === "aborted") throw new Error("Vom Nutzer angehalten.");
+    if (job.role === "umsetzer") {
+      const { messages, context } = planSession.getState();
+      traces?.hold({ taskId: job.taskId, repo: job.repo, model: appStore.getState().config.model, system: PLAN_SYSTEM_PROMPTS.umsetzer, tools, messages, compacted: Boolean(context.lastCompactedAt) });
+    }
     return result.assistantText;
   };
   services.runPlan = ({ planPath, range }) => runPlan({ planPath, cwd: runtimeContext.cwd, range }, {
     runAgent: runPlanAgent,
     log: (text) => eventSink.current?.onNotice?.(text),
     onEvent(event) {
+      if (event.type === "done") traces?.passed(event.task, event.commit);
+      if (event.type === "start" || event.type === "end") traces?.clear();
       if (!("file" in event)) { eventSink.current?.onPlan?.(event); return; }
       // „plan.md“ und „PLAN.md“ sind unter Windows dieselbe Datei und sollen auch so erscheinen
       const real = (path: string) => { try { return realpathSync.native(path); } catch { return path; } };
