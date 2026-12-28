@@ -91,6 +91,8 @@ git commit -m "feat(firma): Räume nehmen fertige Pläne an"
 
 # T02 – Plan ausführen, fortsetzen, zurückgeben, abnehmen
 
+> Umgesetzt wird diese Aufgabe in kleinen Schritten: `2026-12-28-firma-t02-schritte.md` (U01 bis U06).
+
 **Dateien:** `core/firma/firma.ts`, `core/firma/order.ts`, `core/firma/workspace.ts`, `test/firma/plaene.test.ts`, `test/firma/order.test.ts`, `test/firma/workspace.test.ts`, neu `docs/assistant/adr/ADR-012-plan-als-ein-auftrag.md`
 
 **Schnittstellen**
