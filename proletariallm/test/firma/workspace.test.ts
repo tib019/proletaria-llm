@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { acceptWorkspace, createWorkspace, discardWorkspace } from "@/core/firma/workspace";
+import { acceptWorkspace, createWorkspace, discardWorkspace, saveWorkspace } from "@/core/firma/workspace";
 import { runProcess } from "@/runtime/tools/core/util";
 import { tempDir } from "../helpers";
 
@@ -151,4 +151,12 @@ test("nur Groß- und Kleinschreibung geändert ist kein Hindernis", async () => 
   await git(ws.path, "mv", "a.txt", "A.txt"); await git(ws.path, "commit", "-m", "umbenannt");
   expect(await acceptWorkspace(ws)).toEqual({ ok: true });
   expect(await git(repo, "ls-files")).toBe("A.txt");
+});
+test("der Zwischenstand startet keinen Hook, auch keinen, den --no-verify durchlässt", async () => {
+  const { repo, ws } = await ready();
+  await writeFile(join(repo, ".git", "hooks", "post-commit"), "#!/bin/sh\necho x > hook-lief.txt\n", { mode: 0o755 });
+  await writeFile(join(ws.path, "rest.txt"), "halb");
+  await saveWorkspace(ws, "Zwischenstand");
+  expect(await git(ws.path, "log", "-1", "--format=%s")).toBe("Zwischenstand");
+  expect(existsSync(join(ws.path, "hook-lief.txt"))).toBe(false);
 });

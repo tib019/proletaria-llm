@@ -1,9 +1,12 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { Workspace } from "./workspace";
 
 export type JobStatus = "wartet" | "arbeitet" | "prueft" | "braucht_dich" | "zur_abnahme" | "gescheitert" | "angehalten" | "fertig";
 export interface NewJob { raum: string; agent: string; auftrag: string }
-export interface Job extends NewJob { id: string; status: JobStatus; createdAt: number }
+/** runde: steigt, wenn die Arbeit zurückgeht. hinweis: was der Agent dabei wissen muss. bericht: Ergebnis der letzten Runde */
+export interface JobDetails { status: JobStatus; agent: string; runde: number; workspace?: Workspace; /** Einrichtungsbefehl ist durchgelaufen */ eingerichtet?: boolean; hinweis?: string; bericht?: string }
+export interface Job extends NewJob, JobDetails { id: string; createdAt: number }
 
 const ACTIVE: ReadonlySet<JobStatus> = new Set(["arbeitet", "prueft", "braucht_dich"]);
 
@@ -19,7 +22,7 @@ export class JobQueue {
     try { saved = JSON.parse(raw); } catch { /* gleich gemeldet */ }
     if (!Array.isArray(saved)) throw new Error(`Aufträge nicht lesbar: ${this.file}`);
     // Nach einem Neustart läuft nichts mehr: nicht von selbst weitermachen
-    this.jobs = (saved as Job[]).map((job) => (ACTIVE.has(job.status) ? { ...job, status: "angehalten" } : job));
+    this.jobs = (saved as Job[]).map((job) => ({ ...job, runde: job.runde ?? 1, ...(ACTIVE.has(job.status) ? { status: "angehalten" as const } : {}) }));
   }
 
   list(): Job[] { return this.jobs.map((job) => ({ ...job })); }
@@ -27,7 +30,7 @@ export class JobQueue {
   add(job: NewJob): Promise<Job> {
     return this.change((jobs) => {
       if (!job.auftrag.trim()) throw new Error("Der Auftrag ist leer.");
-      const added: Job = { ...job, id: crypto.randomUUID().slice(0, 8), status: "wartet", createdAt: Date.now() };
+      const added: Job = { ...job, id: crypto.randomUUID().slice(0, 8), status: "wartet", runde: 1, createdAt: Date.now() };
       jobs.push(added);
       return added;
     });
@@ -44,12 +47,28 @@ export class JobQueue {
     });
   }
 
-  async setStatus(id: string, status: JobStatus): Promise<void> {
-    await this.change((jobs) => {
+  async setStatus(id: string, status: JobStatus): Promise<void> { await this.update(id, { status }); }
+
+  async hold(id: string): Promise<void> { await this.changeIdle(id, { status: "angehalten" }); }
+
+  async reassign(id: string, agent: string): Promise<void> { await this.changeIdle(id, { agent }); }
+
+  /** Prüfen und Ändern in einem Schritt, damit next() nicht dazwischenkommt. */
+  private changeIdle(id: string, details: Partial<JobDetails>): Promise<Job> {
+    return this.change((jobs) => {
       const job = find(jobs, id);
-      job.status = status;
-      return job;
+      if (ACTIVE.has(job.status)) throw new Error("Halte den Auftrag zuerst an.");
+      return Object.assign(job, details);
     });
+  }
+
+  /** Nennt ein Feld undefined, fällt es weg. */
+  update(id: string, details: Partial<JobDetails>): Promise<Job> {
+    return this.change((jobs) => Object.assign(find(jobs, id), details));
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.change((jobs) => jobs.splice(jobs.indexOf(find(jobs, id)), 1)[0]);
   }
 
   async moveToFront(id: string): Promise<void> {

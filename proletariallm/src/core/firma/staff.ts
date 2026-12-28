@@ -40,6 +40,11 @@ export class Staff {
     await rename(this.dir(id), join(this.root, "archiv", id));
   }
 
+  async move(id: string, raum: string): Promise<void> {
+    const file = join(this.dir(id), "agent.json");
+    await writeFile(file, JSON.stringify({ ...(JSON.parse(await readFile(file, "utf8")) as Agent), raum }, null, 2));
+  }
+
   notes(id: string): Promise<string> { return read(join(this.dir(id), "notizen.md")); }
 
   async setNotes(id: string, text: string): Promise<void> {

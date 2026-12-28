@@ -56,6 +56,16 @@ test("Schreibfehler: nichts bleibt halb geändert", async () => {
   await rm(dirname(file));
   expect((await queue.next())?.id).toBe(a.id);
 });
+test("Laufendes lässt sich weder anhalten noch umbesetzen", async () => {
+  const { queue } = await open();
+  const a = await queue.add(job("a")); const b = await queue.add(job("b"));
+  await queue.next();
+  await expect(queue.hold(a.id)).rejects.toThrow("Halte den Auftrag");
+  await expect(queue.reassign(a.id, "c")).rejects.toThrow("Halte den Auftrag");
+  await queue.reassign(b.id, "c");
+  await queue.hold(b.id);
+  expect(queue.list()[1]).toMatchObject({ agent: "c", status: "angehalten" });
+});
 test("kaputte Datei nennt ihren Pfad", async () => {
   for (const text of ["", "{}"]) {
     const file = join(await tempDir(), "firma", "auftraege.json"); await mkdir(dirname(file)); await writeFile(file, text);

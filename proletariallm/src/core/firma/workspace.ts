@@ -75,6 +75,22 @@ export async function acceptWorkspace(ws: Workspace): Promise<MergeResult> {
   return { ok: true };
 }
 
+/** Verwirft, was nicht committet ist. Ignoriertes wie node_modules bleibt liegen. */
+export async function resetWorkspace(ws: Pick<Workspace, "path">): Promise<void> {
+  await git(ws.path, "reset", "--hard");
+  await git(ws.path, "clean", "-fd");
+}
+
+/** Committet, was noch offen ist, damit beim Zurückgeben nichts verloren geht.
+ * Ohne Hooks: Sie liefen im Hauptprozess, und ein relativer Hook-Pfad zeigte auf Dateien des Agenten. */
+export async function saveWorkspace(ws: Workspace, message: string): Promise<void> {
+  await git(ws.path, "add", "-A");
+  if (await git(ws.path, "diff", "--cached", "--name-only")) await git(ws.path, "-c", "core.hooksPath=/dev/null", "commit", "--no-verify", "-m", message);
+}
+
+/** Alles, was der Workspace gegenüber dem Projekt ändert. */
+export const workspaceDiff = (ws: Workspace): Promise<string> => git(ws.repo, "diff", `${ws.target}...${ws.branch}`);
+
 /** Lässt sich wiederholen, falls beim ersten Mal noch etwas gesperrt war. */
 export async function discardWorkspace(ws: Workspace): Promise<void> {
   // Zweimal --force: auch gesperrte Worktrees. Scheitert git, räumt rm den Rest weg oder meldet, was klemmt

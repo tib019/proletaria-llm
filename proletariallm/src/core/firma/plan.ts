@@ -2,6 +2,8 @@ export const ROOM_KINDS = ["workspace", "gemeinschaft"] as const;
 export const STYLES = ["backstein", "hell", "werkstatt"] as const;
 export const MAX_ROOMS = 20;
 export const MAX_PER_ROLE = 8;
+/** Steht im Vorschlag für ein Projekt, das der Nutzer erst noch auswählt. */
+export const OPEN_PROJECT = "(offen)";
 
 export interface Position { rolle: string; anzahl: number }
 export interface Room { id: string; name: string; art: (typeof ROOM_KINDS)[number]; projekt?: string; stellen: Position[] }
