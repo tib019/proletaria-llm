@@ -72,6 +72,16 @@ firma.ts      plans(projekt: string): Promise<PlanSummary[]>
 5. `../fremd.md` und ein Ordner ohne Raum: abgelehnt.
 6. Tester im Raum: Der Plan geht an den Entwickler.
 
+**Stand nach dem ersten Versuch: Das meiste in den Dateien stimmt. Genau das hier ist noch zu ändern:**
+
+1. `firma.ts`: In `work()` und `prepare()` gehört in dieser Aufgabe nichts geändert, das ist T02. Setze beide auf den alten Stand zurück: beim Ereignis `start` nur `{ eingerichtet: true }`, keine Zeile für `done`, beim Abschluss nur `status` und `bericht`, in `prepare()` immer `runde-<n>.md` mit `orderPlan`. Damit verschwinden auch die beiden Typfehler.
+2. `firma.ts`, `assignPlan`: Vor `writeFile` fehlt `await mkdir(this.folder(id), { recursive: true })`.
+3. `overview.ts`: Kein Feld `markdown` in `PlanOverview`, sonst geht der ganze Text an den Browser. Die Funktion heißt weiter nur `inspectPlan`, ohne zweiten Namen. `firma.ts` ruft `inspectPlan` auf und liest den Text danach selbst mit `readFile`.
+4. Testplan `PLAN`: Jede Aufgabe braucht am Ende einen bash-Block mit `git add a.txt` und `git commit -m "feat: Eins"` (die zweite: `b.txt`, `"feat: Zwei"`). Ohne diese Zeilen erkennt `inspectPlan` die Datei nicht als Plan und meldet „Plan nicht gefunden“. Der text-Block mit „erledigt“ fällt weg.
+5. In jedem Test direkt nach `office()`: `state.free = false`. Sonst startet der Auftrag sofort, und `discard` lehnt ihn als laufend ab.
+6. Test „schon committet“: Nimm `PLAN` mit zwei Aufgaben. Nach dem Commit „feat: Eins“ ist der Stand `{ erledigt: 1, gesamt: 2 }`. Verwirf den Auftrag, committe „feat: Zwei“, dann wird abgelehnt.
+7. Test „fremde Ordner“: `plans(folders[0])` liefert den Plan `plan.md`, nicht eine leere Liste. Für den Ordner ohne Raum nimm `folders[1]`, ohne neuen Vorschlag. Die Raumart „pause“ gibt es nicht.
+
 ```bash
 git add proletariallm/src/core/plan/overview.ts proletariallm/src/core/firma/queue.ts proletariallm/src/core/firma/firma.ts proletariallm/test/firma/plaene.test.ts
 git commit -m "feat(firma): Räume nehmen fertige Pläne an"
