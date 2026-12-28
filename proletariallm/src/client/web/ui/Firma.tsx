@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AgentView, FirmaView, Proposal } from "@/core/firma/firma";
 import { OPEN_PROJECT, type Room } from "@/core/firma/plan";
 import type { Job } from "@/core/firma/queue";
@@ -14,16 +14,22 @@ const WORKING: ReadonlyArray<Job["status"]> = ["arbeitet", "prueft", "braucht_di
 const EXAMPLE = "Richte mir eine Coding-Agentur ein. Ein Raum für Stuur mit zwei Entwicklern und einem Tester, dazu ein Besprechungsraum.";
 const FIRE = "entlassen";
 
-/** Ein abgelehnter Text kommt in sein Feld zurück, wenn es leer ist. */
-function useReturned(returned: string | undefined) {
+/** Läuft schon etwas, auch wenn es noch keinen Verlauf gibt? */
+export const hasActiveOrder = (state: FirmaState | null): boolean => state?.view.auftraege.some((job) => WORKING.includes(job.status)) ?? false;
+
+/** Ändert sich nur, wenn der Diff neu geholt werden muss; leer: es gibt keinen. */
+export const diffKey = ({ id, status, runde, workspace }: Job): string => (WORKING.includes(status) || !workspace ? "" : JSON.stringify([id, status, runde, workspace.path]));
+
+/** Ein abgelehnter Text kommt einmal in sein Feld zurück, wenn es leer ist. */
+function useReturned(returned: string | undefined, onRestored: () => void) {
   const [text, setText] = useState(returned ?? "");
-  useEffect(() => { if (returned) setText((old) => old || returned); }, [returned]);
+  useEffect(() => { if (returned) { setText((old) => old || returned); onRestored(); } }, [returned]);
   return [text, setText] as const;
 }
 
 /** Ein Textfeld mit einem Knopf; nach dem Absenden ist es leer. */
-function Ask({ label, placeholder, button, disabled, returned, onSend }: { label: string; placeholder?: string; button: string; disabled?: boolean; returned?: string; onSend: (text: string) => void }) {
-  const [text, setText] = useReturned(returned);
+function Ask({ label, placeholder, button, disabled, returned, onRestored, onSend }: { label: string; placeholder?: string; button: string; disabled?: boolean; returned?: string; onRestored: () => void; onSend: (text: string) => void }) {
+  const [text, setText] = useReturned(returned, onRestored);
   return (
     <form className="ask" onSubmit={(e) => { e.preventDefault(); if (!text.trim()) return; onSend(text.trim()); setText(""); }}>
       <label>{label}<textarea rows={3} value={text} placeholder={placeholder} onChange={(e) => setText(e.target.value)} /></label>
@@ -136,20 +142,35 @@ function Person({ agent, jobs, mates, disabled, send }: { agent: AgentView; jobs
 /** Zweiter Klick an derselben Stelle, erst dann geschieht es. */
 function Confirm({ label, question, disabled, onConfirm }: { label: string; question: string; disabled?: boolean; onConfirm: () => void }) {
   const [asking, setAsking] = useState(false);
-  if (!asking) return <button disabled={disabled} onClick={() => setAsking(true)}>{label}</button>;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const declined = useRef(false);
+  useEffect(() => { if (!asking && declined.current) { declined.current = false; trigger.current?.focus(); } }, [asking]);
+  if (!asking) return <button ref={trigger} disabled={disabled} onClick={() => setAsking(true)}>{label}</button>;
   return (
     <span className="sure" role="group" aria-label={question}>
       <span>{question}</span>
       <button className="primary" disabled={disabled} onClick={() => { setAsking(false); onConfirm(); }}>Ja</button>
-      <button autoFocus onClick={() => setAsking(false)}>Nein</button>
+      <button autoFocus onClick={() => { declined.current = true; setAsking(false); }}>Nein</button>
     </span>
   );
 }
 
+/** Befehlszeilen so, wie der Server sie speichert. */
+const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean).join("\n");
+
+/** Ein neuer gespeicherter Wert kommt an, außer im Feld steht inzwischen etwas anderes. */
+export const followSaved = (text: string, before: string, saved: string): string => (text === before || lines(text) === saved ? saved : text);
+
+function useSaved(saved: string) {
+  const [field, setField] = useState({ saved, text: saved });
+  if (field.saved !== saved) setField({ saved, text: followSaved(field.text, field.saved, saved) });
+  return [field.text, (text: string) => setField((old) => ({ ...old, text }))] as const;
+}
+
 function Setup({ folder, view, disabled, send }: { folder: string; view: FirmaView; disabled: boolean; send: Send }) {
   const saved = view.projekte[folder] ?? { einrichten: "", pruefen: [] };
-  const [einrichten, setEinrichten] = useState(saved.einrichten);
-  const [pruefen, setPruefen] = useState(saved.pruefen.join("\n"));
+  const [einrichten, setEinrichten] = useSaved(saved.einrichten);
+  const [pruefen, setPruefen] = useSaved(saved.pruefen.join("\n"));
   return (
     <details className="list">
       <summary><span>Befehle für {folderName(folder)}</span><span className="value">{saved.pruefen.length ? `${saved.pruefen.length} Prüfungen` : "keine Prüfung"}</span></summary>
@@ -163,19 +184,20 @@ function Setup({ folder, view, disabled, send }: { folder: string; view: FirmaVi
   );
 }
 
-function RoomCard({ room, view, disabled, returned, send }: { room: Room; view: FirmaView; disabled: boolean; returned?: FirmaMessage; send: Send }) {
+function RoomCard({ room, view, disabled, returned, onRestored, send }: { room: Room; view: FirmaView; disabled: boolean; returned?: FirmaMessage; onRestored: () => void; send: Send }) {
   const people = view.agenten.filter((agent) => agent.raum === room.id);
   const mine = returned?.type === "firma_assign" && (returned.an === room.id || people.some((agent) => agent.id === returned.an)) ? returned : undefined;
   const [to, setTo] = useState(mine?.an ?? room.id);
-  if (room.art !== "workspace") return <section><h2>{room.name}</h2><p className="hint">Gemeinschaftsraum</p></section>;
+  const title = `firma-raum-${room.id}`;
+  if (room.art !== "workspace") return <section aria-labelledby={title}><h2 id={title}>{room.name}</h2><p className="hint">Gemeinschaftsraum</p></section>;
   return (
-    <section>
-      <h2>{room.name}</h2>
+    <section aria-labelledby={title}>
+      <h2 id={title}>{room.name}</h2>
       <p className="hint path">{room.projekt}</p>
       {people.length === 0 && <p className="hint">Hier arbeitet niemand.</p>}
       <div>
         {people.map((agent) => <Person key={agent.id} agent={agent} jobs={view.auftraege} mates={people.filter((mate) => mate.id !== agent.id)} disabled={disabled} send={send} />)}
-        {room.projekt && <Setup key={JSON.stringify(view.projekte[room.projekt])} folder={room.projekt} view={view} disabled={disabled} send={send} />}
+        {room.projekt && <Setup key={room.projekt} folder={room.projekt} view={view} disabled={disabled} send={send} />}
       </div>
       {people.length > 0 && (
         <>
@@ -185,7 +207,7 @@ function RoomCard({ room, view, disabled, returned, send }: { room: Room; view: 
               {people.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
             </select>
           </label>
-          <Ask label="Was ist zu tun?" button="Auftrag geben" disabled={disabled} returned={mine?.auftrag} onSend={(auftrag) => send({ type: "firma_assign", an: people.some((agent) => agent.id === to) ? to : room.id, auftrag })} />
+          <Ask label="Was ist zu tun?" button="Auftrag geben" disabled={disabled} returned={mine?.auftrag} onRestored={onRestored} onSend={(auftrag) => send({ type: "firma_assign", an: people.some((agent) => agent.id === to) ? to : room.id, auftrag })} />
         </>
       )}
     </section>
@@ -193,17 +215,25 @@ function RoomCard({ room, view, disabled, returned, send }: { room: Room; view: 
 }
 
 export function UnifiedDiff({ text }: { text: string }) {
-  const kind = (line: string) => (/^(\+\+\+|---|diff |index |@@)/.test(line) ? "head" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "same");
+  // Im Hunk ist „--- x“ eine gelöschte Zeile „-- x“, keine Kopfzeile
+  let hunk = false;
+  const kind = (line: string) => {
+    if (line.startsWith("diff --git")) { hunk = false; return "head"; }
+    if (line.startsWith("@@")) { hunk = true; return "head"; }
+    if (!hunk && /^(\+\+\+|---|diff |index )/.test(line)) return "head";
+    return line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "same";
+  };
   return <pre className="diff"><code>{text.split("\n").map((line, i) => <span key={i} className={`line ${kind(line)}`}>{line}{"\n"}</span>)}</code></pre>;
 }
 
-export function Order({ job, run, who, disabled, returned, send, onBack }: { job: Job; run?: UiJob; who: string; disabled: boolean; returned?: FirmaMessage; send: Send; onBack: () => void }) {
+export function Order({ job, run, who, disabled, returned, onRestored, send, onBack }: { job: Job; run?: UiJob; who: string; disabled: boolean; returned?: FirmaMessage; onRestored: () => void; send: Send; onBack: () => void }) {
   const [diff, setDiff] = useState("");
   const [error, setError] = useState("");
-  const [note, setNote] = useReturned(returned?.type === "firma_back" && returned.id === job.id ? returned.text : undefined);
+  const [note, setNote] = useReturned(returned?.type === "firma_back" && returned.id === job.id ? returned.text : undefined, onRestored);
   const working = WORKING.includes(job.status);
+  const key = diffKey(job);
   useEffect(() => {
-    if (working || !job.workspace) { setDiff(""); return; }
+    if (!key) { setDiff(""); setError(""); return; }
     let current = true;
     void fetch(`/api/firma/diff?id=${encodeURIComponent(job.id)}`).then(async (r) => {
       if (!r.ok) throw new Error(await r.text());
@@ -211,11 +241,11 @@ export function Order({ job, run, who, disabled, returned, send, onBack }: { job
       if (current) { setDiff(text); setError(""); }
     }).catch((e: Error) => { if (current) setError(e.message); });
     return () => { current = false; };
-  }, [job.id, job.status, job.runde, working, job.workspace]);
+  }, [job.id, key]);
   const back = ["zur_abnahme", "gescheitert", "angehalten"].includes(job.status);
   return (
     <div className="settings firma">
-      <div className="actions"><button className="quiet" onClick={onBack}>← Zurück zur Firma</button></div>
+      <div className="actions"><button className="quiet" autoFocus onClick={onBack}>← Zurück zur Firma</button></div>
       <section>
         <h1>{job.auftrag.split("\n")[0]}</h1>
         <p className="hint">{who} · {ORDER_STATUS_LABELS[job.status]}{job.runde > 1 && ` · Runde ${job.runde}`}</p>
@@ -245,8 +275,16 @@ export function Order({ job, run, who, disabled, returned, send, onBack }: { job
   );
 }
 
-export function Firma({ state, hint, error, returned, online, send }: { state: FirmaState | null; hint?: string; error: string; returned?: FirmaMessage; online: boolean; send: Send }) {
+export function Firma({ state, hint, error, returned, online, send, onDismiss, onRestored }: { state: FirmaState | null; hint?: string; error: string; returned?: FirmaMessage; online: boolean; send: Send; onDismiss: () => void; onRestored: () => void }) {
   const [selected, setSelected] = useState("");
+  const list = useRef<HTMLDivElement>(null);
+  /** zuletzt offener Auftrag, dorthin geht der Fokus zurück */
+  const left = useRef("");
+  useEffect(() => {
+    if (!selected && left.current) list.current?.querySelector<HTMLElement>(`[data-order="${left.current}"]`)?.focus();
+    left.current = selected;
+  }, [selected]);
+  const open = (id: string) => { onDismiss(); setSelected(id); };
   if (hint || !state) return <div className="settings firma"><h1>Firma</h1><p className="hint">{hint ?? "Lädt …"}</p></div>;
   const { view, jobs } = state;
   const { firma, vorschlag, bewerbung, denkt, auftraege } = view;
@@ -255,15 +293,17 @@ export function Firma({ state, hint, error, returned, online, send }: { state: F
   const working = auftraege.some((job) => WORKING.includes(job.status));
   const wait = working && <p className="hint">Vorschläge gibt es erst, wenn kein Auftrag mehr läuft.</p>;
   const who = (job: Job) => view.agenten.find((agent) => agent.id === job.agent)?.name ?? "nicht mehr hier";
-  const alert = error && <p className="error" role="alert">{error}</p>;
   const order = auftraege.find((job) => job.id === selected);
-  if (order) return <>{alert && <div className="settings firma top">{alert}</div>}<Order key={order.id} job={order} run={jobs.find((job) => job.id === order.id)} who={who(order)} disabled={!online} returned={returned} send={send} onBack={() => setSelected("")} /></>;
   const waiting = auftraege.filter((job) => job.status === "wartet").length;
   const workrooms = firma?.raeume.filter((room) => room.art === "workspace") ?? [];
   return (
+    <>
+    {error && <div className="firma-alert"><p className="error" role="alert">{error}</p><button className="quiet" aria-label="Meldung schließen" onClick={onDismiss}>Schließen</button></div>}
+    {order && <Order key={order.id} job={order} run={jobs.find((job) => job.id === order.id)} who={who(order)} disabled={!online} returned={returned} onRestored={onRestored} send={send} onBack={() => open("")} />}
+    {/* nur versteckt, damit Getipptes und Aufgeklapptes bleibt */}
+    <div hidden={Boolean(order)} ref={list}>
     <div className="settings firma">
       <h1>{firma?.name ?? "Firma"}</h1>
-      {alert}
       {denkt && <p className="hint" role="status">Das Modell macht einen Vorschlag …</p>}
       {vorschlag && <ProposalCard key={JSON.stringify(vorschlag)} proposal={vorschlag} view={view} disabled={blocked} send={send} />}
       {bewerbung && <Candidate key={JSON.stringify(bewerbung)} person={bewerbung} raeume={workrooms} disabled={blocked} send={send} />}
@@ -274,7 +314,7 @@ export function Firma({ state, hint, error, returned, online, send }: { state: F
             : <p className="hint">Es arbeitet immer nur eine Person, weil es nur eine Grafikkarte gibt. <button disabled={!online} onClick={() => send({ type: "firma_pause", on: true })}>Nach dem laufenden anhalten</button></p>}
           <div className="plan-list">
             {auftraege.map((job) => (
-              <button key={job.id} onClick={() => setSelected(job.id)}>
+              <button key={job.id} data-order={job.id} onClick={() => open(job.id)}>
                 <span className="name">{job.auftrag.split("\n")[0]}<small>{who(job)} · {firma?.raeume.find((room) => room.id === job.raum)?.name ?? job.raum}</small></span>
                 <span className="value">{ORDER_STATUS_LABELS[job.status]}</span>
               </button>
@@ -282,14 +322,16 @@ export function Firma({ state, hint, error, returned, online, send }: { state: F
           </div>
         </section>
       )}
-      {firma?.raeume.map((room) => <RoomCard key={room.id} room={room} view={view} disabled={!online} returned={returned} send={send} />)}
-      {workrooms.length > 0 && <section><h2>Einstellen</h2><Ask label="Wen suchst du?" placeholder="Ich brauche jemanden für Tests." button="Vorschlag holen" disabled={blocked || working} returned={returned?.type === "firma_search" ? returned.satz : undefined} onSend={(satz) => send({ type: "firma_search", satz })} />{wait}</section>}
+      {firma?.raeume.map((room) => <RoomCard key={room.id} room={room} view={view} disabled={!online} returned={returned} onRestored={onRestored} send={send} />)}
+      {workrooms.length > 0 && <section><h2>Einstellen</h2><Ask label="Wen suchst du?" placeholder="Ich brauche jemanden für Tests." button="Vorschlag holen" disabled={blocked || working} returned={returned?.type === "firma_search" ? returned.satz : undefined} onRestored={onRestored} onSend={(satz) => send({ type: "firma_search", satz })} />{wait}</section>}
       <section>
         <h2>{firma ? "Umbauen" : "Firma einrichten"}</h2>
-        <Ask label={firma ? "Was soll sich ändern?" : "Wie soll deine Firma aussehen?"} placeholder={firma ? "Bau einen Raum für die Website an." : EXAMPLE} button="Vorschlag holen" disabled={blocked || working} returned={returned?.type === "firma_propose" ? returned.wunsch : undefined} onSend={(wunsch) => send({ type: "firma_propose", wunsch })} />
+        <Ask label={firma ? "Was soll sich ändern?" : "Wie soll deine Firma aussehen?"} placeholder={firma ? "Bau einen Raum für die Website an." : EXAMPLE} button="Vorschlag holen" disabled={blocked || working} returned={returned?.type === "firma_propose" ? returned.wunsch : undefined} onRestored={onRestored} onSend={(wunsch) => send({ type: "firma_propose", wunsch })} />
         {wait}
         <p className="hint">Du siehst erst eine Vorschau. Geändert wird nichts, bevor du zustimmst.</p>
       </section>
     </div>
+    </div>
+    </>
   );
 }

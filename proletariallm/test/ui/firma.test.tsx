@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { applyFirma, waitingForUser, type FirmaMessage, type FirmaState } from "@/client/web/firma-state";
-import { Firma, Order, recordLabel, UnifiedDiff } from "@/client/web/ui/Firma";
+import { diffKey, Firma, followSaved, hasActiveOrder, Order, recordLabel, UnifiedDiff } from "@/client/web/ui/Firma";
 import type { FirmaView } from "@/core/firma/firma";
 import { OPEN_PROJECT } from "@/core/firma/plan";
 import type { Job } from "@/core/firma/queue";
@@ -10,7 +10,7 @@ const room = { id: "stuur", name: "Stuur", art: "workspace" as const, projekt: "
 const jette = { id: "aaaaaaaa", name: "Jette", rolle: "entwickler", raum: "stuur", beschreibung: "Du entwickelst.", akte: { auftraege: 2, quote: null, nachbesserungen: 1 }, einwaende: ["Test fehlt"] };
 const job = (over: Partial<Job> = {}): Job => ({ id: "j1", raum: "stuur", agent: jette.id, auftrag: "Login bauen", status: "wartet", runde: 1, createdAt: 1, ...over });
 const view = (over: Partial<FirmaView> = {}): FirmaView => ({ firma: { name: "Agentur", stil: "hell", raeume: [room] }, agenten: [jette], auftraege: [], projekte: {}, bekannt: ["/arbeit/stuur"], vorschlag: null, bewerbung: null, denkt: false, pausiert: false, ...over });
-const page = (state: FirmaState | null, over: { hint?: string; error?: string; returned?: FirmaMessage } = {}) => renderToStaticMarkup(<Firma state={state} error="" online send={() => undefined} {...over} />);
+const page = (state: FirmaState | null, over: { hint?: string; error?: string; returned?: FirmaMessage } = {}) => renderToStaticMarkup(<Firma state={state} error="" online send={() => undefined} onDismiss={() => undefined} onRestored={() => undefined} {...over} />);
 const show = (over: Partial<FirmaView> = {}) => page({ view: view(over), jobs: [] });
 
 test("ohne Firma steht nur die Einrichtung da", () => {
@@ -51,7 +51,7 @@ test("abgelehnte Texte stehen wieder in ihrem Feld", () => {
   for (const an of [room.id, jette.id]) expect(back({ type: "firma_assign", an, auftrag: "mein Auftrag" })).toMatch(/Was ist zu tun\?<textarea[^>]*>mein Auftrag</);
   expect(back({ type: "firma_assign", an: "anderswo", auftrag: "mein Auftrag" })).not.toContain("mein Auftrag");
 });
-const order = (over: Partial<Job>, returned?: FirmaMessage) => renderToStaticMarkup(<Order job={job(over)} who="Jette" disabled={false} returned={returned} send={() => undefined} onBack={() => undefined} />);
+const order = (over: Partial<Job>, returned?: FirmaMessage) => renderToStaticMarkup(<Order job={job(over)} who="Jette" disabled={false} returned={returned} onRestored={() => undefined} send={() => undefined} onBack={() => undefined} />);
 test("abgelehnte Rückmeldung steht wieder im Auftrag", () => {
   expect(order({ status: "gescheitert" }, { type: "firma_back", id: "j1", text: "meine Rückmeldung" })).toContain(">meine Rückmeldung</textarea>");
   expect(order({ status: "gescheitert" }, { type: "firma_back", id: "j2", text: "fremd" })).not.toContain("fremd");
@@ -81,4 +81,37 @@ test("Stand: Verlauf je Auftrag, neue Runde ersetzt die alte, Zähler für offen
   state = applyFirma(state, { type: "firma_view", view: view({ auftraege: [job({ status: "zur_abnahme" }), job({ id: "j2", status: "fertig" }), job({ id: "j3" })] }) });
   expect(waitingForUser(state)).toBe(1);
   expect(state!.jobs).toHaveLength(1);
+});
+test("Diff: im Hunk zählen --- und +++ als Änderung, bis die nächste Datei beginnt", () => {
+  const html = renderToStaticMarkup(<UnifiedDiff text={"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- Kommentar\n+++i;\ndiff --git a/y b/y\n--- a/y\n+++ b/y"} />);
+  expect(html.match(/line del/g)).toHaveLength(1);
+  expect(html.match(/line add/g)).toHaveLength(1);
+  expect(html.match(/line head/g)).toHaveLength(7);
+});
+test("Diff wird nur bei echtem Wechsel neu geholt", () => {
+  const workspace = { repo: "/r", path: "/w", branch: "b", target: "main" };
+  const key = (over: Partial<Job> = {}) => diffKey(job({ status: "zur_abnahme", workspace: { ...workspace }, ...over }));
+  expect(key()).toBe(key());
+  expect(key({ bericht: "neu" })).toBe(key());
+  for (const other of [{ id: "j2" }, { status: "gescheitert" as const }, { runde: 2 }, { workspace: { ...workspace, path: "/v" } }]) expect(key(other)).not.toBe(key());
+  expect(key({ status: "arbeitet" })).toBe("");
+  expect(key({ workspace: undefined })).toBe("");
+});
+test("ein aktiver Auftrag zählt schon vor dem Verlauf", () => {
+  const state = (status: Job["status"]): FirmaState => ({ view: view({ auftraege: [job({ status })] }), jobs: [] });
+  for (const status of ["arbeitet", "prueft", "braucht_dich"] as const) expect(hasActiveOrder(state(status))).toBe(true);
+  for (const status of ["wartet", "zur_abnahme", "angehalten", "fertig"] as const) expect(hasActiveOrder(state(status))).toBe(false);
+  expect(hasActiveOrder(null)).toBe(false);
+});
+test("jeder Raum ist nach seiner Überschrift benannt", () => {
+  const html = show({ firma: { name: "A", stil: "hell", raeume: [room, { id: "pause", name: "Pause", art: "gemeinschaft" as never, stellen: [] }] } });
+  for (const id of ["stuur", "pause"]) {
+    expect(html).toContain(`<section aria-labelledby="firma-raum-${id}">`);
+    expect(html).toContain(`<h2 id="firma-raum-${id}">`);
+  }
+});
+test("gespeicherte Befehle kommen an, ohne Getipptes zu überschreiben", () => {
+  expect(followSaved("alt", "alt", "neu")).toBe("neu");
+  expect(followSaved(" bun test \n\n", "", "bun test")).toBe("bun test");
+  expect(followSaved("halb getippt", "alt", "neu")).toBe("halb getippt");
 });

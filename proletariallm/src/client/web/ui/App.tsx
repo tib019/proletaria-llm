@@ -6,7 +6,7 @@ import { Chat } from "./Chat";
 import type { Draft } from "./Composer";
 import { connect } from "./connection";
 import { Design, type Refusal } from "./Design";
-import { Firma } from "./Firma";
+import { Firma, hasActiveOrder } from "./Firma";
 import { Icon } from "./Icon";
 import { Inspector } from "./Inspector";
 import { Palette, type PaletteEntry } from "./Palette";
@@ -22,6 +22,7 @@ export function App() {
   const [view, setView] = useState<View>("agent");
   const [analysisSeen, setAnalysisSeen] = useState(false);
   const [designSeen, setDesignSeen] = useState(false);
+  const [firmaSeen, setFirmaSeen] = useState(false);
   const [refusal, setRefusal] = useState<Refusal>();
   const [panel, setPanel] = useState<"left" | "right" | null>(null);
   const [job, setJob] = useState<string>();
@@ -72,7 +73,7 @@ export function App() {
 
   // Mit dem letzten Fenster endet das Programm und damit die laufende Arbeit
   const busy = running || (state.analysis?.running ?? false);
-  const guard = (busy || (firma?.jobs.some((j) => j.status === "running") ?? false)) && info?.folders === true;
+  const guard = (busy || hasActiveOrder(firma)) && info?.folders === true;
   useEffect(() => {
     if (!guard) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -96,7 +97,7 @@ export function App() {
 
   const openJob = useCallback((id: string | undefined) => { setJob(id); if (id) setPanel("right"); }, []);
   const wide = state.jobs.some((j) => j.id === job);
-  const show = useCallback((next: View) => { setView(next); setPanel(null); if (next === "analysis") setAnalysisSeen(true); if (next === "design") setDesignSeen(true); }, []);
+  const show = useCallback((next: View) => { setView(next); setPanel(null); if (next === "analysis") setAnalysisSeen(true); if (next === "design") setDesignSeen(true); if (next === "firma") setFirmaSeen(true); }, []);
   const entries = useMemo((): PaletteEntry[] => {
     const insert = (name: string) => () => { show("agent"); setDraft((old) => ({ text: `/${name} `, keep: true, n: (old?.n ?? 0) + 1 })); };
     return [
@@ -132,7 +133,7 @@ export function App() {
         {view === "plans" && <div className="view scroll"><Plans key={status.cwd} state={state} send={send} online={online} onAgent={() => show("agent")} /></div>}
         {designSeen && <div className="view" hidden={view !== "design"}><Design onHandover={(text) => { show("agent"); setDraft((old) => ({ text, below: true, n: (old?.n ?? 0) + 1 })); }} key={status.cwd} state={state} send={send} online={online} vision={info?.vision} refusal={refusal} /></div>}
         {analysisSeen && <div className="view scroll" hidden={view !== "analysis"}><Analysis key={status.cwd} state={state} send={send} online={online} /></div>}
-        {view === "firma" && <div className="view scroll"><Firma state={firma} hint={info?.firma?.hinweis} error={firmaError} returned={returned} online={online} send={sendFirma} /></div>}
+        {firmaSeen && <div className="view scroll" hidden={view !== "firma"}><Firma state={firma} hint={info?.firma?.hinweis} error={firmaError} returned={returned} online={online} send={sendFirma} onDismiss={() => setFirmaError("")} onRestored={() => setReturned(undefined)} /></div>}
         {view === "settings" && <div className="view scroll">{info ? <Settings info={info} status={status} send={send} /> : <p className="hint settings">Lädt …</p>}</div>}
       </main>
       <Inspector state={agent} job={job} onJob={openJob} send={send} />
