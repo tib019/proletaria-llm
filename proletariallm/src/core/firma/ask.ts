@@ -6,11 +6,16 @@ export type Ask = (system: string, prompt: string) => Promise<string>;
 
 const FIRM_SYSTEM = `Du richtest eine Firma aus Software-Agenten ein. Antworte nur mit einem JSON-Objekt, ohne Erklärung.
 
-{"name": "Coding-Agentur", "stil": "backstein", "raeume": [
-  {"id": "stuur", "name": "Stuur", "art": "workspace", "projekt": "P1", "stellen": [{"rolle": "entwickler", "anzahl": 2}, {"rolle": "tester", "anzahl": 1}]},
-  {"id": "besprechung", "name": "Besprechung", "art": "gemeinschaft", "stellen": []}
+{"name": "<Name der Firma>", "stil": "<stil>", "raeume": [
+  {"id": "<id>", "name": "<Name des Raums>", "art": "workspace", "projekt": "<Kennung>", "stellen": [{"rolle": "<rolle>", "anzahl": 1}]},
+  {"id": "<id>", "name": "<Name des Raums>", "art": "gemeinschaft", "stellen": []}
 ]}
 
+Das zeigt nur die Form. Ersetze jeden Platzhalter in <> durch einen echten Wert und übernimm nie einen.
+
+- Lege nur die Räume, Rollen und Anzahlen an, die der Wunsch verlangt. Gemeinschaftsräume nur, wenn der Wunsch sie verlangt.
+- Ein Raum heißt wie im Wunsch genannt, sonst wie sein Projekt.
+- Ist der Wunsch ganz unbestimmt: ein Raum für P1 mit einem Entwickler.
 - stil: ${STYLES.join(", ")}.
 - art: workspace für Räume, in denen an einem Projekt gearbeitet wird; gemeinschaft für alle anderen.
 - projekt: nur bei workspace, die Kennung aus der Liste der Projekte. Passt keines, schreibe "?". Erfinde keine Kennung und keinen Pfad.
@@ -20,7 +25,9 @@ const FIRM_SYSTEM = `Du richtest eine Firma aus Software-Agenten ein. Antworte n
 
 const HIRE_SYSTEM = `Du schlägst eine neue Person für eine Firma aus Software-Agenten vor. Antworte nur mit einem JSON-Objekt, ohne Erklärung.
 
-{"name": "Jette", "rolle": "tester", "raum": "stuur", "beschreibung": "Du schreibst Tests …"}
+{"name": "<Vorname>", "rolle": "<rolle>", "raum": "<Kennung>", "beschreibung": "<Beschreibung>"}
+
+Das zeigt nur die Form. Ersetze jeden Platzhalter in <> durch einen echten Wert und übernimm nie einen.
 
 - name: ein Vorname, den es in der Firma noch nicht gibt.
 - rolle: ein Wort in Kleinbuchstaben. Wer Arbeit anderer prüfen soll, heißt tester.
@@ -28,6 +35,9 @@ const HIRE_SYSTEM = `Du schlägst eine neue Person für eine Firma aus Software-
 - beschreibung: zwei bis fünf Sätze in der Du-Form: Aufgabe, worauf es ankommt, was zu lassen ist.`;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Aus dem Beispiel abgeschrieben statt ausgefüllt. */
+const platzhalter = (werte: unknown[]) => werte.filter((w): w is string => typeof w === "string" && /[<>]/.test(w)).map((w) => `Platzhalter nicht ersetzt: ${w}.`);
 
 /** Liest das JSON aus einer Antwort, vom ersten { bis zum letzten }; sonst undefined. */
 export function jsonIn(answer: string): unknown {
@@ -87,7 +97,11 @@ function entkennunge(projects: string[], raw: unknown): unknown {
 
 export async function proposeFirm(ask: Ask, options: { wunsch: string; current?: FirmPlan; projects: string[] }): Promise<FirmPlan> {
   const { wunsch, current, projects } = options;
-  const check = (r: unknown) => parseFirmPlan(entkennunge(projects, r), [...projects, OPEN_PROJECT]).errors;
+  const check = (r: unknown) => {
+    const firma = isObject(r) ? r : {};
+    const namen = (Array.isArray(firma.raeume) ? firma.raeume : []).map((room: unknown) => (isObject(room) ? room.name : undefined));
+    return [...parseFirmPlan(entkennunge(projects, r), [...projects, OPEN_PROJECT]).errors, ...platzhalter([firma.name, ...namen])];
+  };
   const raw = await once(ask, FIRM_SYSTEM, firmPrompt(wunsch, current, projects), check);
   const plan = parseFirmPlan(entkennunge(projects, raw), [...projects, OPEN_PROJECT]).plan!;
   return plan;
@@ -106,7 +120,7 @@ function checkAgent(raeume: Room[], namen: string[]): (raw: unknown) => string[]
     if (typeof person.beschreibung !== "string" || !person.beschreibung.trim()) errors.push("beschreibung fehlt.");
     const raum = typeof person.raum === "string" ? person.raum : "";
     if (!workspace.some((r) => r.id === raum)) errors.push(`raum unbekannt: ${raum}. Möglich: ${workspace.map((r) => r.id).join(", ")}.`);
-    return errors;
+    return [...errors, ...platzhalter([name, rolle])];
   };
 }
 

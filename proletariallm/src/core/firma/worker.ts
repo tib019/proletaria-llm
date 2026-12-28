@@ -13,8 +13,11 @@ import { MAX_NOTES_CHARS } from "./staff";
 import { resetWorkspace } from "./workspace";
 
 const SETUP_TIMEOUT_MS = 600_000;
+const MAX_DIFF_CHARS = 8000;
 const NOTES_SYSTEM = "Du führst das Notizbuch eines Software-Agenten. Antworte nur mit dem neuen, vollständigen Text des Notizbuchs, höchstens 1500 Zeichen, als Stichpunkte. " +
-  "Hinein gehört, was beim nächsten Auftrag im selben Projekt hilft: Aufbau, Befehle, Stil, Stolperfallen, berechtigte Einwände. Nicht hinein gehören Lob, Verlauf des Auftrags und Zugangsdaten. Überholtes streichen.";
+  "Nimm nur Tatsachen auf, die in Auftrag, Änderung, Einwänden oder altem Notizbuch belegt sind, keine Vermutungen. " +
+  "Hinein gehört nur, was beim nächsten Auftrag im selben Projekt hilft: Aufbau, Stil, Befehle, Stolperfallen. " +
+  "Nicht hinein gehören alles über diesen einen Auftrag, Kennungen, Commit-Nachrichten, Lob und Zugangsdaten. Behalte frühere Notizen, sofern sie nicht widerlegt sind.";
 
 type Emit = (event: WorkerEvent) => void;
 
@@ -63,9 +66,18 @@ async function pinHooks(order: WorkOrder): Promise<void> {
   process.env.GIT_CONFIG_COUNT = String(n + 1);
 }
 
-async function notes(runtime: AppRuntime, order: WorkOrder, course: string[], report: string, signal: AbortSignal): Promise<string> {
+/** Was der Lauf wirklich geändert hat; ohne das rät das Modell. Leer, wenn git scheitert. */
+async function changes(workspace: string, before: string): Promise<string> {
+  if (!before) return "";
+  const r = await runProcess("git", ["-C", workspace, "diff", "--no-ext-diff", before, "HEAD"], { timeoutMs: 120_000 });
+  if (r.code !== 0) return "";
+  const diff = r.stdout.trim();
+  return diff.length > MAX_DIFF_CHARS ? `${diff.slice(0, MAX_DIFF_CHARS)}\n… (gekürzt)` : diff;
+}
+
+async function notes(runtime: AppRuntime, order: WorkOrder, diff: string, course: string[], report: string, signal: AbortSignal): Promise<string> {
   const plan = await readFile(order.plan, "utf8");
-  const text = await complete(runtime, NOTES_SYSTEM, `Bisheriges Notizbuch:\n${order.notizen || "(leer)"}\n\nAuftrag:\n${plan.slice(0, 4000)}\n\nEinwände unterwegs:\n${course.join("\n\n").slice(0, 4000) || "keine"}\n\nErgebnis:\n${report.slice(0, 1500)}`, signal);
+  const text = await complete(runtime, NOTES_SYSTEM, `Bisheriges Notizbuch:\n${order.notizen || "(leer)"}\n\nAuftrag:\n${plan.slice(0, 4000)}\n\n${diff ? `Änderung:\n${diff}\n\n` : ""}Einwände unterwegs:\n${course.join("\n\n").slice(0, 4000) || "keine"}\n\nErgebnis:\n${report.slice(0, 1500)}`, signal);
   return text.trim().slice(0, MAX_NOTES_CHARS);
 }
 
@@ -88,10 +100,12 @@ export async function runWorkOrder(order: WorkOrder, emit: Emit, signal: AbortSi
     });
     await setUp(runtime, order, signal);
     await pinHooks(order);
+    const before = (await runProcess("git", ["-C", order.workspace, "rev-parse", "HEAD"])).stdout.trim();
     report = (await runtime.services.runPlan!({ planPath: order.plan, cwd: order.workspace, extra: { umsetzer: order.umsetzer, pruefer: order.pruefer } })).report;
     if (outcome !== "stopped") {
       // Ohne neue Notizen gilt der Auftrag trotzdem
-      const text = await notes(runtime, order, problems, report, signal).catch(() => "");
+      const diff = await changes(order.workspace, before);
+      const text = await notes(runtime, order, diff, problems, report, signal).catch(() => "");
       if (text) emit({ type: "notizen", text });
     }
   } catch (error) {

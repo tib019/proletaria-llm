@@ -42,6 +42,7 @@ test("ein Auftrag läuft im eigenen Prozess: Verlauf, Commit, Notizen, zuletzt d
   expect(asked("sorgfältiger Entwickler")).toContain("Du heißt Jette.");
   expect(asked("Code-Prüfer")).toContain("Du heißt Hein.");
   expect(asked("Notizbuch")).toContain("- alt");
+  expect(asked("Notizbuch")).toContain("+neu");
 }, 60_000);
 test("ohne Vertrauen startet nichts, auch nicht der Einrichtungsbefehl", async () => {
   const { end, model, path } = await order({ einrichten: "mkdir angelegt" }, { trusted: false });

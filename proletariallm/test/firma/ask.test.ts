@@ -50,3 +50,18 @@ test("Einstellen: Vorschlag wird geprüft und nachgebessert", async () => {
   expect(prompts[1]).toContain("schon vergeben: Hein");
   expect(prompts[1]).toContain("raum unbekannt: treff");
 });
+test("abgeschriebene Platzhalter führen zu genau einer Nachfrage", async () => {
+  for (const kopie of [firm(room({ name: "<Name des Raums>" })), JSON.stringify({ ...JSON.parse(firm(room())), name: "<Name der Firma>" })]) {
+    const { ask, prompts } = scripted(kopie, firm(room()));
+    expect((await proposeFirm(ask, { wunsch: "x", projects })).raeume[0].name).toBe("Stuur");
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("Platzhalter");
+  }
+  const person = { name: "Jette", rolle: "tester", raum: "stuur", beschreibung: "Du prüfst." };
+  for (const over of [{ name: "<Vorname>" }, { rolle: "<rolle>" }]) {
+    const { ask, prompts } = scripted(JSON.stringify({ ...person, ...over }), JSON.stringify(person));
+    expect(await proposeAgent(ask, { satz: "x", raeume: [room()] as FirmPlan["raeume"], namen: [] })).toEqual(person);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("Platzhalter");
+  }
+});
