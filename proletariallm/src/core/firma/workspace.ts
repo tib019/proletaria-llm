@@ -1,5 +1,6 @@
 import { lstat, mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { folderKey } from "@/client/desktop/instance";
 import { runProcess } from "@/runtime/tools/core/util";
 
 export interface Workspace { repo: string; path: string; branch: string; target: string }
@@ -13,7 +14,18 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 const SAFE = /^[a-z0-9-]{1,60}$/;
 
-export async function createWorkspace(options: { repo: string; root: string; agent: string; job: string }): Promise<Workspace> {
+const chains = new Map<string, Promise<unknown>>();
+/** Was am selben Repo arbeitet, läuft nacheinander: Zwei Merges zugleich zerstören den Index. */
+function inRepo<T>(repo: string, action: () => Promise<T>): Promise<T> {
+  const key = folderKey(repo);
+  const done = (chains.get(key) ?? Promise.resolve()).then(action);
+  chains.set(key, done.catch(() => undefined));
+  return done;
+}
+
+export const createWorkspace = (options: { repo: string; root: string; agent: string; job: string }): Promise<Workspace> => inRepo(options.repo, () => create(options));
+
+async function create(options: { repo: string; root: string; agent: string; job: string }): Promise<Workspace> {
   const { repo, root, agent, job } = options;
   if (!SAFE.test(agent) || !SAFE.test(job)) throw new Error("Ungültige Kennung für den Workspace.");
   const target = await git(repo, "symbolic-ref", "--short", "HEAD").catch(() => { throw new Error("Im Projekt ist kein Branch ausgecheckt."); });
@@ -53,7 +65,9 @@ async function untrackedInTheWay(ws: Workspace): Promise<boolean> {
 
 const merging = async (repo: string) => (await git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").catch(() => "")) !== "";
 
-export async function acceptWorkspace(ws: Workspace): Promise<MergeResult> {
+export const acceptWorkspace = (ws: Workspace): Promise<MergeResult> => inRepo(ws.repo, () => accept(ws));
+
+async function accept(ws: Workspace): Promise<MergeResult> {
   // Sonst würde der falsche Stand gemergt und die eigentliche Arbeit danach gelöscht
   if ((await branchOf(ws.path)) !== ws.branch) return { ok: false, reason: "anderer_branch" };
   if (await git(ws.path, "status", "--porcelain", "--untracked-files=normal")) return { ok: false, reason: "offene_aenderungen" };
@@ -71,7 +85,7 @@ export async function acceptWorkspace(ws: Workspace): Promise<MergeResult> {
     return { ok: false, reason: "konflikt" };
   }
   // Gemergt ist gemergt: Ein gesperrter Ordner macht die Abnahme nicht ungültig
-  try { await discardWorkspace(ws); } catch { return { ok: true, uebrig: ws.path }; }
+  try { await discard(ws); } catch { return { ok: true, uebrig: ws.path }; }
   return { ok: true };
 }
 
@@ -91,8 +105,15 @@ export async function saveWorkspace(ws: Workspace, message: string): Promise<voi
 /** Alles, was der Workspace gegenüber dem Projekt ändert. */
 export const workspaceDiff = (ws: Workspace): Promise<string> => git(ws.repo, "diff", `${ws.target}...${ws.branch}`);
 
+/** Sichert dasselbe als Datei, die sich anwenden lässt: mit Binärdateien und ohne den Umweg über Text. */
+export async function saveDiff(ws: Workspace, file: string): Promise<void> {
+  await git(ws.repo, "diff", "--binary", `--output=${file}`, `${ws.target}...${ws.branch}`);
+}
+
 /** Lässt sich wiederholen, falls beim ersten Mal noch etwas gesperrt war. */
-export async function discardWorkspace(ws: Workspace): Promise<void> {
+export const discardWorkspace = (ws: Workspace): Promise<void> => inRepo(ws.repo, () => discard(ws));
+
+async function discard(ws: Workspace): Promise<void> {
   // Zweimal --force: auch gesperrte Worktrees. Scheitert git, räumt rm den Rest weg oder meldet, was klemmt
   await git(ws.repo, "worktree", "remove", "--force", "--force", ws.path).catch(() => undefined);
   await rm(ws.path, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });

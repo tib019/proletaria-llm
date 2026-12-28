@@ -10,7 +10,7 @@ import type { WorkerEvent, WorkOrder } from "./protocol";
 import { JobQueue, type Job } from "./queue";
 import { missingStaff, roleDescription } from "./roles";
 import { Staff, summarize, type Agent, type NewAgent, type RecordSummary } from "./staff";
-import { acceptWorkspace, createWorkspace, discardWorkspace, saveWorkspace, workspaceDiff } from "./workspace";
+import { acceptWorkspace, createWorkspace, discardWorkspace, saveDiff, saveWorkspace, workspaceDiff } from "./workspace";
 
 /** Was mit den Leuten eines wegfallenden Raums geschieht: Kennung eines anderen Raums oder „entlassen“ */
 export type Moves = Record<string, string>;
@@ -47,6 +47,7 @@ export interface FirmaDeps {
 }
 
 const MAX_HINT = 12_000;
+const FAILURE = "Woran es zuletzt lag:\n";
 const UNTRUSTED = "Du hast diesem Projektordner nicht vertraut, deshalb bleibt der Raum geschlossen.";
 const ACTIVE = ["arbeitet", "prueft", "braucht_dich"];
 const REASONS = {
@@ -68,6 +69,8 @@ export class Firma {
   /** Gerade ändert ein Klick das Team */
   private staffing = false;
   private closing = false;
+  /** Wie viele kick() gerade einen Auftrag aus der Warteschlange holen */
+  private picking = 0;
   private readonly workers = new Map<string, Worker>();
   private readonly running = new Set<Promise<void>>();
   /** Aufträge, an denen gerade ein Klick arbeitet */
@@ -90,7 +93,7 @@ export class Firma {
   }
 
   /** Belegt die Firma gerade das Modell? */
-  get busy(): boolean { return this.thinking || this.queue.list().some((job) => ACTIVE.includes(job.status)); }
+  get busy(): boolean { return this.thinking || this.picking > 0 || this.queue.list().some((job) => ACTIVE.includes(job.status)); }
 
   async view(): Promise<FirmaView> {
     const agenten = await Promise.all((await this.staff.list()).map(async (agent) => {
@@ -124,7 +127,7 @@ export class Firma {
     if (!plan) throw new Error(errors.join("\n"));
     const { besetzt } = await this.compare(plan);
     const staff = await this.staff.list();
-    const target = (room: string) => plan.raeume.find((r) => r.id === umzug[room]);
+    const target = (room: string) => plan.raeume.find((r) => r.id === umzug[room] && r.art === "workspace");
     for (const room of besetzt) if (umzug[room] !== "entlassen" && !target(room)) throw new Error(`Wohin mit den Leuten aus ${this.room(room)?.name ?? room}?`);
     // Offene Arbeit hängt am Projekt des Raums
     for (const old of this.plan?.raeume ?? []) {
@@ -132,12 +135,13 @@ export class Firma {
       if (next && next.projekt === old.projekt) continue;
       if (this.open().some((job) => job.raum === old.id)) throw new Error(`Im Raum ${old.name} ist noch Arbeit offen. Nimm sie erst ab oder verwirf sie.`);
     }
-    await this.save(plan);
+    // Der Plan gilt erst, wenn das Team dazu passt: So gelingt nach einem Fehler der zweite Versuch
     for (const agent of staff.filter((a) => besetzt.includes(a.raum))) {
       if (umzug[agent.raum] === "entlassen") await this.staff.fire(agent.id);
       else await this.staff.move(agent.id, umzug[agent.raum]);
     }
     for (const person of missingStaff(plan, await this.staff.list())) await this.staff.hire(person);
+    await this.save(plan);
     this.proposal = null;
   }
 
@@ -161,7 +165,11 @@ export class Firma {
 
   private async employ(person: NewAgent): Promise<void> {
     if (!this.workrooms().some((room) => room.id === person.raum)) throw new Error("Diesen Raum gibt es nicht.");
-    await this.staff.hire({ name: person.name.trim(), rolle: person.rolle.trim().toLowerCase(), raum: person.raum, beschreibung: person.beschreibung.trim() || roleDescription(person.rolle) });
+    const name = person.name.trim();
+    if (!name) throw new Error("Gib der Person einen Namen.");
+    const same = (other: string) => other.toLocaleLowerCase("de") === name.toLocaleLowerCase("de");
+    if ((await this.staff.list()).some((agent) => same(agent.name))) throw new Error(`Es heißt schon jemand ${name}. Wähle einen anderen Namen.`);
+    await this.staff.hire({ name, rolle: person.rolle.trim().toLowerCase(), raum: person.raum, beschreibung: person.beschreibung.trim() || roleDescription(person.rolle) });
     this.candidate = null;
   }
 
@@ -192,6 +200,10 @@ export class Firma {
     if (!projekt) throw new Error("Dieser Raum hat kein Projekt.");
     // Jetzt fragen, solange der Nutzer davorsitzt, nicht erst mitten in der Warteschlange
     if (!(await this.deps.trusted(projekt))) throw new Error(UNTRUSTED);
+    // Während der Frage kann sich das Team geändert haben
+    const still = (await this.staff.list()).some((a) => a.id === agent.id && a.raum === agent.raum);
+    if (this.staffing) throw new Error("Am Team wird gerade etwas geändert. Warte, bis das fertig ist.");
+    if (!still || this.room(agent.raum)?.projekt !== projekt) throw new Error(`${agent.name} ist nicht mehr in diesem Raum. Gib den Auftrag noch einmal.`);
     const job = await this.queue.add({ raum: agent.raum, agent: agent.id, auftrag });
     this.deps.changed();
     this.kick();
@@ -220,7 +232,11 @@ export class Firma {
       if (!["zur_abnahme", "gescheitert", "angehalten"].includes(job.status)) throw new Error("Dieser Auftrag lässt sich gerade nicht zurückgeben.");
       if (job.status === "zur_abnahme" && !text.trim()) throw new Error("Schreib dazu, was anders werden soll.");
       if (job.workspace) await saveWorkspace(job.workspace, `Zwischenstand ${id}.${job.runde}`);
-      const hinweis = [text.trim(), job.status === "gescheitert" ? `Woran es zuletzt lag:\n${job.bericht ?? ""}` : ""].filter(Boolean).join("\n\n").slice(0, MAX_HINT);
+      const why = job.status === "gescheitert" ? `${FAILURE}${job.bericht ?? ""}`.slice(0, MAX_HINT / 2) : "";
+      // Ohne neuen Text bleibt der bisherige Hinweis, nur ein alter Fehlergrund weicht dem neuen
+      const previous = job.hinweis ?? "";
+      const before = text.trim() || (why ? previous.split(FAILURE)[0].trim() : previous);
+      const hinweis = [before.slice(0, MAX_HINT - why.length - 2), why].filter(Boolean).join("\n\n");
       await this.queue.update(id, { status: "wartet", runde: job.runde + 1, hinweis });
     });
     this.kick();
@@ -238,7 +254,7 @@ export class Firma {
       if (result.reason !== "konflikt") throw new Error(REASONS[result.reason]);
       // Neu ansetzen auf dem heutigen Stand; die alte Arbeit bleibt als Datei und als Vorlage
       const diff = await workspaceDiff(job.workspace);
-      await writeFile(join(this.folder(id), `runde-${job.runde}.diff`), diff);
+      await saveDiff(job.workspace, join(this.folder(id), `runde-${job.runde}.diff`));
       await discardWorkspace(job.workspace);
       await this.queue.update(id, { status: "wartet", workspace: undefined, eingerichtet: false, runde: job.runde + 1, hinweis: `Das Projekt hat sich inzwischen geändert, und deine Arbeit passte nicht mehr dazu. Setze den Auftrag auf dem neuen Stand noch einmal um. So sah deine Lösung aus:\n${diff}`.slice(0, MAX_HINT) });
     });
@@ -264,7 +280,9 @@ export class Firma {
   /** Füllt den freien Platz. Aufrufen, sobald etwas frei geworden sein könnte. */
   kick(): void {
     if (this.closing || this.paused || this.thinking || !this.deps.free()) return;
-    const work = this.queue.next().then(async (job) => { if (job) await this.work(job); });
+    if (!this.queue.list().some((job) => job.status === "wartet")) return;
+    this.picking += 1;
+    const work = this.queue.next().finally(() => { this.picking -= 1; }).then(async (job) => { if (job) await this.work(job); });
     const tracked = work.catch(() => undefined).finally(() => { this.running.delete(tracked); });
     this.running.add(tracked);
   }
@@ -325,13 +343,14 @@ export class Firma {
       }
     } catch (error) { end = { type: "ende", outcome: "failed", report: error instanceof Error ? error.message : String(error) }; }
     this.workers.delete(job.id);
-    this.halted.delete(job.id);
     const { outcome, report } = end;
     if (agent && begun) {
       const ergebnis = outcome === "done" ? "bestanden" as const : outcome === "failed" ? "gescheitert" as const : "angehalten" as const;
       await this.staff.record(agent.id, { auftrag: job.id, ergebnis, nachbesserungen: attempt, dauerMs: Date.now() - started, einwaende: problems, at: Date.now() }).catch(() => undefined);
     }
     await this.queue.update(job.id, { status: outcome === "done" ? "zur_abnahme" : outcome === "failed" ? "gescheitert" : "angehalten", bericht: report });
+    // Erst jetzt ist der Lauf nicht mehr aktiv: Ein Klick bis hierher darf die nächste Runde nicht treffen
+    this.halted.delete(job.id);
     this.deps.changed();
     this.kick();
   }
@@ -385,7 +404,20 @@ export class Firma {
     if (this.staffing) throw new Error("Am Team wird gerade etwas geändert. Warte, bis das fertig ist.");
     this.staffing = true;
     try { await action(); }
-    finally { this.staffing = false; this.deps.changed(); }
+    finally {
+      await this.recompare().catch(() => undefined);
+      this.staffing = false;
+      this.deps.changed();
+    }
+  }
+
+  /** Nach einer Änderung am Team sitzt vielleicht woanders jemand. */
+  private async recompare(): Promise<void> {
+    const old = this.proposal;
+    if (!old) return;
+    const next = await this.compare(old.plan);
+    // Inzwischen verworfen oder ersetzt: dann bleibt es dabei
+    if (this.proposal === old) this.proposal = next;
   }
 
   /** Ein Doppelklick darf nicht zweimal mergen. */
