@@ -78,7 +78,8 @@ export function parsePlan(markdown: string): Plan {
     const blocks = fences(body);
     const git = blocks.filter((b) => SHELL.has(b.lang)).map((b) => b.code).join("\n");
     const files = [...git.matchAll(/^\s*git add\s+(.+)$/gm)].flatMap((m) => m[1].trim().split(/\s+/)).filter((f) => !f.startsWith("-") && f !== ".").map((f) => f.replace(/^["']|["']$/g, ""));
-    const expected = [...body.matchAll(/Tests\s+(\d+)\s+passed/g)].at(-1)?.[1];
+    // Zitate sind fremder Text, etwa ein eingefügtes Testprotokoll
+    const expected = [...body.replace(/^ *>.*$/gm, "").matchAll(/Tests\s+(\d+)\s+passed/g)].at(-1)?.[1];
     return {
       id: head.id, title: head.title, body, files,
       commitMessage: /^\s*git commit\s+-m\s+(["'])([\s\S]+?)\1/m.exec(git)?.[2],
