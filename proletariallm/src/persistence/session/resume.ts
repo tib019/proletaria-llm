@@ -21,6 +21,12 @@ function isRecent(session: SessionState, now = Date.now()): boolean {
   return Number.isFinite(last) && now - last < RESUME_HOURS * 3_600_000;
 }
 
+/** Ein Stand nur im Speicher: Der gespeicherte gehört dem Fenster, in dem das Projekt vielleicht gerade offen ist. */
+export async function detachedState(cwd: string): Promise<ResumeResult> {
+  const sessionState = createSessionState(asSessionId(crypto.randomUUID()), cwd);
+  return { appState: { ...createAppState(), currentSessionId: sessionState.id }, sessionState, repository: new LocalStateRepository(createPersistencePaths(cwd)), resumed: false };
+}
+
 export async function loadOrCreateRuntimeState(cwd: string, fresh = false): Promise<ResumeResult> {
   const repository = new LocalStateRepository(createPersistencePaths(cwd));
   const storedAppState = await repository.loadAppState();

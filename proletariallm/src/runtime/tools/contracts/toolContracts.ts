@@ -70,7 +70,8 @@ export interface ToolServices {
   askPermission?: (toolName: string, input: Record<string, unknown>, reason: string) => Promise<boolean>;
   runSubagent?: (request: SubagentRequest) => Promise<string>;
   /** Arbeitet einen Plan mit Subagenten ab (core/plan) */
-  runPlan?: (request: { planPath: string; range?: string }) => Promise<{ ok: boolean; report: string }>;
+  /** cwd: Repo, falls nicht der Startordner. extra: Zusatz zum Auftrag je Rolle, z. B. Stellenbeschreibung und Notizen */
+  runPlan?: (request: { planPath: string; range?: string; cwd?: string; extra?: { umsetzer?: string; pruefer?: string } }) => Promise<{ ok: boolean; report: string }>;
   webSearchUrl?: string;
   /** Gemessene Zeichen je Token, gilt für die ganze Sitzung (core/agent/contextBudget.ts) */
   charsPerToken?: number;

@@ -44,7 +44,7 @@ import { PLAN_SYSTEM_PROMPTS, planTools } from "@/core/plan/tools";
 import { TraceCollector } from "@/core/training/traces";
 import { bashTool } from "@/runtime/tools/core/bashTool";
 import type { AgentEventSink, AgentRunSink, AgentTurnResult } from "@/core/agent/types";
-import { loadOrCreateRuntimeState } from "@/persistence/session";
+import { detachedState, loadOrCreateRuntimeState } from "@/persistence/session";
 import type { LocalStateRepository } from "@/persistence/storage";
 import type { AppConfig } from "@/config/defaults";
 import { asSessionId, type PermissionMode } from "@/shared/types";
@@ -63,6 +63,8 @@ export interface RuntimeConfigOverrides {
   permissionMode?: PermissionMode;
   voice?: boolean;
   fresh?: boolean;
+  /** Auftrag der Firma: liest und schreibt keinen Stand des Projekts und startet keine MCP-Server */
+  detached?: boolean;
   /** nur für Tests: statt ~/.proletaria für eigene Plugins, Skills, Agenten und Befehle */
   home?: string;
 }
@@ -137,7 +139,7 @@ export async function createAppRuntime(
   const addedEnv = Object.keys(settings.env ?? {}).filter((key) => process.env[key] === undefined);
   for (const key of addedEnv) process.env[key] = settings.env![key];
 
-  const { appState, sessionState, repository, resumed } = await loadOrCreateRuntimeState(cwd, overrides?.fresh);
+  const { appState, sessionState, repository, resumed } = await (overrides?.detached ? detachedState(cwd) : loadOrCreateRuntimeState(cwd, overrides?.fresh));
   const resolvedConfig = applyRuntimeConfigOverrides(appState.config, settings, overrides);
   appState.config = resolvedConfig;
   appState.permissionContext = {
@@ -192,7 +194,7 @@ export async function createAppRuntime(
   // MCP
   const mcpServers: Record<string, McpServerConfig> = { ...(settings.mcpServers ?? {}) };
   for (const plugin of plugins) Object.assign(mcpServers, plugin.mcpServers);
-  const mcpClients = await connectMcpServers(mcpServers, cwd);
+  const mcpClients = overrides?.detached ? [] : await connectMcpServers(mcpServers, cwd);
   const mcpTools = mcpClients.flatMap((c) => c.toToolDefinitions());
 
   const gitRoot = findGitRoot(cwd);
@@ -310,7 +312,7 @@ export async function createAppRuntime(
     : new TraceCollector(join(home, "training", "verlaeufe.jsonl"), (text) => eventSink.current?.onNotice?.(text));
 
   // Plan-Modus: jede Aufgabe und jede Prüfung bekommt einen Agenten mit leerem Kontext und nur den nötigen Werkzeugen
-  const runPlanAgent = async (job: AgentJob): Promise<string> => {
+  const runPlanAgent = async (job: AgentJob, extra?: string): Promise<string> => {
     const agent = job.role === "pruefer" ? "Prüfer" : "Umsetzer";
     const label = `${job.taskId} ${agent}`;
     // Der Bereich Pläne liest die Schritte aus dem Hauptverlauf, deshalb gehen sie an beide
@@ -341,7 +343,7 @@ export async function createAppRuntime(
         onToolEnd: (name, toolResult) => { main.onToolEnd?.(name, toolResult); run?.onToolEnd?.(name, toolResult); }
       }
     });
-    const result = await reported(run, () => engine.runTurn({ prompt: job.prompt }));
+    const result = await reported(run, () => engine.runTurn({ prompt: extra ? `${extra}\n\n${job.prompt}` : job.prompt }));
     // Als Fehler melden: der Plan bleibt dann unterbrochen stehen, statt Halbfertiges zu prüfen
     if (result.stoppedBy === "aborted") throw new Error("Vom Nutzer angehalten.");
     // Der Plan kann in einem anderen Repo arbeiten als dem Startordner: Dessen Einstellung zählt auch
@@ -352,8 +354,8 @@ export async function createAppRuntime(
     }
     return result.assistantText;
   };
-  services.runPlan = ({ planPath, range }) => runPlan({ planPath, cwd: runtimeContext.cwd, range }, {
-    runAgent: runPlanAgent,
+  services.runPlan = ({ planPath, range, cwd: repo = runtimeContext.cwd, extra }) => runPlan({ planPath, cwd: repo, range }, {
+    runAgent: (job) => runPlanAgent(job, extra?.[job.role]),
     log: (text) => eventSink.current?.onNotice?.(text),
     onEvent(event) {
       if (event.type === "done") traces?.passed(event.task, event.commit);
