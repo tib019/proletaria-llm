@@ -6,6 +6,7 @@ const PATHS = {
   design: "M4 20l1-4.5L16.5 4 20 7.5 8.5 19zM14 6.5 17.5 10",
   analysis: "M5 19v-8M12 19V5M19 19v-5M3 21.5h18",
   folder: "M4 6h5.5l2 2.5H20V18H4z",
+  firma: "M4 20V9l6-4v4l6-4v15M16 11h4v9M3 20h18M8 13v3M12 13v3",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
   plus: "M12 5v14M5 12h14",
   more: "M5 12h.01M12 12h.01M19 12h.01",

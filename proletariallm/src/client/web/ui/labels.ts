@@ -1,4 +1,5 @@
 import type { PermissionMode } from "@/shared/types";
+import type { JobStatus as OrderStatus } from "@/core/firma/queue";
 import type { PlanPhase } from "@/core/plan/events";
 import type { JobStatus, ToolStatus, UiJob, UiPlanTask, UiWriting } from "../state";
 
@@ -86,3 +87,7 @@ export function formatDate(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
 }
+
+export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
+  wartet: "wartet", arbeitet: "arbeitet", prueft: "prüft", braucht_dich: "braucht dich", zur_abnahme: "zur Abnahme", gescheitert: "gescheitert", angehalten: "angehalten", fertig: "fertig"
+};

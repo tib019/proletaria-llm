@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { applyEvent, emptyState, type ClientMessage, type ProjectSummary, type UiInfo } from "../state";
+import { applyFirma, isFirmaEvent, waitingForUser, type FirmaMessage, type FirmaState } from "../firma-state";
 import { Analysis } from "./Analysis";
 import { Chat } from "./Chat";
 import type { Draft } from "./Composer";
 import { connect } from "./connection";
 import { Design, type Refusal } from "./Design";
+import { Firma } from "./Firma";
 import { Icon } from "./Icon";
 import { Inspector } from "./Inspector";
 import { Palette, type PaletteEntry } from "./Palette";
@@ -28,14 +30,26 @@ export function App() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   /** steigt, wenn ein Chat umbenannt oder gelöscht wurde */
   const [changes, setChanges] = useState(0);
+  const [firma, setFirma] = useState<FirmaState | null>(null);
+  const [firmaError, setFirmaError] = useState("");
+  /** abgelehnte Nachricht, damit ihr Text nicht verloren geht */
+  const [returned, setReturned] = useState<FirmaMessage>();
   const [info, setInfo] = useState<UiInfo | null>(null);
   const [draft, setDraft] = useState<Draft>();
-  const out = useRef<(message: ClientMessage) => void>(() => undefined);
+  const out = useRef<(message: ClientMessage | FirmaMessage) => void>(() => undefined);
   const send = useCallback((message: ClientMessage) => out.current(message), []);
+  const sendFirma = useCallback((message: FirmaMessage) => {
+    setFirmaError("");
+    setReturned((old) => (old?.type === message.type ? undefined : old));
+    out.current(message);
+  }, []);
 
   useEffect(() => {
     out.current = connect((event) => {
-      if (event.type === "returned") setDraft((old) => ({ text: event.text, images: event.images, n: (old?.n ?? 0) + 1 }));
+      if (isFirmaEvent(event)) {
+        if (event.type === "firma_refused") { setFirmaError(event.message); setReturned(event.request); }
+        else setFirma((old) => applyFirma(old, event));
+      } else if (event.type === "returned") setDraft((old) => ({ text: event.text, images: event.images, n: (old?.n ?? 0) + 1 }));
       else if (event.type === "design_refused") setRefusal((old) => ({ ...event, n: (old?.n ?? 0) + 1 }));
       else {
         if (event.type === "design") setRefusal(undefined);
@@ -58,7 +72,7 @@ export function App() {
 
   // Mit dem letzten Fenster endet das Programm und damit die laufende Arbeit
   const busy = running || (state.analysis?.running ?? false);
-  const guard = busy && info?.folders === true;
+  const guard = (busy || (firma?.jobs.some((j) => j.status === "running") ?? false)) && info?.folders === true;
   useEffect(() => {
     if (!guard) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -92,6 +106,7 @@ export function App() {
       { id: "plans", label: "Pläne", hint: "Bereich", run: () => show("plans") },
       { id: "design", label: "Design", hint: "Bereich", run: () => show("design") },
       { id: "analysis", label: "Analyse", hint: "Bereich", run: () => show("analysis") },
+      ...(info?.firma ? [{ id: "firma", label: "Firma", hint: "Bereich", run: () => show("firma") }] : []),
       { id: "settings", label: "Einstellungen", hint: "Bereich", run: () => show("settings") },
       ...(busy ? [] : projects.flatMap(({ folder, sessions }) => sessions.filter((s) => s.id !== status.sessionId).map((s) => ({ id: `s-${s.id}`, label: s.title, hint: folder === status.cwd ? "Chat" : `Chat in ${folderName(folder)}`, run: () => { send({ type: "open_session", id: s.id, folder }); show("agent"); } })))),
       ...(info?.commands ?? []).map((c) => ({ id: `c-${c.name}`, label: `/${c.name}`, hint: c.detail, run: insert(c.name) })),
@@ -107,7 +122,7 @@ export function App() {
   return (
     <div className="app" data-panel={panel ?? undefined} data-job={(wide && view !== "design") || undefined} data-view={view}>
       {!online && <p className="offline" role="alert">{denied ? "Diese Adresse gilt nicht mehr. Starte ProletariaLLM neu." : "Verbindung unterbrochen, verbinde neu …"}</p>}
-      <Sidebar view={view} current={status.sessionId} projects={projects} open={status.cwd} running={busy} plan={progress} folder={info?.folders ? status.cwd : undefined} onView={show} send={send} onSearch={() => { setPanel(null); setSearching(""); }} />
+      <Sidebar view={view} current={status.sessionId} projects={projects} open={status.cwd} running={busy} plan={progress} folder={info?.folders ? status.cwd : undefined} firma={info?.firma && { calls: waitingForUser(firma) }} onView={show} send={send} onSearch={() => { setPanel(null); setSearching(""); }} />
       <main>
         <header className="topbar">
           <button className="round open-left" aria-label="Navigation" aria-expanded={panel === "left"} onClick={() => setPanel(panel === "left" ? null : "left")}><Icon name="menu" /></button>
@@ -117,6 +132,7 @@ export function App() {
         {view === "plans" && <div className="view scroll"><Plans key={status.cwd} state={state} send={send} online={online} onAgent={() => show("agent")} /></div>}
         {designSeen && <div className="view" hidden={view !== "design"}><Design onHandover={(text) => { show("agent"); setDraft((old) => ({ text, below: true, n: (old?.n ?? 0) + 1 })); }} key={status.cwd} state={state} send={send} online={online} vision={info?.vision} refusal={refusal} /></div>}
         {analysisSeen && <div className="view scroll" hidden={view !== "analysis"}><Analysis key={status.cwd} state={state} send={send} online={online} /></div>}
+        {view === "firma" && <div className="view scroll"><Firma state={firma} hint={info?.firma?.hinweis} error={firmaError} returned={returned} online={online} send={sendFirma} /></div>}
         {view === "settings" && <div className="view scroll">{info ? <Settings info={info} status={status} send={send} /> : <p className="hint settings">Lädt …</p>}</div>}
       </main>
       <Inspector state={agent} job={job} onJob={openJob} send={send} />
