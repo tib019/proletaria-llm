@@ -14,7 +14,7 @@ const FIRM_SYSTEM = `Du richtest eine Firma aus Software-Agenten ein. Antworte n
 Das zeigt nur die Form. Ersetze jeden Platzhalter in <> durch einen echten Wert und übernimm nie einen.
 
 - Lege nur die Räume, Rollen und Anzahlen an, die der Wunsch verlangt. Gemeinschaftsräume nur, wenn der Wunsch sie verlangt.
-- Ein Raum heißt wie im Wunsch genannt, sonst wie sein Projekt.
+- Ein Raum heißt wie im Wunsch genannt, sonst wie der Ordner seines Projekts. Kennungen wie P1 sind nie ein Name.
 - Ist der Wunsch ganz unbestimmt: ein Raum für P1 mit einem Entwickler.
 - stil: ${STYLES.join(", ")}.
 - art: workspace für Räume, in denen an einem Projekt gearbeitet wird; gemeinschaft für alle anderen.
