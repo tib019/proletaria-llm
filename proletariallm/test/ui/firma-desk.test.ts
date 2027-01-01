@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FirmaDesk } from "@/client/web/firma";
 import { applyFirma, type FirmaEvent, type FirmaState } from "@/client/web/firma-state";
@@ -104,3 +105,26 @@ test("Programm: die Firma überlebt den Ordnerwechsel, ein zweites Programm beko
   expect((await second.info()).firma!.hinweis).toContain("anderen Fenster");
   await second.close();
 }, 60_000);
+
+test("Server: Pläne eines Raums ansehen und vergeben, fremde Ordner nicht", async () => {
+  const { desk: firma } = await desk();
+  await firma.handle({ type: "firma_propose", wunsch: "Los" });
+  await firma.handle({ type: "firma_adopt", projekte: {}, umzug: {} });
+  await until(() => firma.snapshot().view.firma !== null);
+  const [folder] = firma.snapshot().view.bekannt;
+  await writeFile(join(folder, "plan.md"), "# Regeln\n\n# T01 – Eins\n\n```bash\ngit add a.txt\ngit commit -m \"feat: Eins\"\n```\n");
+  const backend = { snapshot: () => emptyState(), subscribe: () => () => undefined, firma } as unknown as UiBackend;
+  const ui = startUiServer(backend, { port: 0, key: "geheim" });
+  ends.push(ui.stop);
+  const get = (path: string, query: Record<string, string>, cookie = `plm_${ui.port}=geheim`) => fetch(`http://127.0.0.1:${ui.port}/api/firma/${path}?${new URLSearchParams(query)}`, { headers: { cookie } });
+  expect(await (await get("plans", { projekt: folder })).json()).toMatchObject([{ file: "plan.md", tasks: 1, committed: 0 }]);
+  const plan = (await (await get("plan", { projekt: folder, datei: "plan.md" })).json()) as { digest: string; tasks: unknown[] };
+  expect(plan.tasks).toHaveLength(1);
+  expect((await get("plans", { projekt: folder }, "")).status).toBe(401);
+  const foreign = await get("plans", { projekt: "C:/fremd" });
+  expect([foreign.status, await foreign.text()]).toEqual([404, "Dieses Projekt gehört zu keinem Raum."]);
+  expect((await get("plan", { projekt: folder, datei: "../plan.md" })).status).toBe(404);
+  await expect(firma.handle({ type: "firma_plan", an: "eins", datei: "plan.md", digest: "alt" })).rejects.toThrow("geändert, seit du ihn angesehen hast");
+  await firma.handle({ type: "firma_plan", an: "eins", datei: "plan.md", digest: plan.digest });
+  await until(() => firma.snapshot().view.auftraege[0]?.plan?.datei === "plan.md");
+});
