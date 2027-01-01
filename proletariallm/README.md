@@ -1,35 +1,29 @@
-# ProletariaLLM Runtime
+# ProletariaLLM: Anleitung
 
-`proletariallm` ist die lokale, provider-unabhängige Agenten-Runtime im Repo
-`proletaria-llm` (Unterordner `proletariallm/`, TypeScript). Ziel:
+Das Programm im Ordner `proletariallm/`: ein lokaler Agent, unabhängig vom Modellanbieter (TypeScript, Bun, React).
+Einen Überblick über das Projekt gibt die [README im Hauptordner](../README.md).
 
-- Code- und Dateiarbeit
-- Shell-Automation
-- später Browser- und Desktop-Bedienung
-- kontrollierte autonome Arbeitsabläufe
+**Inhalt:** [Kurzstart](#kurzstart) · [Oberfläche](#oberfläche-im-browser) · [Firma](#firma-räume-mit-dauerhaften-agenten) · [Pläne](#pläne-mit-subagenten-abarbeiten) · [Design](#webseiten-apps-canvas-und-logos-entwerfen) · [Skills und Plugins](#skills-und-plugins-aus-claude-code) · [Web und GitHub](#web-und-github) · [Lokales Modell](#mit-lokalem-modell) · [Kontextfenster](#kontextfenster) · [CLI](#cli)
 
-## Status
+## Was vorhanden ist
 
-Frühe Aufbauphase. Vorhanden sind:
-
-- Agentenkern mit REPL und Einmal-Modus, Agent-Loop bis zu 100 Durchläufe, Streaming (SSE)
-- Provider-Schicht: `stub-local` (Test) und `openai-compatible` (Ollama, llama.cpp, entfernte APIs)
-- Komplettes Tool-Set nach Vorbild Claude Code: bash, read, write, edit, multi_edit, notebook_edit,
+- Agent mit REPL, Einmal-Modus und Oberfläche, bis zu 100 Durchläufe je Auftrag, Streaming (SSE)
+- Anbieter: `openai-compatible` (Ollama, llama.cpp, entfernte APIs) und `stub-local` (nur zum Testen)
+- Werkzeuge nach dem Vorbild von Claude Code: bash, read, write, edit, multi_edit, notebook_edit,
   glob, grep, ls, web_fetch, web_search, todo_write, task (Subagenten), ask_user, skill, MCP
-- Hooks, Skills, Subagenten, Slash-Befehle, Plugins und MCP im Claude-Code-Format
-- Argumentbasierte Rechte (`bash(git push:*)`, `edit(/etc/**)`) und Sicherheits-Guard
-- Persistenz und Resume in `.proletaria/` im Arbeitsordner
+- Hooks, Skills, Subagenten, Slash-Befehle, Plugins und MCP im Format von Claude Code
+- Rechte je Argument (`bash(git push:*)`, `edit(/etc/**)`) und ein Schutz vor gefährlichen Befehlen
+- Firma: Räume mit dauerhaften Agenten, Aufträge und Pläne mit Abnahme
+- Sitzungen in `.proletaria/` im Arbeitsordner, jederzeit fortsetzbar
 
-Referenz: [`docs/assistant/TOOLS.md`](../docs/assistant/TOOLS.md) · Plan: [`docs/assistant/CONTEXT.md`](../docs/assistant/CONTEXT.md)
-
-Tests: `bun test`
+Alle Werkzeuge: [`docs/assistant/TOOLS.md`](../docs/assistant/TOOLS.md)
 
 ## Kurzstart
 
 ```bash
 cd proletaria-llm/proletariallm
-npm install            # oder: bun install
-npx tsx src/main.ts    # oder: bun run dev
+bun install
+bun run dev
 ```
 
 Ohne weitere Angaben läuft der Test-Provider `stub-local` (keine echte KI).
@@ -44,7 +38,7 @@ die überall gelten sollen, stehen in `~/.proletaria/settings.json`:
   "provider": "openai-compatible",
   "baseUrl": "http://localhost:11434/v1",
   "model": "proletaria-llm",
-  "contextTokens": 32768,
+  "contextTokens": 65536,
   "reasoning": "off"
 }
 ```
@@ -81,6 +75,27 @@ Programm nach etwa zehn Sekunden. Ist der Ordner schon offen, bringt ein weitere
 Bringt ein Ordner eigene Hooks, MCP-Server, Rechte oder einen gespeicherten Stand mit, fragt das Programm vor dem ersten
 Öffnen, ob du ihm vertraust, und wieder, wenn sich daran etwas ändert. Im Terminal und mit `--ui` ist es genauso; ohne
 Terminal (Skripte) bricht der Start ab, bis du den Ordner einmal mit `--trust` freigibst. Ollama und das Modell müssen installiert sein, sie stecken nicht in der exe.
+
+## Firma: Räume mit dauerhaften Agenten
+
+Nur im Programm (exe), nicht mit `--ui` und nicht im Terminal. Im Bereich „Firma“ beschreibst du, was du brauchst, etwa
+„Ein Raum für mein Projekt mit zwei Entwicklern und einem Tester“. Das Modell macht einen Vorschlag, übernommen wird er erst,
+wenn du zustimmst. Zur Auswahl stehen die Projektordner, die du schon einmal geöffnet hast.
+
+1. **Befehle festlegen:** Je Projekt trägst du ein, was einmal in jedem neuen Workspace läuft (etwa `bun install`) und was nach
+   jeder Umsetzung geprüft wird (etwa `bun test`). Diese Befehle laufen ohne weitere Rückfrage mit deinen Rechten.
+2. **Auftrag geben:** an den Raum oder an eine Person. Gearbeitet wird in einem eigenen Git-Worktree, ausgehend vom letzten Commit.
+   Dein Arbeitsstand bleibt unberührt.
+3. **Abnehmen:** Du siehst Bericht und Änderungen und nimmst ab, gibst mit einer Rückmeldung zurück oder verwirfst.
+   Erst die Abnahme bringt die Commits in dein Projekt. Gepusht wird nie.
+
+**Fertigen Plan geben:** Ein Raum übernimmt auch einen ganzen Plan aus dem Projekt (Aufbau wie unter [Pläne](#pläne-mit-subagenten-abarbeiten)).
+Du siehst vorher Aufgaben und Prüfbefehle, danach am Auftrag den Stand, zum Beispiel „3 von 9 · T04“. Ein Plan ist ein Auftrag mit einer Abnahme,
+jede Aufgabe ergibt einen eigenen Commit. Hält er an, kannst du die Plandatei korrigieren und beim Zurückgeben die neue Fassung verwenden;
+Erledigtes läuft nicht noch einmal. Grundlage: [ADR-012](../docs/assistant/adr/ADR-012-plan-als-ein-auftrag.md).
+
+Es arbeitet immer nur eine Person, weil sich alle eine Grafikkarte teilen. Die übrigen Aufträge warten. Jede Person führt ein Notizbuch und eine Akte.
+Unter „Einstellen“ kommen Leute dazu, unter „Umbauen“ änderst du die Räume. Gespeichert wird alles in `~/.proletaria/firma/`.
 
 ## Skills und Plugins aus Claude Code
 
@@ -235,11 +250,11 @@ ProletariaLLM verbinden, am zuverlässigsten per CLI-Optionen:
 
 ```bash
 # llama.cpp
-npx tsx src/main.ts --provider openai-compatible --base-url http://localhost:8080/v1 \
+bun run src/main.ts --provider openai-compatible --base-url http://localhost:8080/v1 \
   --model qwen3.6-35b-a3b --probe-provider
 
 # Ollama
-npx tsx src/main.ts --provider openai-compatible --base-url http://localhost:11434/v1 \
+bun run src/main.ts --provider openai-compatible --base-url http://localhost:11434/v1 \
   --model hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL --probe-provider
 ```
 
@@ -301,13 +316,15 @@ REPL-Befehle: `/help`, `/status`, `/mode <modus>`, `/think on|off`, `/clear`, `/
 ## Prüfen
 
 ```bash
-npm run check   # TypeScript-Typprüfung (tsc --noEmit)
+bun run check   # Typprüfung (tsc --noEmit)
+bun test        # alle Tests, ohne Modell und ohne Grafikkarte
 ```
 
 ## Weitere Doku
 
-- Modellwahl und AMD-Einrichtung: `PROLETARIA/docs/guides/LOKALE_MODELLE_RX9070XT.md`
-- Planung: `../PROLETARIALLM_*.md`
+- Entscheidungen (ADR): [`docs/assistant/adr/`](../docs/assistant/adr/)
+- Entwürfe und Umsetzungspläne: [`docs/superpowers/`](../docs/superpowers/)
+- Frühe Planung: `../PROLETARIALLM_*.md`
 
 ## Kontextfenster
 

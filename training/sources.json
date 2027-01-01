@@ -1,0 +1,4 @@
+{
+  "_hinweis": "Online-Quellen für den Korpus. Eigene Liste unter data/sources.json anlegen, sie hat Vorrang und bleibt lokal. Je Eintrag: key, author, title, year, category, url, follow_links. 'url' ist eine Text- oder Inhaltsverzeichnis-Seite; bei follow_links=true werden die Kapitel-Links im selben Ordner mitgeladen.",
+  "sources": []
+}

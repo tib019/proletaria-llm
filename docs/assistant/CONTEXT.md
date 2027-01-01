@@ -1,5 +1,7 @@
 # CONTEXT.md — ProletariaLLM Home-Assistant
 
+> **Stand 2027-01-01:** Phase 1 (Werkzeuge) ist umgesetzt, aus Phase 2 das Streaming; Router und 8B-Modell entfallen (ADR-009). Sprache und OS-Integration (Phasen 3 bis 5) sind noch nicht begonnen. Dazugekommen sind Oberfläche, Design und Firma, beschrieben in [`proletariallm/README.md`](../../proletariallm/README.md).
+
 ## 1 · Auftrag
 
 Aus ProletariaLLM wird ein lokaler Home-Assistant, der:
@@ -37,9 +39,7 @@ graph LR
   VAD --> STT[whisper.cpp<br/>large-v3-turbo]
   STT -->|Prompt| D[proletariallm-daemon]
   D --> Agent[Agent-Loop<br/>Hooks · Rechte · Skills]
-  Agent --> R{Router}
-  R -->|Gespräch| M1[proletaria-llm-ft]
-  R -->|Tools / Code| M2[Qwen unverändert]
+  Agent --> M[proletaria-llm<br/>Qwen 3.8-27B]
   Agent --> T[Built-in Tools]
   Agent --> MCP[MCP-Server<br/>Desktop · Browser · …]
   Agent -->|Text-Stream| TTS[Piper TTS]
@@ -78,6 +78,9 @@ graph LR
 | [007](adr/ADR-007-vram-budget.md) | GPU fürs LLM, Speech auf CPU |
 | [008](adr/ADR-008-streaming.md) | SSE-Streaming im Provider, TTS satzweise |
 | [009](adr/ADR-009-ein-modell-27b.md) | Ein Modell (Qwen 3.8-27B), Fine-Tuning nur auf dem 27B auf gemieteter GPU, Export Q3 |
+| [010](adr/ADR-010-firma-ueber-den-projekten.md) | Die Firma ist eine Ebene über den Projekten |
+| [011](adr/ADR-011-auftrag-im-eigenen-prozess.md) | Ein Prozess je Auftrag, gewechselt wird zwischen Aufträgen |
+| [012](adr/ADR-012-plan-als-ein-auftrag.md) | Ein Plan ist ein Auftrag |
 
 ## 6 · Repo-Struktur & Doku
 
