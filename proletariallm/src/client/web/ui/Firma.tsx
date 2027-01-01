@@ -5,11 +5,14 @@ import type { Job } from "@/core/firma/queue";
 import type { NewAgent, RecordSummary } from "@/core/firma/staff";
 import type { FirmaMessage, FirmaState } from "../firma-state";
 import type { UiJob } from "../state";
+import { progressLabel } from "./FirmaPlan";
 import { JobDetail } from "./Jobs";
 import { ORDER_STATUS_LABELS } from "./labels";
 import { folderName } from "./Sessions";
 
 type Send = (message: FirmaMessage) => void;
+/** Bei einem Plan steht der Fortschritt davor. */
+const statusLabel = (job: Job) => [progressLabel(job), ORDER_STATUS_LABELS[job.status]].filter(Boolean).join(" · ");
 const WORKING: ReadonlyArray<Job["status"]> = ["arbeitet", "prueft", "braucht_dich"];
 const EXAMPLE = "Richte mir eine Coding-Agentur ein. Ein Raum für Stuur mit zwei Entwicklern und einem Tester, dazu ein Besprechungsraum.";
 const FIRE = "entlassen";
@@ -248,7 +251,7 @@ export function Order({ job, run, who, disabled, returned, onRestored, send, onB
       <div className="actions"><button className="quiet" autoFocus onClick={onBack}>← Zurück zur Firma</button></div>
       <section>
         <h1>{job.auftrag.split("\n")[0]}</h1>
-        <p className="hint">{who} · {ORDER_STATUS_LABELS[job.status]}{job.runde > 1 && ` · Runde ${job.runde}`}</p>
+        <p className="hint">{who} · {statusLabel(job)}{job.runde > 1 && ` · Runde ${job.runde}`}</p>
         {job.bericht && !working && <pre className="report">{job.bericht}</pre>}
       </section>
       {!working && job.status !== "fertig" && (
@@ -316,7 +319,7 @@ export function Firma({ state, hint, error, returned, online, send, onDismiss, o
             {auftraege.map((job) => (
               <button key={job.id} data-order={job.id} onClick={() => open(job.id)}>
                 <span className="name">{job.auftrag.split("\n")[0]}<small>{who(job)} · {firma?.raeume.find((room) => room.id === job.raum)?.name ?? job.raum}</small></span>
-                <span className="value">{ORDER_STATUS_LABELS[job.status]}</span>
+                <span className="value">{statusLabel(job)}</span>
               </button>
             ))}
           </div>
