@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PlanOffer, progressLabel } from "@/client/web/ui/FirmaPlan";
+import { NewerPlan, PlanOffer, progressLabel } from "@/client/web/ui/FirmaPlan";
 import type { PlanOverview } from "@/core/plan/overview";
 
 const ref = { datei: "plan.md", titel: "Umbau", digest: "alt" };
@@ -24,4 +24,12 @@ test("vor dem Übergeben stehen Aufgaben, Erledigtes und Befehle da", () => {
   const finished = overview();
   finished.tasks[1].committed = true;
   expect(offer(finished)).toContain('<button class="primary" disabled="">Plan geben');
+});
+
+test("eine neue Fassung zeigt, was sie tut, sobald sie gelten soll", () => {
+  const newer = (checked: boolean) => renderToStaticMarkup(<NewerPlan plan={overview()} checked={checked} onChange={() => undefined} />);
+  expect(newer(true)).toContain("Neue Fassung verwenden");
+  expect(newer(true)).toContain("T02 Zwei");
+  expect(newer(true)).toContain(">bun test</pre>");
+  expect(newer(false)).not.toContain("T02 Zwei");
 });

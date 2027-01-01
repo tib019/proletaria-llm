@@ -5,7 +5,7 @@ import type { Job } from "@/core/firma/queue";
 import type { NewAgent, RecordSummary } from "@/core/firma/staff";
 import type { FirmaMessage, FirmaState } from "../firma-state";
 import type { UiJob } from "../state";
-import { progressLabel, RoomPlans } from "./FirmaPlan";
+import { NewerPlan, progressLabel, RoomPlans, useNewerPlan } from "./FirmaPlan";
 import { JobDetail } from "./Jobs";
 import { ORDER_STATUS_LABELS } from "./labels";
 import { folderName } from "./Sessions";
@@ -230,10 +230,12 @@ export function UnifiedDiff({ text }: { text: string }) {
   return <pre className="diff"><code>{text.split("\n").map((line, i) => <span key={i} className={`line ${kind(line)}`}>{line}{"\n"}</span>)}</code></pre>;
 }
 
-export function Order({ job, run, who, disabled, returned, onRestored, send, onBack }: { job: Job; run?: UiJob; who: string; disabled: boolean; returned?: FirmaMessage; onRestored: () => void; send: Send; onBack: () => void }) {
+export function Order({ job, projekt, run, who, disabled, returned, onRestored, send, onBack }: { job: Job; projekt?: string; run?: UiJob; who: string; disabled: boolean; returned?: FirmaMessage; onRestored: () => void; send: Send; onBack: () => void }) {
   const [diff, setDiff] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useReturned(returned?.type === "firma_back" && returned.id === job.id ? returned.text : undefined, onRestored);
+  const newer = useNewerPlan(job, projekt);
+  const [useNewer, setUseNewer] = useState(true);
   const working = WORKING.includes(job.status);
   const key = diffKey(job);
   useEffect(() => {
@@ -266,7 +268,8 @@ export function Order({ job, run, who, disabled, returned, onRestored, send, onB
           {back && (
             <>
               <label>Rückmeldung<textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Was soll anders werden?" /></label>
-              <div className="actions"><button disabled={disabled || (job.status === "zur_abnahme" && !note.trim())} onClick={() => { send({ type: "firma_back", id: job.id, text: note }); setNote(""); }}>Zurückgeben</button></div>
+              {newer && <NewerPlan plan={newer} checked={useNewer} onChange={setUseNewer} />}
+              <div className="actions"><button disabled={disabled || (job.status === "zur_abnahme" && !note.trim())} onClick={() => { send({ type: "firma_back", id: job.id, text: note, ...(newer && useNewer ? { digest: newer.digest } : {}) }); setNote(""); }}>Zurückgeben</button></div>
             </>
           )}
         </section>
@@ -303,7 +306,7 @@ export function Firma({ state, hint, error, returned, online, send, onDismiss, o
   return (
     <>
     {error && <div className="firma-alert"><p className="error" role="alert">{error}</p><button className="quiet" aria-label="Meldung schließen" onClick={onDismiss}>Schließen</button></div>}
-    {order && <Order key={order.id} job={order} run={jobs.find((job) => job.id === order.id)} who={who(order)} disabled={!online} returned={returned} onRestored={onRestored} send={send} onBack={() => open("")} />}
+    {order && <Order key={order.id} job={order} projekt={firma?.raeume.find((room) => room.id === order.raum)?.projekt} run={jobs.find((job) => job.id === order.id)} who={who(order)} disabled={!online} returned={returned} onRestored={onRestored} send={send} onBack={() => open("")} />}
     {/* nur versteckt, damit Getipptes und Aufgeklapptes bleibt */}
     <div hidden={Boolean(order)} ref={list}>
     <div className="settings firma">

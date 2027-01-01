@@ -77,3 +77,20 @@ export function RoomPlans({ projekt, an, disabled, send }: { projekt: string; an
     </details>
   );
 }
+
+/** Der Plan im Projekt, falls er neuer ist als der, an dem der Auftrag gerade hängt. */
+export function useNewerPlan(job: Job, projekt?: string): PlanOverview | undefined {
+  const waiting = job.status === "gescheitert" || job.status === "angehalten";
+  const { data } = useLoaded<PlanOverview>(projekt && job.plan && !job.plan.fertig && waiting ? planUrl(projekt, job.plan.datei) : "");
+  return data && data.digest !== job.plan?.digest ? data : undefined;
+}
+
+/** Fragt beim Zurückgeben, ob die neue Fassung gelten soll. */
+export function NewerPlan({ plan, checked, onChange }: { plan: PlanOverview; checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <section className="proposal" aria-label="Neue Fassung des Plans">
+      <label className="check"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />Der Plan im Projekt ist neuer. Neue Fassung verwenden</label>
+      {checked && <PlanFacts plan={plan} />}
+    </section>
+  );
+}
