@@ -115,3 +115,11 @@ test("gespeicherte Befehle kommen an, ohne Getipptes zu überschreiben", () => {
   expect(followSaved(" bun test \n\n", "", "bun test")).toBe("bun test");
   expect(followSaved("halb getippt", "alt", "neu")).toBe("halb getippt");
 });
+test("Pläne: nur ein Raum mit Leuten nimmt sie an, der Fortschritt steht am Auftrag", () => {
+  expect(show()).toContain("Fertigen Plan geben");
+  expect(show({ agenten: [] })).not.toContain("Fertigen Plan geben");
+  const plan = { datei: "plan.md", titel: "Umbau", digest: "x" };
+  const planned = job({ status: "arbeitet", auftrag: "Plan: Umbau", plan, stand: { erledigt: 1, gesamt: 3, aufgabe: "T02" } });
+  expect(show({ auftraege: [planned] })).toContain(">1 von 3 · T02 · arbeitet<");
+  expect(order(planned)).toContain("1 von 3 · T02 · arbeitet");
+});

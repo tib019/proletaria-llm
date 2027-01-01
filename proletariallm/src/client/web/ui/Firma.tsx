@@ -5,7 +5,7 @@ import type { Job } from "@/core/firma/queue";
 import type { NewAgent, RecordSummary } from "@/core/firma/staff";
 import type { FirmaMessage, FirmaState } from "../firma-state";
 import type { UiJob } from "../state";
-import { progressLabel } from "./FirmaPlan";
+import { progressLabel, RoomPlans } from "./FirmaPlan";
 import { JobDetail } from "./Jobs";
 import { ORDER_STATUS_LABELS } from "./labels";
 import { folderName } from "./Sessions";
@@ -211,6 +211,7 @@ function RoomCard({ room, view, disabled, returned, onRestored, send }: { room: 
             </select>
           </label>
           <Ask label="Was ist zu tun?" button="Auftrag geben" disabled={disabled} returned={mine?.auftrag} onRestored={onRestored} onSend={(auftrag) => send({ type: "firma_assign", an: people.some((agent) => agent.id === to) ? to : room.id, auftrag })} />
+          {room.projekt && <RoomPlans key={room.projekt} projekt={room.projekt} an={people.some((agent) => agent.id === to) ? to : room.id} disabled={disabled} send={send} />}
         </>
       )}
     </section>

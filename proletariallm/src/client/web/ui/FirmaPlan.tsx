@@ -1,5 +1,8 @@
+import { useEffect, useState } from "react";
 import type { Job } from "@/core/firma/queue";
-import type { PlanOverview } from "@/core/plan/overview";
+import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
+import type { FirmaMessage } from "../firma-state";
+import { PlanList } from "./Plans";
 
 /** „3 von 9 · T04“; leer, wenn der Auftrag kein Plan ist */
 export function progressLabel({ plan, stand }: Pick<Job, "plan" | "stand">): string {
@@ -32,5 +35,45 @@ export function PlanOffer({ plan, disabled, onGive }: { plan: PlanOverview; disa
       {finished && <p className="hint">In diesem Plan ist nichts mehr offen.</p>}
       <div className="actions"><button className="primary" disabled={disabled || finished} onClick={onGive}>Plan geben</button></div>
     </section>
+  );
+}
+
+interface Loaded<T> { url: string; data?: T; error?: string }
+
+/** Lädt, sobald sich die Adresse ändert; leer heißt nichts laden. Eine späte Antwort zur alten Adresse zählt nicht. */
+function useLoaded<T>(url: string): Loaded<T> {
+  const [state, setState] = useState<Loaded<T>>({ url: "" });
+  useEffect(() => {
+    setState({ url });
+    if (!url) return;
+    let current = true;
+    void fetch(url).then(async (r) => {
+      if (!r.ok) throw new Error(await r.text());
+      const data = (await r.json()) as T;
+      if (current) setState({ url, data });
+    }).catch((e: Error) => { if (current) setState({ url, error: e.message }); });
+    return () => { current = false; };
+  }, [url]);
+  return state.url === url ? state : { url };
+}
+const planUrl = (projekt: string, datei: string) => `/api/firma/plan?${new URLSearchParams({ projekt, datei })}`;
+
+/** Die Pläne des Projekts, geladen erst beim Aufklappen. */
+export function RoomPlans({ projekt, an, disabled, send }: { projekt: string; an: string; disabled: boolean; send: (message: FirmaMessage) => void }) {
+  const [open, setOpen] = useState(false);
+  const [file, setFile] = useState("");
+  const list = useLoaded<PlanSummary[]>(open ? `/api/firma/plans?${new URLSearchParams({ projekt })}` : "");
+  const plan = useLoaded<PlanOverview>(open && file ? planUrl(projekt, file) : "");
+  const error = list.error ?? plan.error;
+  const give = (chosen: PlanOverview) => { send({ type: "firma_plan", an, datei: chosen.file, digest: chosen.digest }); setFile(""); };
+  return (
+    <details className="list" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary><span>Fertigen Plan geben</span></summary>
+      <div className="person">
+        {error ? <p className="error" role="alert">{error}</p> : open && (!list.data || (file && !plan.data)) && <p className="hint" role="status">Lädt …</p>}
+        {list.data && <PlanList plans={list.data} current={file} onSelect={setFile} />}
+        {plan.data && <PlanOffer plan={plan.data} disabled={disabled} onGive={() => give(plan.data!)} />}
+      </div>
+    </details>
   );
 }
