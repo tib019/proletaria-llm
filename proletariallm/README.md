@@ -198,7 +198,7 @@ geschriebenes Skript könnte noch Verbindungen anstoßen und so Inhalte des Entw
 
 ## Analyse mit anti-ki
 
-Ist [anti-ki](https://github.com/tib019/anti-ki) als MCP-Server eingetragen, prüft der Bereich „Analyse“ der Oberfläche Texte auf Narrative und zeigt Themen, Netzwerk, zeitnahe Cluster und Quellen des Archivs.
+Ist anti-ki als MCP-Server eingetragen, prüft der Bereich „Analyse“ der Oberfläche Texte auf Narrative und zeigt Themen, Netzwerk, zeitnahe Cluster und Quellen des Archivs.
 
 Eintrag in `~/.proletaria/settings.json`, der Name muss `anti-ki` lauten:
 

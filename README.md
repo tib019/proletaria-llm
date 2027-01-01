@@ -12,7 +12,7 @@ Entwickelt von Tobias Buß. Das Projekt ist in Arbeit, Schnittstellen und Dateif
 | **Pläne** | Arbeitet einen Markdown-Plan Aufgabe für Aufgabe ab: umsetzen, prüfen, begutachten, lokal committen |
 | **Firma** | Räume mit dauerhaften Agenten für mehrere Projekte. Jeder Auftrag läuft in einem eigenen Git-Worktree und kommt erst nach deiner Abnahme ins Projekt |
 | **Design** | Entwirft Webseiten, App-Oberflächen, Canvas und Logos, direkt in der Vorschau bearbeitbar |
-| **Analyse** | Wertet Texte und Quellen aus, wenn [anti-ki](https://github.com/tib019/anti-ki) eingerichtet ist |
+| **Analyse** | Wertet Texte und Quellen aus, wenn anti-ki eingerichtet ist |
 | **Erweiterungen** | Skills, Plugins, Hooks und MCP-Server im Format von Claude Code |
 
 Bedienen lässt es sich als Windows-Programm, im Browser oder im Terminal. Die Firma gibt es nur im Windows-Programm.
