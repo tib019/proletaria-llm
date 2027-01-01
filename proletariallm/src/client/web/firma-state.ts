@@ -26,7 +26,10 @@ export type FirmaMessage =
   /** an: Raum oder Person */
   | { type: "firma_assign"; an: string; auftrag: string }
   | { type: "firma_stop" | "firma_resume" | "firma_front" | "firma_accept" | "firma_discard"; id: string }
-  | { type: "firma_back"; id: string; text: string }
+  /** digest: die angesehene Fassung des Plans */
+  | { type: "firma_plan"; an: string; datei: string; digest: string }
+  /** digest: korrigierte Fassung des Plans übernehmen */
+  | { type: "firma_back"; id: string; text: string; digest?: string }
   | { type: "firma_pause"; on: boolean };
 
 export const isFirmaEvent = (event: UiEvent | FirmaEvent): event is FirmaEvent => event.type.startsWith("firma");

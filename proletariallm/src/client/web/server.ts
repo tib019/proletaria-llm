@@ -35,7 +35,7 @@ export interface UiBackend {
   antiKi(view: AntiKiView, params: URLSearchParams): Promise<unknown>;
   readonly design: Pick<DesignDesk, "list" | "preview" | "export" | "style">;
   /** nur im Programm */
-  readonly firma?: Pick<FirmaDesk, "snapshot" | "subscribe" | "handle" | "diff">;
+  readonly firma?: Pick<FirmaDesk, "snapshot" | "subscribe" | "handle" | "diff" | "plans" | "planOverview">;
 }
 
 const MIN_WIDTH = 320;
@@ -164,6 +164,11 @@ export function startUiServer(backend: UiBackend, options: { port?: number; key?
       }
       if (request.method === "GET" && url.pathname === "/api/firma/diff" && backend.firma) {
         try { return Response.json({ diff: await backend.firma.diff(url.searchParams.get("id") ?? "") }); }
+        catch (error) { return rejected(error instanceof Error ? error.message : String(error), 404); }
+      }
+      if (request.method === "GET" && (url.pathname === "/api/firma/plans" || url.pathname === "/api/firma/plan") && backend.firma) {
+        const projekt = url.searchParams.get("projekt") ?? "";
+        try { return Response.json(url.pathname === "/api/firma/plans" ? await backend.firma.plans(projekt) : await backend.firma.planOverview(projekt, url.searchParams.get("datei") ?? "")); }
         catch (error) { return rejected(error instanceof Error ? error.message : String(error), 404); }
       }
       const design = request.method === "GET" && url.pathname.startsWith("/api/design") && await serveDesign(backend.design, url.pathname, url.searchParams);

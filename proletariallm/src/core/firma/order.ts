@@ -35,3 +35,9 @@ export function refusedChecks(pruefen: string[]): string[] {
   const angenommen = new Set(plan.checks);
   return pruefen.filter((befehl) => !angenommen.has(befehl));
 }
+
+/** Ein fertiger Plan, dazu die Prüfbefehle des Projekts. Der Text des Plans bleibt, wie er ist. */
+export function roomPlan(markdown: string, pruefen: string[]): string {
+  if (!pruefen.length) return markdown;
+  return ["## Prüfung", "```bash", ...pruefen, "```", "", markdown.replace(/^\uFEFF/, "")].join("\n");
+}

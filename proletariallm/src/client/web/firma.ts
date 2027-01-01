@@ -1,4 +1,5 @@
 import type { Firma, FirmaDeps } from "@/core/firma/firma";
+import type { PlanOverview, PlanSummary } from "@/core/plan/overview";
 import { applyFirma, type FirmaEvent, type FirmaMessage, type FirmaState } from "./firma-state";
 
 /** Verbindet die Firma mit den Fenstern: ein Stand, daraus Ereignisse. */
@@ -36,6 +37,8 @@ export class FirmaDesk {
     return () => { this.listeners.delete(listener); };
   }
   diff(id: string): Promise<string> { return this.firma.diff(id); }
+  plans(projekt: string): Promise<PlanSummary[]> { return this.firma.plans(projekt); }
+  planOverview(projekt: string, datei: string): Promise<PlanOverview> { return this.firma.planOverview(projekt, datei); }
   kick(): void { this.firma.kick(); }
   close(): Promise<void> { return this.firma.close(); }
 
@@ -55,7 +58,8 @@ export class FirmaDesk {
       case "firma_front": return firma.moveToFront(message.id);
       case "firma_accept": return firma.accept(message.id);
       case "firma_discard": return firma.discard(message.id);
-      case "firma_back": return firma.sendBack(message.id, message.text);
+      case "firma_plan": await firma.assignPlan(message.an, message.datei, message.digest); return;
+      case "firma_back": return firma.sendBack(message.id, message.text, message.digest);
       case "firma_pause": return firma.pause(message.on);
     }
   }

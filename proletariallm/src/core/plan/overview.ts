@@ -18,6 +18,9 @@ export interface PlanOverview {
   resume: string | null;
 }
 
+/** Kennung des Plans: gestartet wird nur, was angesehen wurde. */
+export const planDigest = (markdown: string): string => createHash("sha256").update(markdown).digest("hex");
+
 const MAX_DEPTH = 5;
 const MAX_FILES = 2000;
 const MAX_DIRS = 5000;
@@ -76,6 +79,7 @@ export async function listPlans(cwd: string): Promise<PlanSummary[]> {
   }));
 }
 
+/** Übersicht über einen Plan: was er verlangt, was schon committet ist, was ihn blockiert. */
 export async function inspectPlan(cwd: string, file: string): Promise<PlanOverview> {
   const found = (await markdownFiles(cwd)).includes(file) ? await readPlan(cwd, file) : undefined;
   if (!found) throw new Error(`Plan nicht gefunden: ${file}`);
@@ -85,7 +89,7 @@ export async function inspectPlan(cwd: string, file: string): Promise<PlanOvervi
   return {
     file,
     title: titleOf(found),
-    digest: createHash("sha256").update(markdown).digest("hex"),
+    digest: planDigest(markdown),
     checks: [...new Set(plan.tasks.flatMap((t) => commandsFor(plan.checks, t)))],
     tasks: plan.tasks.map((t) => ({ id: t.id, title: t.title, files: t.files, committed: !open.has(t) })),
     blocker: start.blocker ?? null,

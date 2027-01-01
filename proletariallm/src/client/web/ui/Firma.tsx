@@ -5,11 +5,14 @@ import type { Job } from "@/core/firma/queue";
 import type { NewAgent, RecordSummary } from "@/core/firma/staff";
 import type { FirmaMessage, FirmaState } from "../firma-state";
 import type { UiJob } from "../state";
+import { NewerPlan, progressLabel, RoomPlans, useNewerPlan } from "./FirmaPlan";
 import { JobDetail } from "./Jobs";
 import { ORDER_STATUS_LABELS } from "./labels";
 import { folderName } from "./Sessions";
 
 type Send = (message: FirmaMessage) => void;
+/** Bei einem Plan steht der Fortschritt davor. */
+const statusLabel = (job: Job) => [progressLabel(job), ORDER_STATUS_LABELS[job.status]].filter(Boolean).join(" · ");
 const WORKING: ReadonlyArray<Job["status"]> = ["arbeitet", "prueft", "braucht_dich"];
 const EXAMPLE = "Richte mir eine Coding-Agentur ein. Ein Raum für Stuur mit zwei Entwicklern und einem Tester, dazu ein Besprechungsraum.";
 const FIRE = "entlassen";
@@ -208,6 +211,7 @@ function RoomCard({ room, view, disabled, returned, onRestored, send }: { room: 
             </select>
           </label>
           <Ask label="Was ist zu tun?" button="Auftrag geben" disabled={disabled} returned={mine?.auftrag} onRestored={onRestored} onSend={(auftrag) => send({ type: "firma_assign", an: people.some((agent) => agent.id === to) ? to : room.id, auftrag })} />
+          {room.projekt && <RoomPlans key={room.projekt} projekt={room.projekt} an={people.some((agent) => agent.id === to) ? to : room.id} disabled={disabled} send={send} />}
         </>
       )}
     </section>
@@ -226,10 +230,12 @@ export function UnifiedDiff({ text }: { text: string }) {
   return <pre className="diff"><code>{text.split("\n").map((line, i) => <span key={i} className={`line ${kind(line)}`}>{line}{"\n"}</span>)}</code></pre>;
 }
 
-export function Order({ job, run, who, disabled, returned, onRestored, send, onBack }: { job: Job; run?: UiJob; who: string; disabled: boolean; returned?: FirmaMessage; onRestored: () => void; send: Send; onBack: () => void }) {
+export function Order({ job, projekt, run, who, disabled, returned, onRestored, send, onBack }: { job: Job; projekt?: string; run?: UiJob; who: string; disabled: boolean; returned?: FirmaMessage; onRestored: () => void; send: Send; onBack: () => void }) {
   const [diff, setDiff] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useReturned(returned?.type === "firma_back" && returned.id === job.id ? returned.text : undefined, onRestored);
+  const newer = useNewerPlan(job, projekt);
+  const [useNewer, setUseNewer] = useState(true);
   const working = WORKING.includes(job.status);
   const key = diffKey(job);
   useEffect(() => {
@@ -248,7 +254,7 @@ export function Order({ job, run, who, disabled, returned, onRestored, send, onB
       <div className="actions"><button className="quiet" autoFocus onClick={onBack}>← Zurück zur Firma</button></div>
       <section>
         <h1>{job.auftrag.split("\n")[0]}</h1>
-        <p className="hint">{who} · {ORDER_STATUS_LABELS[job.status]}{job.runde > 1 && ` · Runde ${job.runde}`}</p>
+        <p className="hint">{who} · {statusLabel(job)}{job.runde > 1 && ` · Runde ${job.runde}`}</p>
         {job.bericht && !working && <pre className="report">{job.bericht}</pre>}
       </section>
       {!working && job.status !== "fertig" && (
@@ -262,7 +268,8 @@ export function Order({ job, run, who, disabled, returned, onRestored, send, onB
           {back && (
             <>
               <label>Rückmeldung<textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Was soll anders werden?" /></label>
-              <div className="actions"><button disabled={disabled || (job.status === "zur_abnahme" && !note.trim())} onClick={() => { send({ type: "firma_back", id: job.id, text: note }); setNote(""); }}>Zurückgeben</button></div>
+              {newer && <NewerPlan plan={newer} checked={useNewer} onChange={setUseNewer} />}
+              <div className="actions"><button disabled={disabled || (job.status === "zur_abnahme" && !note.trim())} onClick={() => { send({ type: "firma_back", id: job.id, text: note, ...(newer && useNewer ? { digest: newer.digest } : {}) }); setNote(""); }}>Zurückgeben</button></div>
             </>
           )}
         </section>
@@ -299,7 +306,7 @@ export function Firma({ state, hint, error, returned, online, send, onDismiss, o
   return (
     <>
     {error && <div className="firma-alert"><p className="error" role="alert">{error}</p><button className="quiet" aria-label="Meldung schließen" onClick={onDismiss}>Schließen</button></div>}
-    {order && <Order key={order.id} job={order} run={jobs.find((job) => job.id === order.id)} who={who(order)} disabled={!online} returned={returned} onRestored={onRestored} send={send} onBack={() => open("")} />}
+    {order && <Order key={order.id} job={order} projekt={firma?.raeume.find((room) => room.id === order.raum)?.projekt} run={jobs.find((job) => job.id === order.id)} who={who(order)} disabled={!online} returned={returned} onRestored={onRestored} send={send} onBack={() => open("")} />}
     {/* nur versteckt, damit Getipptes und Aufgeklapptes bleibt */}
     <div hidden={Boolean(order)} ref={list}>
     <div className="settings firma">
@@ -316,7 +323,7 @@ export function Firma({ state, hint, error, returned, online, send, onDismiss, o
             {auftraege.map((job) => (
               <button key={job.id} data-order={job.id} onClick={() => open(job.id)}>
                 <span className="name">{job.auftrag.split("\n")[0]}<small>{who(job)} · {firma?.raeume.find((room) => room.id === job.raum)?.name ?? job.raum}</small></span>
-                <span className="value">{ORDER_STATUS_LABELS[job.status]}</span>
+                <span className="value">{statusLabel(job)}</span>
               </button>
             ))}
           </div>
