@@ -15,6 +15,8 @@ export interface WorkOrder {
   aufgabe?: string;
   /** Dahin wird danach zusammengeführt; erst nach „weiter“ vom Hauptprozess */
   sammelzweig?: string;
+  /** Sperrdatei: Jeder Prüfbefehl läuft darunter, damit nie zwei zugleich prüfen */
+  sperre?: string;
   /** nur für Tests: statt ~/.proletaria */
   home?: string;
 }

@@ -174,6 +174,7 @@ function Setup({ folder, view, disabled, send }: { folder: string; view: FirmaVi
   const saved = view.projekte[folder] ?? { einrichten: "", pruefen: [] };
   const [einrichten, setEinrichten] = useSaved(saved.einrichten);
   const [pruefen, setPruefen] = useSaved(saved.pruefen.join("\n"));
+  const [einzeln, setEinzeln] = useSaved(saved.einzeln ? "ja" : "");
   return (
     <details className="list">
       <summary><span>Befehle für {folderName(folder)}</span><span className="value">{saved.pruefen.length ? `${saved.pruefen.length} Prüfungen` : "keine Prüfung"}</span></summary>
@@ -181,7 +182,8 @@ function Setup({ folder, view, disabled, send }: { folder: string; view: FirmaVi
         <p className="hint">Diese Befehle laufen ohne weitere Rückfrage auf deinem Rechner, im Hauptordner des Repos.</p>
         <label>Einmal in jedem neuen Workspace<input value={einrichten} placeholder="bun install" onChange={(e) => setEinrichten(e.target.value)} /></label>
         <label>Nach jeder Umsetzung, ein Befehl je Zeile<textarea rows={3} value={pruefen} placeholder={"bun run check\nbun test"} onChange={(e) => setPruefen(e.target.value)} /></label>
-        <div className="actions"><button disabled={disabled} onClick={() => send({ type: "firma_setup", projekt: folder, setup: { einrichten, pruefen: pruefen.split("\n") } })}>Speichern</button></div>
+        <label className="check"><input type="checkbox" checked={einzeln === "ja"} onChange={(e) => setEinzeln(e.target.checked ? "ja" : "")} />Prüfungen nur einzeln, zum Beispiel bei festen Ports</label>
+        <div className="actions"><button disabled={disabled} onClick={() => send({ type: "firma_setup", projekt: folder, setup: { einrichten, pruefen: pruefen.split("\n"), einzeln: einzeln === "ja" } })}>Speichern</button></div>
       </div>
     </details>
   );

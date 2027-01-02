@@ -123,3 +123,8 @@ test("Pläne: nur ein Raum mit Leuten nimmt sie an, der Fortschritt steht am Auf
   expect(show({ auftraege: [planned] })).toContain(">1 von 3 · T02 · arbeitet<");
   expect(order(planned)).toContain("1 von 3 · T02 · arbeitet");
 });
+test("je Projekt lässt sich „Prüfungen nur einzeln“ ankreuzen", () => {
+  const box = (einzeln: boolean) => show({ projekte: { [room.projekt]: { einrichten: "", pruefen: [], einzeln } } });
+  expect(box(false)).toContain('<input type="checkbox"/>Prüfungen nur einzeln, zum Beispiel bei festen Ports');
+  expect(box(true)).toContain('<input type="checkbox" checked=""/>Prüfungen nur einzeln');
+});
