@@ -121,6 +121,8 @@ describe("Plan abarbeiten", () => {
     expect(await p.log()).toEqual(["start"]);
     expect(jobs.filter((j) => j.role === "umsetzer")).toHaveLength(3);
     expect(jobs.some((j) => j.taskId === "T02")).toBe(false);
+    // Erst schnell, dann gründlich: Der Umsetzer denkt ab der ersten Korrektur, der Prüfer immer
+    expect(jobs.map((j) => j.think)).toEqual([false, true, true, true, true, true]);
   }, 30_000);
   test("falsche Testzahl stoppt, fremde offene Änderungen verhindern den Start", async () => {
     const p = await project();

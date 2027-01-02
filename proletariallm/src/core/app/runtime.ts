@@ -333,7 +333,7 @@ export async function createAppRuntime(
       contextTokens: settings.contextTokens,
       visionModel: settings.visionModel,
       isSubagent: true,
-      reasoning: job.role === "pruefer" ? "on" : "off",
+      reasoning: job.think ? "on" : "off",
       events: {
         onText: (text) => run?.onText?.(text),
         onReasoning: (text) => run?.onReasoning?.(text),

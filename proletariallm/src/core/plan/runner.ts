@@ -8,6 +8,8 @@ export interface AgentJob {
   role: "umsetzer" | "pruefer";
   taskId: string;
   prompt: string;
+  /** Denken kostet Zeit: der Prüfer immer, der Umsetzer erst, wenn sein erster Versuch nicht reicht */
+  think: boolean;
   repo: string;
   /** nur diese Pfade darf der Umsetzer ändern; leer = ganzes Repo */
   files: string[];
@@ -247,7 +249,7 @@ async function execute(options: { planPath: string; cwd: string; range?: string 
         return report;
       };
       try {
-        await deps.runAgent({ role: "umsetzer", taskId: task.id, prompt: implementPrompt(plan.rules, task, problems), repo, files: task.files, runChecks });
+        await deps.runAgent({ role: "umsetzer", taskId: task.id, prompt: implementPrompt(plan.rules, task, problems), think: attempt > 0, repo, files: task.files, runChecks });
       } catch (error) { return interrupt(task, error); }
       // Maßgeblich ist die eigene Prüfung, nicht der Bericht des Agenten
       phase("pruefen");
@@ -261,7 +263,7 @@ async function execute(options: { planPath: string; cwd: string; range?: string 
       let review = "";
       let verdict: string | undefined;
       for (let tries = 0; tries < 2 && !verdict; tries += 1) {
-        try { review = await deps.runAgent({ role: "pruefer", taskId: task.id, prompt, repo, files: [], runChecks }); }
+        try { review = await deps.runAgent({ role: "pruefer", taskId: task.id, prompt, think: true, repo, files: [], runChecks }); }
         catch (error) { return interrupt(task, error); }
         verdict = [...review.matchAll(/URTEIL:\**\s*(OK|NACHBESSERN)/gi)].at(-1)?.[1].toUpperCase();
       }
