@@ -11,6 +11,7 @@ import { committedTasks } from "@/core/plan/runner";
 import { bashTool } from "@/runtime/tools/core/bashTool";
 import { runProcess } from "@/runtime/tools/core/util";
 import { integrate, type Integrated } from "./integrate";
+import { withLock } from "./lock";
 import type { WorkerEvent, WorkOrder, WorkStep } from "./protocol";
 import { MAX_NOTES_CHARS } from "./staff";
 import { resetWorkspace } from "./workspace";
@@ -69,6 +70,14 @@ async function pinHooks(order: WorkOrder): Promise<void> {
   process.env.GIT_CONFIG_COUNT = String(n + 1);
 }
 
+/** Jeder Prüfbefehl wartet, bis kein anderer Prozess prüft: run_checks, Abschlussprüfung und Einholen. */
+function checkOneByOne(runtime: AppRuntime, sperre: string, signal: AbortSignal): void {
+  const run = runtime.services.runCheck!;
+  // Ein Abbruch beim Warten zählt wie ein abgebrochener Befehl; so hält der Ablauf ordentlich an
+  runtime.services.runCheck = (command, cwd) => withLock(sperre, () => run(command, cwd), signal)
+    .catch((error) => { if (signal.aborted) return { ok: false, output: "Vom Nutzer angehalten." }; throw error; });
+}
+
 /** Was der Lauf wirklich geändert hat; ohne das rät das Modell. Leer, wenn git scheitert. */
 async function changes(workspace: string, before: string): Promise<string> {
   if (!before) return "";
@@ -120,6 +129,7 @@ export async function runWorkOrder(order: WorkOrder, emit: Emit, signal: AbortSi
       if (event.type === "end") outcome = event.outcome;
       emit({ type: "plan", event });
     });
+    if (order.sperre) checkOneByOne(runtime, order.sperre, signal);
     await setUp(runtime, order, signal);
     await pinHooks(order);
     const before = (await runProcess("git", ["-C", order.workspace, "rev-parse", "HEAD"])).stdout.trim();

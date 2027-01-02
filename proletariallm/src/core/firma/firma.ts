@@ -4,6 +4,7 @@ import { folderKey } from "@/client/desktop/instance";
 import { runProcess } from "@/runtime/tools/core/util";
 import { inspectPlan, listPlans, planDigest, type PlanOverview, type PlanSummary } from "@/core/plan/overview";
 import { proposeAgent, proposeFirm, type Ask } from "./ask";
+import { lockFile } from "./lock";
 import { orderPlan, roomPlan } from "./order";
 import { diffFirmPlan, parseFirmPlan, type FirmDiff, type FirmPlan, type Room } from "./plan";
 import type { StartWorker, Worker } from "./process";
@@ -544,6 +545,7 @@ export class Firma {
     const back = await this.feedback(job);
     const order: WorkOrder = {
       projekt, workspace: workspace.path, plan, einrichten, notizen, home: this.deps.home, ...part?.order,
+      sperre: setup.einzeln ? lockFile(this.deps.root, projekt) : undefined,
       umsetzer: [introduce(agent), notizen && `Deine Notizen aus früheren Aufträgen:\n${notizen}`, back.umsetzer].filter(Boolean).join("\n\n"),
       pruefer: [tester ? introduce(tester) : "", back.pruefer].filter(Boolean).join("\n\n")
     };

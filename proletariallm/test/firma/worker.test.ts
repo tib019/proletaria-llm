@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ensureTrust } from "@/core/app/trust";
+import { withLock } from "@/core/firma/lock";
 import { orderPlan, roomPlan } from "@/core/firma/order";
 import { startWorkerWith, workerCommand } from "@/core/firma/process";
 import type { WorkerEvent, WorkOrder } from "@/core/firma/protocol";
@@ -100,7 +101,7 @@ const ZWEI = ["T01", "T02"].map((id) => [`# ${id} – Datei ${id}`, `Lege ${id}.
 const teil = (texts: string[]) => texts.at(-1)!.includes("Setze genau EINE Aufgabe") ? { tool: "write", input: { file_path: "T02.txt", content: "neu\n" } } : willing(texts);
 
 /** Ein Teil eines geteilten Plans: T02 im Ordner einer Person, daneben der Sammelzweig. */
-async function part(pruefen: string[] = [], { plan: text = ZWEI, teile = undefined as string[] | undefined } = {}) {
+async function part(pruefen: string[] = [], { plan: text = ZWEI, teile = undefined as string[] | undefined, sperre = undefined as string | undefined } = {}) {
   const model = fakeModel(teil);
   ends.push(model.stop);
   const home = await tempDir("plm-heim-");
@@ -115,7 +116,7 @@ async function part(pruefen: string[] = [], { plan: text = ZWEI, teile = undefin
   const plan = join(home, "plan.md");
   await writeFile(plan, roomPlan(text, pruefen));
   const file = join(home, "auftrag.json");
-  await writeFile(file, JSON.stringify({ projekt, workspace: person.path, plan, einrichten: "", umsetzer: "", pruefer: "", notizen: "", home, aufgabe: "T02", sammelzweig: collector.branch, teile }));
+  await writeFile(file, JSON.stringify({ projekt, workspace: person.path, plan, einrichten: "", umsetzer: "", pruefer: "", notizen: "", home, aufgabe: "T02", sammelzweig: collector.branch, sperre, teile }));
   const events: WorkerEvent[] = [];
   const worker = startWorkerWith({ ...process.env })(file, (event) => events.push(event));
   const types = () => events.map((e) => e.type).filter((t) => ["bereit", "eingeholt", "ende"].includes(t));
@@ -169,6 +170,44 @@ test("ein Abbruch beim Warten auf „weiter“ endet mit „stopped“", async (
   p.worker.stop();
   expect(await p.end()).toMatchObject({ outcome: "stopped" });
   expect(p.types()).toEqual(["bereit", "ende"]);
+}, 90_000);
+/** Hält die Sperre, bis der Test sie freigibt */
+async function holding(file: string) {
+  let free: () => void = () => undefined;
+  let taken: () => void = () => undefined;
+  const inside = new Promise<void>((done) => { taken = done; });
+  const done = withLock(file, () => new Promise<void>((resolve) => { free = resolve; taken(); }));
+  await inside;
+  return async () => { free(); await done; };
+}
+const checking = (events: WorkerEvent[]) => events.some((e) => e.type === "plan" && e.event.type === "phase" && e.event.phase === "pruefen");
+
+test("mit Sperre wartet jede Prüfung, im Plan-Ablauf wie nach dem Einholen", async () => {
+  const sperre = join(await tempDir("plm-sperre-"), "projekt");
+  let free = await holding(sperre);
+  const p = await part(["bun --version"], { sperre });
+  for (let i = 0; i < 1200 && !checking(p.events); i += 1) await Bun.sleep(25);
+  expect(checking(p.events)).toBe(true);
+  await Bun.sleep(1500);
+  expect(p.types()).toEqual([]);
+  await free();
+  await p.ready();
+  await p.foreign();
+  free = await holding(sperre);
+  p.worker.go();
+  await Bun.sleep(1500);
+  expect(p.types()).toEqual(["bereit"]);
+  await free();
+  expect(await p.end()).toMatchObject({ outcome: "done" });
+}, 90_000);
+test("ein Abbruch beim Warten auf die Sperre endet mit „stopped“", async () => {
+  const sperre = join(await tempDir("plm-sperre-"), "projekt");
+  const free = await holding(sperre);
+  const p = await part(["bun --version"], { sperre });
+  for (let i = 0; i < 1200 && !checking(p.events); i += 1) await Bun.sleep(25);
+  p.worker.stop();
+  expect(await p.end()).toMatchObject({ outcome: "stopped" });
+  await free();
 }, 90_000);
 test("das fertige Programm ruft sich selbst auf, sonst startet Bun die Quelle", () => {
   expect(workerCommand("a.json", "C:/dist/ProletariaLLM.exe")).toEqual(["C:/dist/ProletariaLLM.exe", "--firma-auftrag", "a.json"]);
