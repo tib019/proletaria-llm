@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PlanOverview } from "@/core/plan/overview";
 import { parsePlan } from "@/core/plan/parse";
 import { committedTasks } from "@/core/plan/runner";
 import { runProcess } from "@/runtime/tools/core/util";
-import { LOCKFILES } from "./integrate";
+import { LOCKSPECS } from "./integrate";
 import type { WorkerEvent, WorkOrder } from "./protocol";
 import { ACTIVE, type Job, type JobQueue, type PersonFolder, type PlanRef, type PlanStand } from "./queue";
 import { sharedState } from "./share";
@@ -94,10 +94,13 @@ export class SharedPlans {
   async prepare(job: Job, agent: string): Promise<{ workspace: Workspace; eingerichtet: boolean; /** Stand der Lockdateien, für den jetzt eingerichtet würde */ lock: string; order: Pick<WorkOrder, "aufgabe" | "sammelzweig" | "teile"> }> {
     const collector = this.job(job.teil!.von);
     const collected = collector.workspace!;
+    // Fehlt das Projekt nur kurz, sähe jeder Ordner kaputt aus: dann nichts anfassen
+    if (!(await intact(collected.repo))) throw new Error(`Das Projekt ${collected.repo} ist gerade nicht erreichbar. Nichts wurde geändert. Gib den Plan zurück, sobald es wieder da ist.`);
     let folder = collector.ordner?.find((o) => o.agent === agent);
     if (folder && !(await intact(folder.path))) {
       // Etwa nach einem Löschen, das an einem gesperrten Ordner hängen blieb
-      if (job.begonnen && job.workspace?.path === folder.path) await this.save(job).catch(() => undefined);
+      const held = this.parts(collector.id).find((p) => p.begonnen && p.workspace?.path === folder!.path);
+      if (held) await this.setAsideFolder(held, folder);
       await this.remove(folder);
       await this.change(collector.id, (_, c) => { c.ordner = c.ordner?.filter((o) => o.agent !== agent); });
       folder = undefined;
@@ -107,9 +110,13 @@ export class SharedPlans {
       const leftover = this.leftover(collector, agent);
       // Nach einem Absturz ist er angelegt, aber nicht vermerkt. Mit begonnener Arbeit bleibt er
       const held = this.parts(collector.id).find((p) => p.begonnen && p.workspace?.path === leftover.path);
-      if (held && await intact(leftover.path)) continues = held.id === job.id;
-      else await this.remove(leftover);
-      const workspace = held && existsSync(leftover.path) ? leftover : await createWorkspace({ repo: collected.repo, root: this.root, agent, job: collector.id, from: collected.branch });
+      const keep = held && await intact(leftover.path);
+      if (keep) continues = held.id === job.id;
+      else {
+        if (held && existsSync(leftover.path)) await this.setAsideFolder(held, leftover);
+        await this.remove(leftover);
+      }
+      const workspace = keep ? leftover : await createWorkspace({ repo: collected.repo, root: this.root, agent, job: collector.id, from: collected.branch });
       folder = { agent, ...workspace };
       const added = folder;
       await this.change(collector.id, (_, c) => { c.ordner = [...(c.ordner ?? []), added]; });
@@ -119,7 +126,9 @@ export class SharedPlans {
     // Ein halb gebautes Teil setzt ohne alles fort, sonst wäre die Arbeit weg
     if (!continues) {
       // Halbes in einem anderen Ordner, etwa von jemandem, den es nicht mehr gibt
-      if (job.begonnen && job.workspace && job.workspace.path !== path) await this.save(job).catch(() => undefined);
+      if (job.begonnen && job.workspace && job.workspace.path !== path && existsSync(job.workspace.path)) {
+        await this.save(job).catch(() => this.setAsideFolder(job, job.workspace!));
+      }
       await startFrom(workspace, collected.branch);
     }
     await this.queue.update(job.id, { workspace, begonnen: continues });
@@ -192,11 +201,35 @@ export class SharedPlans {
 
   /** Alles, was das Teil gegenüber dem Sammelzweig geändert hat, als Datei; liefert ihren Text. */
   private async save(job: Job): Promise<string> {
+    // In einem kaputten Ordner träfe git womöglich ein fremdes Repository darüber
+    if (!(await intact(job.workspace!.path))) throw new Error(`${job.workspace!.path} ist kein Arbeitsordner mehr.`);
     const file = this.diffFile(job);
     await mkdir(this.folder(job.id), { recursive: true });
     await saveWorkspace(job.workspace!, `Zwischenstand ${job.id}.${job.runde}`);
     await saveDiff(job.workspace!, file);
     return readFile(file, "utf8");
+  }
+
+  /** Ließ sich Halbes nicht sichern, wird der Ordner nie gelöscht, sondern umbenannt. Wirft mit dem neuen Ort. */
+  private async setAsideFolder(job: Job, folder: Workspace): Promise<never> {
+    const mark = `gerettet-${Date.now()}`;
+    const aside = `${folder.path}-${mark}`;
+    await rename(folder.path, aside).catch((error: unknown) => {
+      throw new Error(`Der Ordner ${folder.path} mit halber Arbeit lässt sich nicht zur Seite legen, vermutlich läuft dort noch ein Prozess. Beende ihn und gib den Plan zurück. (${error instanceof Error ? error.message : String(error)})`);
+    });
+    // Auch die Commits darin bleiben
+    await git(folder.repo, "worktree", "prune");
+    await git(folder.repo, "branch", "-m", folder.branch, `${folder.branch}-${mark}`).catch(() => undefined);
+    await this.change(job.teil!.von, (parts, collector) => {
+      for (const part of parts) if (part.workspace?.path === folder.path) Object.assign(part, { workspace: undefined, begonnen: false });
+      collector.ordner = collector.ordner?.filter((o) => o.path !== folder.path);
+    });
+    throw new Error(`Die halbe Arbeit ließ sich nicht sichern. Der Ordner liegt jetzt in ${aside}. Gib den Plan zurück.`);
+  }
+
+  /** Nach einer Änderung am Team kann ein Plan weiterlaufen oder festhängen. */
+  async settleAll(): Promise<void> {
+    for (const collector of this.queue.list().filter((j) => j.geteilt && j.status !== "fertig")) await this.change(collector.id, () => undefined);
   }
 
   /** halt beendet den Lauf eines Teils, das gerade arbeitet. */
@@ -281,6 +314,11 @@ export class SharedPlans {
   }
 
   async discard(collector: Job): Promise<void> {
+    const drop = () => this.queue.edit((jobs) => {
+      for (const job of jobs.filter((j) => j.id === collector.id || j.teil?.von === collector.id)) jobs.splice(jobs.indexOf(job), 1);
+    });
+    // Schon abgenommen: Ordner und Sammelzweig sind längst weg
+    if (!collector.workspace) return drop();
     // Zuerst alles anhalten, sonst startet ein Teil während des Aufräumens
     await this.queue.edit((jobs) => {
       const mine = jobs.filter((j) => j.id === collector.id || j.teil?.von === collector.id);
@@ -288,10 +326,8 @@ export class SharedPlans {
       for (const job of mine) job.status = "angehalten";
     });
     for (const folder of await this.folders(this.job(collector.id))) await discardWorkspace(folder);
-    if (collector.workspace) await discardWorkspace(collector.workspace);
-    await this.queue.edit((jobs) => {
-      for (const job of jobs.filter((j) => j.id === collector.id || j.teil?.von === collector.id)) jobs.splice(jobs.indexOf(job), 1);
-    });
+    await discardWorkspace(collector.workspace);
+    await drop();
   }
 
   /** Eine Person geht: Ihre Teile warten auf jemanden, ihre Ordner verschwinden. Offenes bleibt als Datei. */
@@ -356,6 +392,9 @@ const intact = async (path: string): Promise<boolean> => existsSync(join(path, "
 /** Ändert sich eine Lockdatei im Ordner, wird neu eingerichtet. */
 async function lockState(folder: string): Promise<string> {
   const hash = createHash("sha256");
-  for (const name of LOCKFILES) hash.update(await readFile(join(folder, name)).catch(() => ""));
+  // Alle versionierten, auch in Unterordnern
+  for (const name of (await git(folder, "ls-files", "-z", "--", ...LOCKSPECS)).split("\0").filter(Boolean)) {
+    hash.update(name).update(await readFile(join(folder, name)).catch(() => ""));
+  }
   return hash.digest("hex");
 }

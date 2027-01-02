@@ -588,6 +588,7 @@ export class Firma {
     }
     finally {
       await this.recompare().catch(() => undefined);
+      await this.shared.settleAll().catch(() => undefined);
       this.staffing = false;
       this.deps.changed();
       this.kick();

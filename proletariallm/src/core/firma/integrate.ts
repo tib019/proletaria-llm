@@ -3,7 +3,7 @@ import { git, gitFile, inRepo, MERGE_MARKER, resetWorkspace } from "./workspace"
 
 const MAX_OUTPUT = 2500;
 /** Ändert sich eine davon, muss neu eingerichtet werden. */
-export const LOCKFILES = ["bun.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "Cargo.lock"];
+export const LOCKSPECS = ["bun.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "Cargo.lock"].map((name) => `:(glob)**/${name}`);
 
 export interface Integrate {
   /** Ordner der Person; die Aufgabe ist dort committet */
@@ -41,7 +41,7 @@ export async function integrate({ workspace, sammelzweig, checks, run, setUp }: 
   if (conflict) return { ok: false, grund: "konflikt", text: `Konflikt beim Zusammenführen mit dem Sammelzweig in:\n${conflict}` };
   let green = false;
   try {
-    if (setUp && await git(workspace, "diff", "--name-only", "HEAD^1", "HEAD", "--", ...LOCKFILES)) {
+    if (setUp && await git(workspace, "diff", "--name-only", "HEAD^1", "HEAD", "--", ...LOCKSPECS)) {
       const result = await setUp();
       // Was dabei an versionierten Dateien entsteht, gehört nicht zur Arbeit; der Merge bleibt
       await resetWorkspace({ path: workspace });

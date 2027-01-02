@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Firma, type FirmaDeps } from "@/core/firma/firma";
 import { integrate } from "@/core/firma/integrate";
@@ -16,6 +16,9 @@ type Office = Awaited<ReturnType<typeof office>>;
 type Run = Office["runs"][number];
 
 const until = async (check: () => boolean | Promise<boolean>) => { for (let i = 0; i < 400 && !(await check()); i += 1) await Bun.sleep(10); expect(await check()).toBe(true); };
+
+// Mehrere echte Git-Abläufe je Test: Unter Volllast reichen 5 Sekunden nicht
+setDefaultTimeout(30_000);
 
 async function shared({ people = 2, markdown = PLAN, before = async (_folder: string) => {}, over = {} as Partial<FirmaDeps> } = {}) {
   const o = await office([{ id: "eins", projekt: "P1", stellen: [{ rolle: "entwickler", anzahl: people }] }], { slots: 2, ...over });
@@ -565,4 +568,83 @@ test("ein Raum mit offenem gemeinsamem Plan lässt sich nicht umbauen, danach sc
   await o.firma.discard(o.id);
   await o.firma.adopt({}, { eins: "entlassen" });
   expect((await o.firma.view()).agenten).toEqual([]);
+});
+
+/** Eine Person hat an T01 halb gebaut und ist angehalten */
+async function halfBuilt() {
+  const o = await shared({ people: 1, markdown: task("T01", "nichts") });
+  const one = await o.running("T01");
+  start(one);
+  await until(async () => Boolean((await o.part("T01")).begonnen));
+  const file = join(one.order.workspace, "T01.txt");
+  await writeFile(file, "HALBE ARBEIT\n");
+  o.firma.stop(o.id);
+  await o.wait(o.id, "angehalten");
+  return { o, one, file };
+}
+
+test("ist das Projekt kurz nicht erreichbar, wird nichts angefasst", async () => {
+  const { o, file } = await halfBuilt();
+  await rename(o.folders[0], `${o.folders[0]}-weg`);
+  await o.firma.resume(o.id);
+  const job = await o.wait(o.id, "gescheitert");
+  expect(job.bericht).toContain("nicht erreichbar");
+  expect(await readFile(file, "utf8")).toContain("HALBE ARBEIT");
+  await rename(`${o.folders[0]}-weg`, o.folders[0]);
+  await o.firma.sendBack(o.id, "nochmal");
+  const again = await o.running("T01", 2);
+  expect(again.order.umsetzer).toContain("HALBE ARBEIT");
+});
+
+test("lässt sich Halbes in einem kaputten Ordner nicht sichern, wird er umbenannt", async () => {
+  const { o, one } = await halfBuilt();
+  await rm(join(one.order.workspace, ".git"));
+  await o.firma.resume(o.id);
+  const job = await o.wait(o.id, "gescheitert");
+  const parent = join(one.order.workspace, "..");
+  const aside = (await readdir(parent)).find((name) => name.includes("gerettet"))!;
+  expect(job.bericht).toContain(aside);
+  expect(await readFile(join(parent, aside, "T01.txt"), "utf8")).toContain("HALBE ARBEIT");
+  await o.firma.sendBack(o.id, "nochmal");
+  const again = await o.running("T01", 2);
+  expect(existsSync(join(again.order.workspace, ".git"))).toBe(true);
+  expect(existsSync(join(parent, aside, "T01.txt"))).toBe(true);
+});
+
+test("eine neue Lockdatei im Unterordner richtet neu ein", async () => {
+  const o = await shared({ people: 1, markdown: [task("T00", "nichts"), task("T01", "T00"), task("T02", "T01")].join("\n") });
+  const zero = await o.running("T00");
+  await o.firma.setUpProject(o.folders[0], { einrichten: "bun install --cwd app", pruefen: [] });
+  await build(zero);
+  const one = await o.running("T01");
+  await mkdir(join(one.order.workspace, "app"));
+  await writeFile(join(one.order.workspace, "app", "bun.lock"), "neu\n");
+  await build(one);
+  expect((await o.running("T02")).order.einrichten).toBe("bun install --cwd app");
+});
+
+test("geht die letzte freie Person, während der Rest klemmt, ist der Plan gescheitert", async () => {
+  const o = await shared({ markdown: TWO, over: { slots: 1 } });
+  const one = await o.running("T01");
+  start(one);
+  await until(async () => Boolean((await o.part("T01")).begonnen));
+  const owner = (await o.part("T01")).agent;
+  const other = (await o.firma.view()).agenten.find((a) => a.id !== owner)!.id;
+  await writeFile(join(one.order.workspace, "T01.txt"), "x\n");
+  const lock = join(await git(one.order.workspace, "rev-parse", "--absolute-git-dir"), "index.lock");
+  await writeFile(lock, "");
+  o.firma.pause(true);
+  one.end("failed", "rot");
+  await until(async () => (await o.part("T01")).status === "gescheitert");
+  await o.firma.fire(other);
+  expect((await o.collector()).status).toBe("gescheitert");
+});
+
+test("einen abgenommenen Plan verwerfen räumt ihn nur weg", async () => {
+  const o = await shared({ people: 1, markdown: task("T01", "nichts") });
+  await build(await o.running("T01"));
+  await o.wait(o.id, "zur_abnahme");
+  await o.firma.accept(o.id);
+  await o.firma.discard(o.id);
+  expect(await o.jobs()).toEqual([]);
 });

@@ -158,3 +158,12 @@ test("scheitert das Einrichten nach dem Merge, zählt das wie rot; ohne Lockdate
   expect(await join2()).toMatchObject({ ok: false, grund: "rot", text: expect.stringContaining("kein Netz") });
   expect(await head(o.person)).toBe(before);
 }, 60_000);
+test("auch eine Lockdatei im Unterordner richtet nach dem Merge ein", async () => {
+  const o = await office();
+  await commit(o.person, "meins.txt", "meins\n");
+  await mkdir(join(o.collector.path, "app"));
+  await commit(o.collector, "app/bun.lock", "neu\n");
+  let calls = 0;
+  expect(await integrate({ workspace: o.person.path, sammelzweig: o.collector.branch, checks: [], run: o.run, setUp: async () => { calls += 1; return { ok: true, output: "" }; } })).toEqual({ ok: true });
+  expect(calls).toBe(1);
+}, 60_000);
