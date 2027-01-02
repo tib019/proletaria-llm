@@ -61,6 +61,11 @@ test("eine leere oder unlesbare Sperrdatei blockiert nicht ewig, eine frische le
   await expect(withLock(file, async () => true, AbortSignal.timeout(500))).rejects.toThrow("angehalten");
   expect(await withLock(file, async () => true, AbortSignal.timeout(10_000))).toBe(true);
 }, 30_000);
+test("eine uralte Sperre fällt, auch wenn ihre Prozessnummer wieder vergeben ist", async () => {
+  const file = await folder();
+  await leftBehind(file, String(process.pid), 12 * 60_000);
+  expect(await withLock(file, async () => "dran", AbortSignal.timeout(2000))).toBe("dran");
+});
 test("ein Abbruch beendet das Warten sofort, die Aktion läuft nicht", async () => {
   const file = await folder();
   const stop = new AbortController();

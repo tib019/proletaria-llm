@@ -6,6 +6,8 @@ import { folderKey } from "@/client/desktop/instance";
 const WAIT_MS = 300;
 /** So lange darf zwischen Anlegen und Schreiben vergehen, bevor eine leere Datei als verwaist gilt */
 const EMPTY_GRACE_MS = 2000;
+/** Ein Prüfbefehl endet nach 10 Minuten. Ältere Sperren sind verwaist, auch wenn ein fremder Prozess inzwischen die Nummer trägt */
+const MAX_HOLD_MS = 660_000;
 const FREE = "frei";
 const ABORTED = "Vom Nutzer angehalten.";
 /** Unter Windows scheitern Anlegen, Lesen und Löschen kurz auch so */
@@ -55,10 +57,10 @@ async function held(path: string): Promise<boolean> {
   const text = await readFile(path, "utf8").catch(() => undefined);
   if (text === undefined) return true;
   if (text === FREE) return false;
+  const age = Date.now() - (await stat(path).then((s) => s.mtimeMs, () => Date.now()));
   const pid = Number(text);
-  if (Number.isInteger(pid) && pid > 0) return alive(pid);
-  const since = await stat(path).then((s) => s.mtimeMs, () => Date.now());
-  return Date.now() - since < EMPTY_GRACE_MS;
+  if (Number.isInteger(pid) && pid > 0) return age < MAX_HOLD_MS && alive(pid);
+  return age < EMPTY_GRACE_MS;
 }
 
 function alive(pid: number): boolean {
