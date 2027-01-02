@@ -15,7 +15,7 @@ export function PlanFacts({ plan }: { plan: PlanOverview }) {
   return (
     <>
       <ul className="plan-tasks">
-        {plan.tasks.map((task) => <li key={task.id}>{task.id} {task.title}{plan.teilbar && <span className="hint"> · {task.braucht.length ? `braucht ${task.braucht.join(", ")}` : "sofort"}</span>}{task.committed && <span className="hint"> · erledigt</span>}</li>)}
+        {plan.tasks.map((task) => <li key={task.id}>{task.id} {task.title}{plan.teilbar && !task.committed && <span className="hint"> · {task.braucht.length ? `braucht ${task.braucht.join(", ")}` : "sofort"}</span>}{task.committed && <span className="hint"> · erledigt</span>}</li>)}
       </ul>
       {plan.checks.length > 0
         ? <><p className="hint">Diese Befehle laufen ohne weitere Rückfrage auf deinem Rechner.</p><pre className="report">{plan.checks.join("\n")}</pre></>
