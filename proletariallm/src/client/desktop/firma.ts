@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { FirmaDesk } from "@/client/web/firma";
+import { firmaSlots, readJson, type ProletariaSettings } from "@/config/settings";
 import { ensureTrust } from "@/core/app/trust";
 import { Firma } from "@/core/firma/firma";
 import { startWorkerWith } from "@/core/firma/process";
@@ -19,8 +20,9 @@ export async function openFirma(app: FolderSwitch, { env, address, claim: take, 
     if ("url" in claim) { app.useFirma({ hinweis: "Die Firma ist schon in einem anderen Fenster offen. Dort geht es weiter." }); return; }
     try {
       await claim.publish(address);
+      const slots = firmaSlots(await readJson<ProletariaSettings>(join(dirname(root), "settings.json")));
       const desk = new FirmaDesk((hooks) => new Firma({
-        ...hooks, root, projects: () => knownProjects(), trusted: (folder) => ensureTrust(folder, askTrust),
+        ...hooks, root, slots, projects: () => knownProjects(), trusted: (folder) => ensureTrust(folder, askTrust),
         ask: (system, prompt) => app.ask(system, prompt), free: () => app.idle, start: startWorkerWith(env)
       }));
       await desk.load();

@@ -94,7 +94,9 @@ Du siehst vorher Aufgaben und Prüfbefehle, danach am Auftrag den Stand, zum Bei
 jede Aufgabe ergibt einen eigenen Commit. Hält er an, kannst du die Plandatei korrigieren und beim Zurückgeben die neue Fassung verwenden;
 Erledigtes läuft nicht noch einmal. Grundlage: [ADR-012](../docs/assistant/adr/ADR-012-plan-als-ein-auftrag.md).
 
-Es arbeitet immer nur eine Person, weil sich alle eine Grafikkarte teilen. Die übrigen Aufträge warten. Jede Person führt ein Notizbuch und eine Akte.
+Ohne weitere Einstellung arbeitet immer nur eine Person, weil sich alle eine Grafikkarte teilen. Die übrigen Aufträge warten.
+Mit `"firmaSlots": 2` (höchstens 4) in `~/.proletaria/settings.json` arbeiten mehrere zugleich. Das geht nur mit llama.cpp und `-np 2`,
+`contextTokens` ist dann das Fenster je Platz. Danach das Programm neu starten. Jede Person führt ein Notizbuch und eine Akte.
 Unter „Einstellen“ kommen Leute dazu, unter „Umbauen“ änderst du die Räume. Gespeichert wird alles in `~/.proletaria/firma/`.
 
 ## Skills und Plugins aus Claude Code

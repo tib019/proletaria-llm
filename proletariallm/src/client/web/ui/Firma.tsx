@@ -318,7 +318,7 @@ export function Firma({ state, hint, error, returned, online, send, onDismiss, o
         <section>
           <h2>Aufträge</h2>
           {view.pausiert ? <p className="hint">Angehalten. {waiting === 1 ? "Ein Auftrag wartet." : `${waiting} Aufträge warten.`} <button disabled={!online} onClick={() => send({ type: "firma_pause", on: false })}>Weiterarbeiten</button></p>
-            : <p className="hint">Es arbeitet immer nur eine Person, weil es nur eine Grafikkarte gibt. <button disabled={!online} onClick={() => send({ type: "firma_pause", on: true })}>Nach dem laufenden anhalten</button></p>}
+            : <p className="hint">{view.plaetze > 1 ? `Bis zu ${view.plaetze} Personen arbeiten gleichzeitig.` : "Es arbeitet immer nur eine Person, weil es nur eine Grafikkarte gibt."} <button disabled={!online} onClick={() => send({ type: "firma_pause", on: true })}>Nach dem laufenden anhalten</button></p>}
           <div className="plan-list">
             {auftraege.map((job) => (
               <button key={job.id} data-order={job.id} onClick={() => open(job.id)}>

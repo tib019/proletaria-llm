@@ -42,9 +42,15 @@ export interface ProletariaSettings {
   contextTokens?: number;
   /** Verläufe bestandener Plan-Aufgaben in ~/.proletaria/training sammeln, Standard an */
   collectTraces?: boolean;
+  /** Gleichzeitige Aufträge der Firma, 1 bis 4 (Standard 1). Gilt nur aus ~/.proletaria/settings.json */
+  firmaSlots?: number;
   /** Zusatz zum System-Prompt */
   appendSystemPrompt?: string;
 }
+
+/** Alles außer 2, 3 und 4 heißt: ein Platz. */
+export const firmaSlots = (settings?: ProletariaSettings): number =>
+  [2, 3, 4].includes(settings?.firmaSlots as number) ? settings!.firmaSlots! : 1;
 
 export function settingsFiles(cwd: string): string[] {
   return [
