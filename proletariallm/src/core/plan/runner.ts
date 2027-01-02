@@ -67,9 +67,11 @@ async function fingerprint(repo: string): Promise<string> {
   return parts.join("\0\0");
 }
 
+export const PLAN_MARKER = "proletaria-plan.json";
+
 /** Merkt im .git-Ordner, welche Aufgabe gerade läuft. Nur so lässt sich eine halbe Aufgabe von fremden Änderungen unterscheiden. */
 async function markerPath(repo: string): Promise<string> {
-  return resolve(repo, (await git(repo, "rev-parse", "--git-path", "proletaria-plan.json")).stdout.trim());
+  return resolve(repo, (await git(repo, "rev-parse", "--git-path", PLAN_MARKER)).stdout.trim());
 }
 
 /** Derselbe Plan bleibt derselbe, auch wenn der Pfad anders geschrieben ist. */
@@ -155,8 +157,8 @@ const commitMessage = (task: PlanTask) => task.commitMessage ?? `feat: ${task.id
 const commitSubject = (task: PlanTask) => commitMessage(task).trim().split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, " ");
 
 /** Erkennt an den letzten 500 Commits, ob eine Aufgabe schon erledigt ist. */
-export async function committedTasks(repo: string): Promise<(task: PlanTask) => boolean> {
-  const subjects = new Set((await git(repo, "log", "--format=%s", "-500")).stdout.split("\n"));
+export async function committedTasks(repo: string, ref = "HEAD"): Promise<(task: PlanTask) => boolean> {
+  const subjects = new Set((await git(repo, "log", "--format=%s", "-500", ref)).stdout.split("\n"));
   return (task) => subjects.has(commitSubject(task));
 }
 

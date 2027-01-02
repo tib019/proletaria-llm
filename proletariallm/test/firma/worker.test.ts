@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ensureTrust } from "@/core/app/trust";
-import { orderPlan } from "@/core/firma/order";
+import { orderPlan, roomPlan } from "@/core/firma/order";
 import { startWorkerWith, workerCommand } from "@/core/firma/process";
 import type { WorkerEvent, WorkOrder } from "@/core/firma/protocol";
 import { createWorkspace } from "@/core/firma/workspace";
@@ -95,6 +95,69 @@ test("Anhalten endet mit „stopped“ und ohne neue Notizen", async () => {
   expect(await end()).toMatchObject({ outcome: "stopped" });
   expect(events.some((e) => e.type === "notizen")).toBe(false);
 }, 60_000);
+const ZWEI = ["T01", "T02"].map((id) => [`# ${id} – Datei ${id}`, `Lege ${id}.txt an.`, "```bash", `git add ${id}.txt`, `git commit -m "feat: ${id}"`, "```"].join("\n")).join("\n\n");
+const teil = (texts: string[]) => texts.at(-1)!.includes("Setze genau EINE Aufgabe") ? { tool: "write", input: { file_path: "T02.txt", content: "neu\n" } } : willing(texts);
+
+/** Ein Teil eines geteilten Plans: T02 im Ordner einer Person, daneben der Sammelzweig. */
+async function part(pruefen: string[] = []) {
+  const model = fakeModel(teil);
+  ends.push(model.stop);
+  const home = await tempDir("plm-heim-");
+  const projekt = await project(model.url);
+  // Grün, solange nicht beide Dateien nebeneinander liegen
+  await writeFile(join(projekt, "pruefe.js"), 'const { existsSync } = require("node:fs"); process.exit(existsSync("T01.txt") && existsSync("T02.txt") ? 1 : 0);\n');
+  await git(projekt, "add", "pruefe.js");
+  await git(projekt, "commit", "-m", "Prüfung");
+  await ensureTrust(projekt, async () => true, join(home, "trusted.json"));
+  const collector = await createWorkspace({ repo: projekt, root: home, agent: "plan", job: "bbbbbbbb" });
+  const person = await createWorkspace({ repo: projekt, root: home, agent: "aaaaaaaa", job: "bbbbbbbb", from: collector.branch });
+  const plan = join(home, "plan.md");
+  await writeFile(plan, roomPlan(ZWEI, pruefen));
+  const file = join(home, "auftrag.json");
+  await writeFile(file, JSON.stringify({ projekt, workspace: person.path, plan, einrichten: "", umsetzer: "", pruefer: "", notizen: "", home, aufgabe: "T02", sammelzweig: collector.branch }));
+  const events: WorkerEvent[] = [];
+  const worker = startWorkerWith({ ...process.env })(file, (event) => events.push(event));
+  const types = () => events.map((e) => e.type).filter((t) => ["bereit", "eingeholt", "ende"].includes(t));
+  const ready = async () => { for (let i = 0; i < 1200 && !types().length; i += 1) await Bun.sleep(25); expect(types()).toEqual(["bereit"]); };
+  const end = async () => { const errors = await worker.done; const last = events.at(-1); if (last?.type !== "ende") throw new Error(`kein Ende: ${errors}`); return last; };
+  const foreign = async () => { await writeFile(join(collector.path, "T01.txt"), "fremd\n"); await git(collector.path, "add", "."); await git(collector.path, "commit", "-m", "feat: T01"); };
+  return { worker, events, types, ready, end, foreign, collector, person };
+}
+
+test("ein Teil baut nur seine Aufgabe, wartet auf „weiter“ und holt dann den Sammelzweig ein", async () => {
+  const p = await part();
+  await p.ready();
+  expect(await git(p.person.path, "log", "--format=%s", `${p.collector.branch}..HEAD`)).toBe("feat: T02");
+  await p.foreign();
+  await Bun.sleep(300);
+  // Ohne „weiter“ wird nichts zusammengeführt
+  expect(existsSync(join(p.person.path, "T01.txt"))).toBe(false);
+  expect(p.types()).toEqual(["bereit"]);
+  p.worker.go();
+  expect(await p.end()).toMatchObject({ outcome: "done" });
+  expect(p.types()).toEqual(["bereit", "eingeholt", "ende"]);
+  expect(p.events).toContainEqual({ type: "eingeholt", ok: true });
+  expect(p.events.some((e) => e.type === "notizen")).toBe(true);
+  expect(existsSync(join(p.person.path, "T01.txt"))).toBe(true);
+  expect(existsSync(join(p.person.path, "T02.txt"))).toBe(true);
+}, 90_000);
+test("ist der Stand nach dem Einholen rot, scheitert das Teil", async () => {
+  const p = await part(["bun pruefe.js"]);
+  await p.ready();
+  await p.foreign();
+  p.worker.go();
+  expect(await p.end()).toMatchObject({ outcome: "failed" });
+  expect(p.events).toContainEqual({ type: "eingeholt", ok: false, grund: "rot", text: expect.stringContaining("bun pruefe.js") });
+  expect(p.events.some((e) => e.type === "notizen")).toBe(false);
+  expect(existsSync(join(p.person.path, "T01.txt"))).toBe(false);
+}, 90_000);
+test("ein Abbruch beim Warten auf „weiter“ endet mit „stopped“", async () => {
+  const p = await part();
+  await p.ready();
+  p.worker.stop();
+  expect(await p.end()).toMatchObject({ outcome: "stopped" });
+  expect(p.types()).toEqual(["bereit", "ende"]);
+}, 90_000);
 test("das fertige Programm ruft sich selbst auf, sonst startet Bun die Quelle", () => {
   expect(workerCommand("a.json", "C:/dist/ProletariaLLM.exe")).toEqual(["C:/dist/ProletariaLLM.exe", "--firma-auftrag", "a.json"]);
   const command = workerCommand("a.json", "C:/bun/bun.exe");

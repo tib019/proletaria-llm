@@ -6,8 +6,11 @@ import { createAppRuntime, shutdownRuntime, type AppRuntime } from "@/core/app/r
 import { ensureTrust, UntrustedFolder } from "@/core/app/trust";
 import type { AgentEventSink } from "@/core/agent/types";
 import type { PlanEvent, PlanOutcome } from "@/core/plan/events";
+import { parsePlan } from "@/core/plan/parse";
+import { committedTasks } from "@/core/plan/runner";
 import { bashTool } from "@/runtime/tools/core/bashTool";
 import { runProcess } from "@/runtime/tools/core/util";
+import { integrate, type Integrated } from "./integrate";
 import type { WorkerEvent, WorkOrder, WorkStep } from "./protocol";
 import { MAX_NOTES_CHARS } from "./staff";
 import { resetWorkspace } from "./workspace";
@@ -81,8 +84,25 @@ async function notes(runtime: AppRuntime, order: WorkOrder, diff: string, course
   return text.trim().slice(0, MAX_NOTES_CHARS);
 }
 
+/** Wartet auf die Freigabe des Hauptprozesses. false: vorher angehalten. Ohne go kommt nie eine. */
+function released(go: Promise<void> | undefined, signal: AbortSignal): Promise<boolean> {
+  return new Promise((done) => {
+    if (signal.aborted) return done(false);
+    signal.addEventListener("abort", () => done(false), { once: true });
+    void go?.then(() => done(!signal.aborted));
+  });
+}
+
+/** Die gemeinsamen Prüfbefehle und die jeder Aufgabe, die nach dem Zusammenführen im Ordner liegt. */
+async function checksAfterMerge(order: WorkOrder, sammelzweig: string): Promise<string[]> {
+  const plan = parsePlan(await readFile(order.plan, "utf8"));
+  const mine = await committedTasks(order.workspace);
+  const theirs = await committedTasks(order.workspace, sammelzweig);
+  return [...new Set([...plan.checks, ...plan.tasks.filter((t) => mine(t) || theirs(t)).flatMap((t) => t.checks)])];
+}
+
 /** Ein Auftrag von Anfang bis Ende. Wirft nicht: Jeder Ausgang kommt als „ende“. */
-export async function runWorkOrder(order: WorkOrder, emit: Emit, signal: AbortSignal): Promise<void> {
+export async function runWorkOrder(order: WorkOrder, emit: Emit, signal: AbortSignal, go?: Promise<void>): Promise<void> {
   let runtime: AppRuntime | undefined;
   let outcome = "failed" as PlanOutcome;
   let report = "";
@@ -101,10 +121,22 @@ export async function runWorkOrder(order: WorkOrder, emit: Emit, signal: AbortSi
     await setUp(runtime, order, signal);
     await pinHooks(order);
     const before = (await runProcess("git", ["-C", order.workspace, "rev-parse", "HEAD"])).stdout.trim();
-    report = (await runtime.services.runPlan!({ planPath: order.plan, cwd: order.workspace, extra: { umsetzer: order.umsetzer, pruefer: order.pruefer } })).report;
-    if (outcome !== "stopped") {
+    report = (await runtime.services.runPlan!({ planPath: order.plan, cwd: order.workspace, range: order.aufgabe, extra: { umsetzer: order.umsetzer, pruefer: order.pruefer } })).report;
+    // Vor dem Einholen: Danach stünde auch die Arbeit der anderen darin
+    const diff = outcome === "stopped" ? "" : await changes(order.workspace, before);
+    let joined: Integrated | undefined;
+    if (order.sammelzweig && outcome === "done") {
+      emit({ type: "bereit" });
+      if (await released(go, signal)) joined = await integrate({ workspace: order.workspace, sammelzweig: order.sammelzweig, checks: await checksAfterMerge(order, order.sammelzweig), run: runtime.services.runCheck! });
+      // Ein abgebrochener Prüfbefehl sieht aus wie ein roter Test, ist aber keiner
+      if (!joined || signal.aborted) { outcome = "stopped"; report = "Vom Nutzer angehalten."; }
+      else {
+        emit({ type: "eingeholt", ...joined });
+        if (!joined.ok) { outcome = "failed"; report = joined.text; }
+      }
+    }
+    if (outcome !== "stopped" && joined?.ok !== false) {
       // Ohne neue Notizen gilt der Auftrag trotzdem
-      const diff = await changes(order.workspace, before);
       const text = await notes(runtime, order, diff, problems, report, signal).catch(() => "");
       if (text) emit({ type: "notizen", text });
     }
@@ -119,12 +151,22 @@ export async function runWorkOrder(order: WorkOrder, emit: Emit, signal: AbortSi
 /** Einstieg des eigenen Prozesses. Endet der Hauptprozess, schließt sich die Eingabe, und der Auftrag hält an. */
 export async function workerMain(file: string): Promise<void> {
   const controller = new AbortController();
+  let release: () => void = () => undefined;
+  const go = new Promise<void>((done) => { release = done; });
+  let rest = "";
   process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (text: string) => { if (text.includes("stop")) controller.abort(); });
+  process.stdin.on("data", (text: string) => {
+    const lines = (rest + text).split("\n");
+    rest = lines.pop()!;
+    for (const line of lines) {
+      if (line.trim() === "stop") controller.abort();
+      if (line.trim() === "weiter") release();
+    }
+  });
   for (const event of ["end", "close", "error"] as const) process.stdin.on(event, () => controller.abort());
   // Auf der Standardausgabe stehen nur Ereignisse
   console.log = console.info = console.error;
   const order = JSON.parse(await readFile(file, "utf8")) as WorkOrder;
-  await runWorkOrder(order, (event) => { process.stdout.write(`${JSON.stringify(event)}\n`); }, controller.signal);
+  await runWorkOrder(order, (event) => { process.stdout.write(`${JSON.stringify(event)}\n`); }, controller.signal, go);
   await new Promise<void>((done) => { process.stdout.write("", () => done()); });
 }

@@ -72,6 +72,8 @@ export interface ToolServices {
   /** Arbeitet einen Plan mit Subagenten ab (core/plan) */
   /** cwd: Repo, falls nicht der Startordner. extra: Zusatz zum Auftrag je Rolle, z. B. Stellenbeschreibung und Notizen */
   runPlan?: (request: { planPath: string; range?: string; cwd?: string; extra?: { umsetzer?: string; pruefer?: string } }) => Promise<{ ok: boolean; report: string }>;
+  /** Ein Prüfbefehl, wie ihn der Plan-Ablauf ausführt */
+  runCheck?: (command: string, cwd: string) => Promise<{ ok: boolean; output: string }>;
   webSearchUrl?: string;
   /** Gemessene Zeichen je Token, gilt für die ganze Sitzung (core/agent/contextBudget.ts) */
   charsPerToken?: number;

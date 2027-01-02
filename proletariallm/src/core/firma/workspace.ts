@@ -1,13 +1,14 @@
 import { lstat, mkdir, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { folderKey } from "@/client/desktop/instance";
+import { PLAN_MARKER } from "@/core/plan/runner";
 import { runProcess } from "@/runtime/tools/core/util";
 
 export interface Workspace { repo: string; path: string; branch: string; target: string }
 /** `uebrig`: gemergt, aber der Ordner ließ sich nicht löschen, z. B. weil dort noch ein Prozess läuft. */
 export type MergeResult = { ok: true; uebrig?: string } | { ok: false; reason: "offene_aenderungen" | "anderer_branch" | "datei_im_weg" | "konflikt" };
 
-async function git(cwd: string, ...args: string[]): Promise<string> {
+export async function git(cwd: string, ...args: string[]): Promise<string> {
   const r = await runProcess("git", ["-C", cwd, ...args], { timeoutMs: 120_000 });
   if (r.code !== 0) throw new Error(`git ${args[0]}: ${r.stderr.trim() || r.stdout.trim()}`);
   return r.stdout.trim();
@@ -16,23 +17,28 @@ const SAFE = /^[a-z0-9-]{1,60}$/;
 
 const chains = new Map<string, Promise<unknown>>();
 /** Was am selben Repo arbeitet, läuft nacheinander: Zwei Merges zugleich zerstören den Index. */
-function inRepo<T>(repo: string, action: () => Promise<T>): Promise<T> {
+export function inRepo<T>(repo: string, action: () => Promise<T>): Promise<T> {
   const key = folderKey(repo);
   const done = (chains.get(key) ?? Promise.resolve()).then(action);
   chains.set(key, done.catch(() => undefined));
   return done;
 }
 
-export const createWorkspace = (options: { repo: string; root: string; agent: string; job: string }): Promise<Workspace> => inRepo(options.repo, () => create(options));
+/** Git-Aufrufe im Hauptprozess ohne Hooks: Ein relativer Hook-Pfad zeigte auf Dateien, die der Agent ändert. */
+const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 
-async function create(options: { repo: string; root: string; agent: string; job: string }): Promise<Workspace> {
-  const { repo, root, agent, job } = options;
+/** from: Der Branch beginnt dort und gehört dorthin (Sammelzweig) statt zum Branch des Projekts. */
+export interface NewWorkspace { repo: string; root: string; agent: string; job: string; from?: string }
+export const createWorkspace = (options: NewWorkspace): Promise<Workspace> => inRepo(options.repo, () => create(options));
+
+async function create(options: NewWorkspace): Promise<Workspace> {
+  const { repo, root, agent, job, from } = options;
   if (!SAFE.test(agent) || !SAFE.test(job)) throw new Error("Ungültige Kennung für den Workspace.");
-  const target = await git(repo, "symbolic-ref", "--short", "HEAD").catch(() => { throw new Error("Im Projekt ist kein Branch ausgecheckt."); });
+  const target = from ?? await git(repo, "symbolic-ref", "--short", "HEAD").catch(() => { throw new Error("Im Projekt ist kein Branch ausgecheckt."); });
   const path = join(root, "workspaces", agent, job);
   const branch = `firma/${agent}/${job}`;
   await mkdir(dirname(path), { recursive: true });
-  await git(repo, "worktree", "add", "-b", branch, path, "HEAD");
+  await git(repo, ...(from ? NO_HOOKS : []), "worktree", "add", "-b", branch, path, from ?? "HEAD");
   return { repo, path, branch, target };
 }
 
@@ -88,6 +94,26 @@ async function accept(ws: Workspace): Promise<MergeResult> {
   try { await discard(ws); } catch { return { ok: true, uebrig: ws.path }; }
   return { ok: true };
 }
+
+/** Ein noch nicht geprüfter Merge: Steht die Datei noch da, wurde beim Einholen mittendrin beendet. */
+export const MERGE_MARKER = "proletaria-einholen.json";
+export const gitFile = async (dir: string, name: string) => resolve(dir, await git(dir, "rev-parse", "--git-path", name));
+
+/** Setzt Branch und Ordner hart auf ref, für die nächste Aufgabe. Ignoriertes wie node_modules bleibt liegen. */
+export const startFrom = (ws: Workspace, ref: string): Promise<void> => inRepo(ws.repo, async () => {
+  // Beendet auch angefangene Merges
+  await git(ws.path, "reset", "--hard");
+  await git(ws.path, ...NO_HOOKS, "checkout", "-f", "-B", ws.branch, ref);
+  await git(ws.path, "clean", "-fd");
+  // Merkzettel gelten der alten Aufgabe: Nichts davon darf in der neuen weiterlaufen
+  for (const name of [PLAN_MARKER, MERGE_MARKER]) await rm(await gitFile(ws.path, name), { force: true });
+});
+
+/** Rückt den Sammelzweig auf den Stand des Branchs vor, nur per Fast-Forward. false: nichts geändert. */
+export const advance = (collector: Workspace, branch: string): Promise<boolean> => inRepo(collector.repo, async () => {
+  if ((await branchOf(collector.path)) !== collector.branch) return false;
+  return git(collector.path, ...NO_HOOKS, "merge", "--ff-only", branch).then(() => true, () => false);
+});
 
 /** Verwirft, was nicht committet ist. Ignoriertes wie node_modules bleibt liegen. */
 export async function resetWorkspace(ws: Pick<Workspace, "path">): Promise<void> {

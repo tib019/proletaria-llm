@@ -11,6 +11,10 @@ export interface WorkOrder {
   umsetzer: string;
   pruefer: string;
   notizen: string;
+  /** Teil eines geteilten Plans: Nur diese Aufgabe wird gebaut */
+  aufgabe?: string;
+  /** Dahin wird danach zusammengeführt; erst nach „weiter“ vom Hauptprozess */
+  sammelzweig?: string;
   /** nur für Tests: statt ~/.proletaria */
   home?: string;
 }
@@ -24,10 +28,13 @@ export type WorkStep =
   | { type: "tool_start"; name: string; input: Record<string, unknown> }
   | { type: "tool_end"; status: "completed" | "failed" | "blocked"; output: string };
 
-/** Eine Zeile JSON je Ereignis auf der Standardausgabe. Zurück kommt nur „stop“. */
+/** Eine Zeile JSON je Ereignis auf der Standardausgabe. Zurück kommen „stop“ und „weiter“. */
 export type WorkerEvent =
   | { type: "model"; model: string }
   | { type: "step"; step: WorkStep }
   | { type: "plan"; event: PlanEvent }
   | { type: "notizen"; text: string }
+  /** Die Aufgabe ist committet; jetzt wartet der Prozess auf „weiter“ */
+  | { type: "bereit" }
+  | { type: "eingeholt"; ok: boolean; grund?: "konflikt" | "rot"; text?: string }
   | { type: "ende"; outcome: PlanOutcome; report: string };
