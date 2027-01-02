@@ -11,7 +11,9 @@ export interface PlanTeil { von: string; aufgabe: string; titel: string; braucht
 /** geteilt: Sammelauftrag, den niemand selbst baut; teil: eine seiner Aufgaben */
 export interface NewJob { raum: string; agent: string; auftrag: string; id?: string; plan?: PlanRef; stand?: PlanStand; geteilt?: true; teil?: PlanTeil }
 /** runde: steigt, wenn die Arbeit zurückgeht. hinweis: was der Agent dabei wissen muss. bericht: Ergebnis der letzten Runde. neustarts: nach gescheitertem Einholen */
-export interface JobDetails { status: JobStatus; agent: string; runde: number; workspace?: Workspace; /** Einrichtungsbefehl ist durchgelaufen */ eingerichtet?: boolean; hinweis?: string; bericht?: string; plan?: PlanRef; stand?: PlanStand; neustarts?: number }
+export interface JobDetails { status: JobStatus; agent: string; runde: number; workspace?: Workspace; /** Einrichtungsbefehl ist durchgelaufen */ eingerichtet?: boolean; hinweis?: string; bericht?: string; plan?: PlanRef; stand?: PlanStand; neustarts?: number; /** Teil: Der Ablauf hat begonnen, im Ordner liegt seine Arbeit */ begonnen?: boolean; /** Sammelauftrag: die Ordner der Personen für diesen Plan */ ordner?: PersonFolder[] }
+/** eingerichtet: Stand der Lockdateien beim letzten Einrichten */
+export interface PersonFolder extends Workspace { agent: string; eingerichtet?: string }
 export interface Job extends NewJob, JobDetails { id: string; createdAt: number }
 
 export const ACTIVE: ReadonlySet<JobStatus> = new Set(["arbeitet", "prueft", "braucht_dich"]);
@@ -35,11 +37,18 @@ export class JobQueue {
 
   add(job: NewJob): Promise<Job> {
     return this.change((jobs) => {
-      if (!job.auftrag.trim()) throw new Error("Der Auftrag ist leer.");
-      const added: Job = { ...job, id: job.id ?? crypto.randomUUID().slice(0, 8), status: "wartet", runde: 1, createdAt: Date.now() };
+      const added = create(job);
       jobs.push(added);
       return added;
     });
+  }
+
+  /** Mehrere Aufträge in einem Schritt: ein geteilter Plan steht ganz oder gar nicht da. */
+  addAll(added: Array<NewJob & Partial<JobDetails>>): Promise<void> { return this.edit((jobs) => { jobs.push(...added.map(create)); }); }
+
+  /** Ändert beliebig viele Aufträge in einem Schritt. Wirft action, bleibt alles beim Alten. */
+  async edit(action: (jobs: Job[]) => void): Promise<void> {
+    await this.change((jobs) => { action(jobs); return {} as Job; });
   }
 
   /** pick nennt die Person, die einen wartenden Auftrag jetzt übernimmt; ohne pick seine eigene, wenn sie frei ist. */
@@ -111,6 +120,11 @@ export class JobQueue {
     this.last = done.catch(() => undefined);
     return done;
   }
+}
+
+function create(job: NewJob & Partial<JobDetails>): Job {
+  if (!job.auftrag.trim()) throw new Error("Der Auftrag ist leer.");
+  return { status: "wartet", runde: 1, ...job, id: job.id ?? crypto.randomUUID().slice(0, 8), createdAt: Date.now() };
 }
 
 function find(jobs: Job[], id: string): Job {

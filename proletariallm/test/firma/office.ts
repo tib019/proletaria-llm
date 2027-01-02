@@ -14,7 +14,7 @@ export const answer = (...rooms: Room[]) => JSON.stringify({ name: "Agentur", st
 export async function office(rooms: Room[] = [{ id: "eins", projekt: "P1" }], over: Partial<FirmaDeps> = {}) {
   const root = await tempDir("plm-firma-");
   const folders = [await project("http://127.0.0.1:1/v1"), await project("http://127.0.0.1:1/v1")];
-  const runs: Array<{ order: WorkOrder; plan: string; emit(event: WorkerEvent): void; end(outcome: PlanOutcome, report?: string): void; crash(text: string): void; stopped: boolean }> = [];
+  const runs: Array<{ order: WorkOrder; plan: string; emit(event: WorkerEvent): void; end(outcome: PlanOutcome, report?: string): void; crash(text: string): void; stopped: boolean; /** „weiter“ ist angekommen */ gone: boolean }> = [];
   const state = { reply: answer(...rooms), free: true };
   const deps: FirmaDeps = {
     root, projects: async () => folders, trusted: async () => true, ask: async () => state.reply, free: () => state.free, changed: () => undefined, live: () => undefined,
@@ -22,12 +22,12 @@ export async function office(rooms: Room[] = [{ id: "eins", projekt: "P1" }], ov
       let finish: (errors: string) => void = () => undefined;
       const done = new Promise<string>((resolve) => { finish = resolve; });
       const run = {
-        order: undefined as unknown as WorkOrder, plan: "", emit: onEvent, stopped: false,
+        order: undefined as unknown as WorkOrder, plan: "", emit: onEvent, stopped: false, gone: false,
         end(outcome: PlanOutcome, report = "Bericht") { onEvent({ type: "ende", outcome, report }); finish(""); },
         crash(text: string) { finish(text); }
       };
       void readFile(file, "utf8").then(async (text) => { run.order = JSON.parse(text); run.plan = await readFile(run.order.plan, "utf8"); runs.push(run); });
-      return { done, stop() { run.stopped = true; run.end("stopped"); } };
+      return { done, go() { run.gone = true; }, stop() { run.stopped = true; run.end("stopped"); } };
     },
     ...over
   };

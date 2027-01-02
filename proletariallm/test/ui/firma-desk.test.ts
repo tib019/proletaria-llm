@@ -24,7 +24,7 @@ async function desk() {
   const made = new FirmaDesk((hooks) => new Firma({
     ...hooks, root, projects: async () => [folder], trusted: async () => true, free: () => true,
     ask: async () => JSON.stringify({ name: "Agentur", stil: "hell", raeume: [{ id: "eins", name: "Eins", art: "workspace", projekt: "P1", stellen: [{ rolle: "entwickler", anzahl: 1 }] }] }),
-    start: (_file, onEvent) => { emit = onEvent; const done = new Promise<string>((resolve) => { finish = resolve; }); return { done, stop: () => finish("") }; }
+    start: (_file, onEvent) => { emit = onEvent; const done = new Promise<string>((resolve) => { finish = resolve; }); return { done, go: () => undefined, stop: () => finish("") }; }
   }));
   await made.load();
   ends.push(() => made.close());

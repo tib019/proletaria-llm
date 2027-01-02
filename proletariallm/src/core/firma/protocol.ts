@@ -13,6 +13,8 @@ export interface WorkOrder {
   notizen: string;
   /** Teil eines geteilten Plans: Nur diese Aufgabe wird gebaut */
   aufgabe?: string;
+  /** Kennungen aller Aufgaben dieses geteilten Laufs: Nur ihre Prüfbefehle zählen nach dem Zusammenführen */
+  teile?: string[];
   /** Dahin wird danach zusammengeführt; erst nach „weiter“ vom Hauptprozess */
   sammelzweig?: string;
   /** nur für Tests: statt ~/.proletaria */

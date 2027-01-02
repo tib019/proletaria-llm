@@ -93,12 +93,14 @@ function released(go: Promise<void> | undefined, signal: AbortSignal): Promise<b
   });
 }
 
-/** Die gemeinsamen Prüfbefehle und die jeder Aufgabe, die nach dem Zusammenführen im Ordner liegt. */
+/** Die gemeinsamen Prüfbefehle und die jeder Aufgabe dieses Laufs, die nach dem Zusammenführen im Ordner liegt. */
 async function checksAfterMerge(order: WorkOrder, sammelzweig: string): Promise<string[]> {
   const plan = parsePlan(await readFile(order.plan, "utf8"));
   const mine = await committedTasks(order.workspace);
   const theirs = await committedTasks(order.workspace, sammelzweig);
-  return [...new Set([...plan.checks, ...plan.tasks.filter((t) => mine(t) || theirs(t)).flatMap((t) => t.checks)])];
+  // Was schon vorher im Projekt stand, gehört nicht dazu
+  const ours = plan.tasks.filter((t) => (!order.teile || order.teile.includes(t.id)) && (mine(t) || theirs(t)));
+  return [...new Set([...plan.checks, ...ours.flatMap((t) => t.checks)])];
 }
 
 /** Ein Auftrag von Anfang bis Ende. Wirft nicht: Jeder Ausgang kommt als „ende“. */

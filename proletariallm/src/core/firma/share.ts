@@ -6,16 +6,19 @@ export function pickFor(staff: Agent[]): (job: Job, jobs: Job[], busy: ReadonlyS
   return (job, jobs, busy) => {
     if (job.geteilt) return undefined;
     const teil = job.teil;
+    let halved: (agent: string) => boolean = () => false;
     if (teil) {
       const collector = jobs.find((j) => j.id === teil.von)?.status;
       if (collector !== "wartet" && collector !== "arbeitet") return undefined;
       const siblings = jobs.filter((j) => j.teil?.von === teil.von);
       if (!ready(job, siblings)) return undefined;
       if (siblings.some((j) => j.id !== job.id && ACTIVE.has(j.status) && overlaps(teil.dateien, j.teil!.dateien))) return undefined;
+      // Im Ordner dieser Person liegt noch eine halbe Aufgabe: Eine neue würde sie wegwischen
+      if (!job.begonnen) halved = (agent) => siblings.some((j) => j.id !== job.id && j.agent === agent && j.begonnen && j.status !== "fertig");
     }
     // Wer ein Teil schon begonnen hat, setzt es auch fort
-    if (!teil || job.agent) return busy.has(job.agent) ? undefined : job.agent;
-    return staff.find((a) => a.raum === job.raum && a.rolle !== "tester" && !busy.has(a.id))?.id;
+    if (!teil || job.agent) return busy.has(job.agent) || halved(job.agent) ? undefined : job.agent;
+    return staff.find((a) => a.raum === job.raum && a.rolle !== "tester" && !busy.has(a.id) && !halved(a.id))?.id;
   };
 }
 
