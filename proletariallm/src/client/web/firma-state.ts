@@ -44,4 +44,4 @@ export function applyFirma(state: FirmaState | null, event: FirmaEvent): FirmaSt
 }
 
 const NEEDS_USER: ReadonlySet<Job["status"]> = new Set(["zur_abnahme", "gescheitert", "angehalten", "braucht_dich"]);
-export const waitingForUser = (state: FirmaState | null): number => state?.view.auftraege.filter((job) => NEEDS_USER.has(job.status)).length ?? 0;
+export const waitingForUser = (state: FirmaState | null): number => state?.view.auftraege.filter((job) => !job.teil && NEEDS_USER.has(job.status)).length ?? 0;

@@ -6,6 +6,7 @@ import type { NewAgent, RecordSummary } from "@/core/firma/staff";
 import type { FirmaMessage, FirmaState } from "../firma-state";
 import type { UiJob } from "../state";
 import { NewerPlan, progressLabel, RoomPlans, useNewerPlan } from "./FirmaPlan";
+import { SharedTasks } from "./FirmaShared";
 import { JobDetail } from "./Jobs";
 import { ORDER_STATUS_LABELS } from "./labels";
 import { folderName } from "./Sessions";
@@ -116,11 +117,13 @@ export function recordLabel({ auftraege, quote, nachbesserungen }: RecordSummary
 
 function Person({ agent, jobs, mates, disabled, send }: { agent: AgentView; jobs: Job[]; mates: AgentView[]; disabled: boolean; send: Send }) {
   const [heir, setHeir] = useState("");
-  const own = jobs.filter((job) => job.agent === agent.id && job.status !== "fertig");
-  const current = own.find((job) => WORKING.includes(job.status)) ?? own[0];
+  const mine = jobs.filter((job) => job.agent === agent.id && job.status !== "fertig");
+  const current = mine.find((job) => WORKING.includes(job.status)) ?? mine[0];
+  // Teile eines gemeinsamen Plans sind Arbeit, aber kein eigener Auftrag
+  const own = mine.filter((job) => !job.teil);
   return (
     <details className="list">
-      <summary><span>{agent.name}</span><span className="hint">{agent.rolle}</span><span className="value">{current ? ORDER_STATUS_LABELS[current.status] : "frei"}</span></summary>
+      <summary><span>{agent.name}</span><span className="hint">{agent.rolle}</span><span className="value">{current ? [current.teil && `${current.teil.aufgabe} ${current.teil.titel}`, ORDER_STATUS_LABELS[current.status]].filter(Boolean).join(" · ") : "frei"}</span></summary>
       <div className="person">
         <p>{agent.beschreibung}</p>
         <p className="hint">{recordLabel(agent.akte)}</p>
@@ -230,14 +233,19 @@ export function UnifiedDiff({ text }: { text: string }) {
   return <pre className="diff"><code>{text.split("\n").map((line, i) => <span key={i} className={`line ${kind(line)}`}>{line}{"\n"}</span>)}</code></pre>;
 }
 
-export function Order({ job, projekt, run, who, disabled, returned, onRestored, send, onBack }: { job: Job; projekt?: string; run?: UiJob; who: string; disabled: boolean; returned?: FirmaMessage; onRestored: () => void; send: Send; onBack: () => void }) {
+/** Was ein geteilter Plan über seine Teile braucht. */
+interface Team { parts: Job[]; names: Record<string, string>; runs: ReadonlySet<string>; onOpen: (id: string) => void }
+
+export function Order({ job, projekt, run, who, team, disabled, returned, onRestored, send, onBack }: { job: Job; projekt?: string; run?: UiJob; who: string; team?: Team; disabled: boolean; returned?: FirmaMessage; onRestored: () => void; send: Send; onBack: () => void }) {
   const [diff, setDiff] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useReturned(returned?.type === "firma_back" && returned.id === job.id ? returned.text : undefined, onRestored);
   const newer = useNewerPlan(job, projekt);
   const [useNewer, setUseNewer] = useState(true);
   const working = WORKING.includes(job.status);
-  const key = diffKey(job);
+  // Über ein Teil entscheidet nur der gemeinsame Plan; sein Ordner trägt schon die nächste Aufgabe
+  const part = Boolean(job.teil);
+  const key = part ? "" : diffKey(job);
   useEffect(() => {
     if (!key) { setDiff(""); setError(""); return; }
     let current = true;
@@ -251,18 +259,18 @@ export function Order({ job, projekt, run, who, disabled, returned, onRestored, 
   const back = ["zur_abnahme", "gescheitert", "angehalten"].includes(job.status);
   return (
     <div className="settings firma">
-      <div className="actions"><button className="quiet" autoFocus onClick={onBack}>← Zurück zur Firma</button></div>
+      <div className="actions"><button className="quiet" autoFocus onClick={onBack}>{part ? "← Zurück zum Plan" : "← Zurück zur Firma"}</button></div>
       <section>
         <h1>{job.auftrag.split("\n")[0]}</h1>
         <p className="hint">{who} · {statusLabel(job)}{job.runde > 1 && ` · Runde ${job.runde}`}</p>
         {job.bericht && !working && <pre className="report">{job.bericht}</pre>}
       </section>
-      {!working && job.status !== "fertig" && (
+      {!part && !working && job.status !== "fertig" && (
         <section aria-label="Entscheiden">
           <div className="actions">
             {job.status === "zur_abnahme" && <button className="primary" disabled={disabled} onClick={() => send({ type: "firma_accept", id: job.id })}>Abnehmen</button>}
             {job.status === "angehalten" && <button className="primary" disabled={disabled} onClick={() => send({ type: "firma_resume", id: job.id })}>Fortsetzen</button>}
-            {job.status === "wartet" && <button disabled={disabled} onClick={() => send({ type: "firma_front", id: job.id })}>Vorziehen</button>}
+            {job.status === "wartet" && !job.geteilt && <button disabled={disabled} onClick={() => send({ type: "firma_front", id: job.id })}>Vorziehen</button>}
             <Confirm label="Verwerfen" question="Auftrag und Arbeit löschen?" disabled={disabled} onConfirm={() => { send({ type: "firma_discard", id: job.id }); }} />
           </div>
           {back && (
@@ -274,10 +282,11 @@ export function Order({ job, projekt, run, who, disabled, returned, onRestored, 
           )}
         </section>
       )}
+      {job.geteilt && team && <SharedTasks parts={team.parts.filter((other) => other.teil?.von === job.id)} names={team.names} runs={team.runs} onOpen={team.onOpen} />}
       {error && <p className="error" role="alert">{error}</p>}
       {diff && <section><h2>Änderungen</h2><UnifiedDiff text={diff} /></section>}
-      {run && <section className="course"><JobDetail job={run} cwd={job.workspace?.path ?? ""} send={(message) => { if (message.type === "stop_job") send({ type: "firma_stop", id: message.id }); }} onBack={onBack} /></section>}
-      {working && run?.status !== "running" && <p className="hint">Der Workspace wird vorbereitet … <button disabled={disabled} onClick={() => send({ type: "firma_stop", id: job.id })}>Anhalten</button></p>}
+      {run && <section className="course"><JobDetail job={part ? { ...run, stoppable: false } : run} cwd={job.workspace?.path ?? ""} send={(message) => { if (message.type === "stop_job") send({ type: "firma_stop", id: message.id }); }} onBack={onBack} /></section>}
+      {working && !part && run?.status !== "running" && <p className="hint">{!job.geteilt && "Der Workspace wird vorbereitet … "}<button disabled={disabled} onClick={() => send({ type: "firma_stop", id: job.id })}>Anhalten</button></p>}
     </div>
   );
 }
@@ -299,14 +308,18 @@ export function Firma({ state, hint, error, returned, online, send, onDismiss, o
   // Vorschläge brauchen das Modell, und das hat gerade der Auftrag
   const working = auftraege.some((job) => WORKING.includes(job.status));
   const wait = working && <p className="hint">Vorschläge gibt es erst, wenn kein Auftrag mehr läuft.</p>;
-  const who = (job: Job) => view.agenten.find((agent) => agent.id === job.agent)?.name ?? "nicht mehr hier";
+  const names = Object.fromEntries(view.agenten.map((agent) => [agent.id, agent.name]));
+  const roomName = (job: Job) => firma?.raeume.find((room) => room.id === job.raum)?.name ?? job.raum;
+  // Ein gemeinsamer Plan gehört dem Raum; seine Teile sind keine eigenen Aufträge
+  const who = (job: Job) => (job.geteilt ? roomName(job) : names[job.agent] ?? "nicht mehr hier");
+  const orders = auftraege.filter((job) => !job.teil);
   const order = auftraege.find((job) => job.id === selected);
-  const waiting = auftraege.filter((job) => job.status === "wartet").length;
+  const waiting = orders.filter((job) => job.status === "wartet").length;
   const workrooms = firma?.raeume.filter((room) => room.art === "workspace") ?? [];
   return (
     <>
     {error && <div className="firma-alert"><p className="error" role="alert">{error}</p><button className="quiet" aria-label="Meldung schließen" onClick={onDismiss}>Schließen</button></div>}
-    {order && <Order key={order.id} job={order} projekt={firma?.raeume.find((room) => room.id === order.raum)?.projekt} run={jobs.find((job) => job.id === order.id)} who={who(order)} disabled={!online} returned={returned} onRestored={onRestored} send={send} onBack={() => open("")} />}
+    {order && <Order key={order.id} job={order} projekt={firma?.raeume.find((room) => room.id === order.raum)?.projekt} run={jobs.find((job) => job.id === order.id)} who={who(order)} team={{ parts: auftraege.filter((job) => job.teil), names, runs: new Set(jobs.map((job) => job.id)), onOpen: open }} disabled={!online} returned={returned} onRestored={onRestored} send={send} onBack={() => open(order.teil?.von ?? "")} />}
     {/* nur versteckt, damit Getipptes und Aufgeklapptes bleibt */}
     <div hidden={Boolean(order)} ref={list}>
     <div className="settings firma">
@@ -314,15 +327,15 @@ export function Firma({ state, hint, error, returned, online, send, onDismiss, o
       {denkt && <p className="hint" role="status">Das Modell macht einen Vorschlag …</p>}
       {vorschlag && <ProposalCard key={JSON.stringify(vorschlag)} proposal={vorschlag} view={view} disabled={blocked} send={send} />}
       {bewerbung && <Candidate key={JSON.stringify(bewerbung)} person={bewerbung} raeume={workrooms} disabled={blocked} send={send} />}
-      {auftraege.length > 0 && (
+      {orders.length > 0 && (
         <section>
           <h2>Aufträge</h2>
           {view.pausiert ? <p className="hint">Angehalten. {waiting === 1 ? "Ein Auftrag wartet." : `${waiting} Aufträge warten.`} <button disabled={!online} onClick={() => send({ type: "firma_pause", on: false })}>Weiterarbeiten</button></p>
             : <p className="hint">{view.plaetze > 1 ? `Bis zu ${view.plaetze} Personen arbeiten gleichzeitig.` : "Es arbeitet immer nur eine Person, weil es nur eine Grafikkarte gibt."} <button disabled={!online} onClick={() => send({ type: "firma_pause", on: true })}>Nach dem laufenden anhalten</button></p>}
           <div className="plan-list">
-            {auftraege.map((job) => (
+            {orders.map((job) => (
               <button key={job.id} data-order={job.id} onClick={() => open(job.id)}>
-                <span className="name">{job.auftrag.split("\n")[0]}<small>{who(job)} · {firma?.raeume.find((room) => room.id === job.raum)?.name ?? job.raum}</small></span>
+                <span className="name">{job.auftrag.split("\n")[0]}<small>{job.geteilt ? roomName(job) : `${who(job)} · ${roomName(job)}`}</small></span>
                 <span className="value">{statusLabel(job)}</span>
               </button>
             ))}
