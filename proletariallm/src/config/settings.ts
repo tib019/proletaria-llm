@@ -43,7 +43,7 @@ export interface ProletariaSettings {
   maxTurns?: number;
   /** Modell für Anfragen mit Bildern; so muss das Bildmodul sonst keinen Grafikspeicher belegen */
   visionModel?: string;
-  /** Kontextfenster des Modells in Tokens, muss zu PARAMETER num_ctx in der Modelfile passen (Standard 8192) */
+  /** Kontextfenster des Modells in Tokens, muss zum Server passen: bei llama-server -c geteilt durch -np (Standard 8192) */
   contextTokens?: number;
   /** Verläufe bestandener Plan-Aufgaben in ~/.proletaria/training sammeln, Standard an */
   collectTraces?: boolean;

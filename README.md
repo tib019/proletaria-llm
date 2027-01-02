@@ -1,6 +1,6 @@
 # ProletariaLLM
 
-Ein Coding-Agent, der vollständig auf dem eigenen Rechner läuft: Er liest und ändert Dateien, führt Befehle aus, arbeitet Pläne ab, entwirft Oberflächen und prüft seine Arbeit. Kein Abo und keine Cloud; das Sprachmodell läuft über [Ollama](https://ollama.com) auf der eigenen Grafikkarte.
+Ein Coding-Agent, der vollständig auf dem eigenen Rechner läuft: Er liest und ändert Dateien, führt Befehle aus, arbeitet Pläne ab, entwirft Oberflächen und prüft seine Arbeit. Kein Abo und keine Cloud; das Sprachmodell (Qwen4-35B-A3B) läuft auf der eigenen Grafikkarte.
 
 Entwickelt von Tobias Buß. Das Projekt ist in Arbeit, Schnittstellen und Dateiformate können sich noch ändern.
 
@@ -19,31 +19,22 @@ Bedienen lässt es sich als Windows-Programm, im Browser oder im Terminal. Die F
 
 ## Schnellstart (Windows)
 
-Voraussetzungen: [Git](https://git-scm.com), [Bun](https://bun.sh), [Ollama](https://ollama.com) und für das Standardmodell eine Grafikkarte mit 16 GB Speicher.
+Voraussetzungen: [Git](https://git-scm.com), [Bun](https://bun.sh), [Ollama](https://ollama.com) (bringt den Modellserver `llama-server` mit), eine Grafikkarte mit 16 GB und 32 GB Arbeitsspeicher.
 
 ```powershell
 git clone https://github.com/tib019/proletaria-llm.git
 cd proletaria-llm
-ollama create proletaria-llm -f Modelfile
 bun install --cwd proletariallm
 bun run --cwd proletariallm build:exe
 ```
 
-Der zweite Schritt lädt das Modell (gut 12 GB). Danach `proletariallm\dist\ProletariaLLM.exe` starten und einen Projektordner wählen.
+Dann das Modell laden (33 GB) und den Modellserver eintragen, beides steht unter [Qwen4 einrichten](proletariallm/README.md#qwen4-einrichten). Danach `proletariallm\dist\ProletariaLLM.exe` starten und einen Projektordner wählen. Den Modellserver startet das Programm selbst.
 
-Damit das Programm das lokale Modell nutzt, gehört das hier in `~/.proletaria/settings.json`:
+Alles Weitere zu Bedienung, Einstellungen und Terminal steht in der [Anleitung](proletariallm/README.md).
 
-```json
-{
-  "provider": "openai-compatible",
-  "baseUrl": "http://localhost:11434/v1",
-  "model": "proletaria-llm",
-  "contextTokens": 65536,
-  "reasoning": "off"
-}
-```
+## Gemessen statt geraten
 
-Für das Kontextfenster von 64k auf 16 GB sind drei Umgebungsvariablen für Ollama nötig, siehe [64k auf der RX 9070 XT](proletariallm/README.md#64k-auf-der-rx-9070-xt). Alles Weitere zu Bedienung, Einstellungen und Terminal steht in der [Anleitung](proletariallm/README.md).
+Welches Modell läuft, entscheidet eine eigene Messung auf der eigenen Karte: Tempo, Speicher, Programmieraufgaben mit verdeckten Tests und ganze Aufträge. Methode, Rohdaten, Skripte und Grenzen stehen unter [`benchmarks/2027-01-qwen4`](benchmarks/2027-01-qwen4/README.md), die Entscheidung in [ADR-013](docs/assistant/adr/ADR-013-qwen4-ueber-llama-server.md).
 
 ## So arbeitet es
 
@@ -56,7 +47,7 @@ graph LR
     Agent --> Plan
     Agent --> Tools[Werkzeuge mit Rechteprüfung]
     Plan --> Tools
-    Agent --> Modell[Lokales Modell über Ollama]
+    Agent --> Modell[Qwen4 über llama-server]
     Plan --> Modell
 ```
 
@@ -71,7 +62,7 @@ Zur Sicherheit: Das Programm lauscht nur auf `127.0.0.1`. Ordner mit eigenen Hoo
 | `docs/superpowers/` | Entwürfe und Umsetzungspläne der einzelnen Ausbaustufen |
 | `docs/project/` | [Umfang des Projekts](docs/project/SCOPE.md) |
 | `training/`, `rag/`, `inference/` | Python-Skripte: Korpus, Fine-Tuning, Suchindex und einfacher Chat |
-| `Modelfile` | Definition des Modells für Ollama |
+| `benchmarks/` | Messungen zur Modellwahl mit Skripten und Rohdaten |
 | `PROLETARIA*.md` | Frühe Planungsdokumente, nicht mehr in jedem Punkt aktuell |
 
 ## Training und Suche in eigenen Texten (optional)
@@ -97,7 +88,7 @@ python inference/chat.py --rag      # einfacher Chat mit Fundstellen
 
 `data/` bleibt lokal und wird nicht versioniert. Urheberrechtlich geschützte Texte nur für das eigene Training nutzen; weder den Korpus noch damit trainierte Modelle veröffentlichen.
 
-Das Fine-Tuning braucht Linux mit CUDA oder ROCm. Das Standardmodell mit 27B passt zum Training nicht auf eine 16-GB-Karte, siehe [ADR-009](docs/assistant/adr/ADR-009-ein-modell-27b.md).
+Das Fine-Tuning braucht Linux mit CUDA oder ROCm. Das Standardmodell passt zum Training nicht auf eine 16-GB-Karte, siehe [ADR-013](docs/assistant/adr/ADR-013-qwen4-ueber-llama-server.md).
 
 ## Entwickeln
 

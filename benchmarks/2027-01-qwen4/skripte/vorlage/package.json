@@ -1,0 +1,1 @@
+{ "name": "werkstatt", "type": "module", "scripts": { "check": "tsc --noEmit" }, "devDependencies": { "typescript": "^5.9.0", "@types/bun": "^1.3.0" } }

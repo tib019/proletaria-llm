@@ -1,5 +1,5 @@
 # ADR-009: Ein Modell, Qwen 3.8-27B; Fine-Tuning nur auf dem 27B, gemietet
-**Status:** akzeptiert · 2026-12-27 · löst [ADR-002](ADR-002-modell-router.md) und [ADR-003](ADR-003-training-tool-thinking.md) ab
+**Status:** abgelöst durch [ADR-013](ADR-013-qwen4-ueber-llama-server.md) · 2027-01-02 (zuvor akzeptiert · 2026-12-27) · löst [ADR-002](ADR-002-modell-router.md) und [ADR-003](ADR-003-training-tool-thinking.md) ab
 
 ## Kontext
 - `proletaria-llm-ft` (QLoRA auf Qwen3-8B) ist dem unveränderten Qwen 3.8-27B klar unterlegen.

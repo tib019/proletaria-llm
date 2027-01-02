@@ -1,0 +1,5 @@
+laeufe/
+ergebnis.jsonl
+*.vram
+*.log
+__pycache__/

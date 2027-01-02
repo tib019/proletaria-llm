@@ -1,19 +1,16 @@
 """
 chat.py – Interaktiver Chat mit ProletariaLLM
 ================================================
-Nutzt Ollama für lokale Inferenz mit dem fine-getuned Modell.
-Fallback auf Qwen 3.8-27B, wenn kein Fine-Tune verfügbar ist.
+Spricht mit dem Modellserver im OpenAI-Format, standardmäßig Qwen4 über llama-server.
 
 Voraussetzungen:
-  1. Ollama installiert: https://ollama.ai
-  2. Modell in Ollama importiert:
-       ollama create proletaria-llm -f Modelfile
-  3. pip install -r requirements_inference.txt
+  1. Der Modellserver läuft (ProletariaLLM startet ihn, siehe proletariallm/README.md)
+  2. pip install -r requirements_inference.txt
 
 Nutzung:
   python chat.py                    # normaler Chat
   python chat.py --rag              # mit ChromaDB RAG-Kontext
-  python chat.py --model hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL  # alternatives Modell
+  python chat.py --url http://localhost:11434/v1 --model <name>   # anderer Server
 """
 
 import sys
@@ -29,10 +26,8 @@ try:
 except ImportError:
     HAS_RAG = False
 
-OLLAMA_URL   = 'http://localhost:11434'
-DEFAULT_MODEL = 'proletaria-llm'
-# Ersatz, wenn das eigene Modell fehlt: Qwen 3.8-27B, 16-GB-Variante
-FALLBACK_MODEL = 'hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL'
+DEFAULT_URL   = 'http://localhost:8090/v1'
+DEFAULT_MODEL = 'qwen4'
 
 SYSTEM_PROMPT = """Du bist ProletariaLLM, ein lokaler Assistent für Programmieren, Dateien und \
 Wissensarbeit. Antworte auf Deutsch, präzise und sachlich. Sag offen, wenn du etwas nicht weißt, \
@@ -52,65 +47,30 @@ ALPACA_NO_INPUT = """### Instruction:
 ### Response:"""
 
 
-def check_ollama() -> bool:
-    """Prüft ob Ollama läuft."""
+def list_models(url: str) -> 'list | None':
+    """Modelle des Servers, None ohne Antwort."""
     try:
-        r = requests.get(f'{OLLAMA_URL}/api/tags', timeout=3)
-        return r.status_code == 200
+        r = requests.get(f'{url}/models', timeout=5)
+        r.raise_for_status()
+        return [m['id'] for m in r.json().get('data', [])]
     except Exception:
-        return False
+        return None
 
 
-def find_model(wanted: str, available: list) -> 'str | None':
-    """Liefert den Ollama-Namen zu `wanted` (ohne Tag = ':latest'), sonst None."""
-    w = wanted.lower()
-    for name in available:
-        n = name.lower()
-        if n == w or n == f'{w}:latest':
-            return name
-    return None
-
-
-def list_models() -> list:
-    """Listet verfügbare Ollama-Modelle."""
-    try:
-        r = requests.get(f'{OLLAMA_URL}/api/tags', timeout=5)
-        if r.status_code == 200:
-            return [m['name'] for m in r.json().get('models', [])]
-    except Exception:
-        pass
-    return []
-
-
-def chat_stream(model: str, messages: list) -> str:
-    """Streamt eine Antwort von Ollama."""
-    payload = {
-        'model': model,
-        'messages': messages,
-        'stream': True,
-        'options': {
-            'temperature': 0.7,
-            'top_p': 0.9,
-            'num_predict': 512,
-        }
-    }
+def chat_stream(url: str, model: str, messages: list) -> str:
+    """Streamt eine Antwort des Modellservers."""
+    payload = {'model': model, 'messages': messages, 'stream': True, 'max_tokens': 1024, 'reasoning_effort': 'none'}
     response_text = ''
     try:
-        with requests.post(
-            f'{OLLAMA_URL}/api/chat',
-            json=payload,
-            stream=True,
-            timeout=120
-        ) as resp:
+        with requests.post(f'{url}/chat/completions', json=payload, stream=True, timeout=120) as resp:
+            resp.raise_for_status()
             for line in resp.iter_lines():
-                if line:
-                    chunk = json.loads(line)
-                    if 'message' in chunk:
-                        token = chunk['message'].get('content', '')
-                        print(token, end='', flush=True)
-                        response_text += token
-                    if chunk.get('done'):
-                        break
+                if not line.startswith(b'data: ') or line == b'data: [DONE]':
+                    continue
+                choices = json.loads(line[6:]).get('choices')
+                token = (choices[0]['delta'].get('content') if choices else None) or ''
+                print(token, end='', flush=True)
+                response_text += token
     except Exception as e:
         print(f'\n[Fehler: {e}]')
     print()
@@ -132,28 +92,23 @@ def format_with_rag(user_input: str, retriever) -> str:
 def main():
     parser = argparse.ArgumentParser(description='ProletariaLLM Chat')
     parser.add_argument('--model', default=DEFAULT_MODEL,
-                        help=f'Ollama-Modell (Standard: {DEFAULT_MODEL})')
+                        help=f'Modellname (Standard: {DEFAULT_MODEL})')
+    parser.add_argument('--url', default=DEFAULT_URL,
+                        help=f'Basis-URL im OpenAI-Format (Standard: {DEFAULT_URL})')
     parser.add_argument('--rag', action='store_true',
                         help='ChromaDB RAG-Kontext aktivieren')
     parser.add_argument('--no-system', action='store_true',
                         help='System-Prompt deaktivieren')
     args = parser.parse_args()
 
-    # Ollama prüfen
-    if not check_ollama():
-        print('FEHLER: Ollama läuft nicht. Starte mit: ollama serve')
+    available = list_models(args.url)
+    if available is None:
+        print(f'FEHLER: Kein Modellserver unter {args.url}.')
         sys.exit(1)
-
-    # Modell prüfen
-    available = list_models()
-    model = find_model(args.model, available)
-    if model is None:
-        model = find_model(FALLBACK_MODEL, available)
-        if model is None:
-            print(f'FEHLER: Kein passendes Modell gefunden. Verfügbar: {available}')
-            print(f'Importiere das Modell mit: ollama pull {FALLBACK_MODEL}')
-            sys.exit(1)
-        print(f'Modell "{args.model}" nicht gefunden. Fallback auf: {model}')
+    model = args.model
+    if model not in available and f'{model}:latest' not in available:
+        print(f'FEHLER: Modell "{model}" nicht gefunden. Verfügbar: {available}')
+        sys.exit(1)
 
     # RAG initialisieren
     retriever = None
@@ -207,7 +162,7 @@ def main():
             history.append({'role': 'user', 'content': augmented})
 
             print(f'\nProletariaLLM: ', end='', flush=True)
-            response = chat_stream(model, history)
+            response = chat_stream(args.url, model, history)
 
             if response:
                 history.append({'role': 'assistant', 'content': response})
