@@ -540,6 +540,14 @@ select { font: inherit; color: inherit; border: 1px solid var(--line); backgroun
 .firma-alert { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; max-width: 728px; margin: 0 auto; padding: 10px 24px; background: var(--bg); }
 .firma-alert .error { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .plan-tasks { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.shared-tasks { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.shared-tasks .task > * { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; width: 100%; padding: 10px 4px; text-align: left; }
+.shared-tasks button { border: 0; border-radius: 0; background: none; }
+.shared-tasks .mark { flex: none; width: 1.2em; text-align: center; color: var(--muted); }
+.shared-tasks .done .mark { color: var(--ok); }
+.shared-tasks .active .mark, .shared-tasks .failed .mark { color: var(--accent); }
+.shared-tasks .name { flex: 1 1 12em; }
+.firma .list summary .value { min-width: 0; text-align: right; overflow-wrap: anywhere; }
 .firma .proposal h3 { margin: 0 0 8px; overflow-wrap: anywhere; }
 .settings.firma label.check { display: flex; align-items: center; gap: 8px; }
 .firma label.check input { width: auto; }
