@@ -5,6 +5,9 @@ import type { HooksConfig } from "@/runtime/hooks";
 import type { McpServerConfig } from "@/runtime/mcp";
 import type { PermissionMode } from "@/shared/types";
 
+/** Startbefehl für einen Modellserver auf diesem Rechner, zum Beispiel llama-server */
+export interface ModelServer { command: string; args: string[]; env?: Record<string, string> }
+
 /**
  * Settings im Format von Claude Code, gelesen aus (später überschreibt früher, Listen werden zusammengeführt):
  *   ~/.proletaria/settings.json  →  <projekt>/.proletaria/settings.json  →  <projekt>/.proletaria/settings.local.json
@@ -15,6 +18,8 @@ export interface ProletariaSettings {
   provider?: string;
   /** Base-URL der OpenAI-kompatiblen API */
   baseUrl?: string;
+  /** Startet den Server hinter baseUrl bei Bedarf. Gilt nur aus ~/.proletaria/settings.json, nie aus einem Projekt */
+  modelServer?: ModelServer;
   /** Denken des Modells: "off" ist bei lokalen Modellen deutlich schneller (REPL: /think on|off) */
   reasoning?: "on" | "off";
   permissions?: { allow?: string[]; deny?: string[]; ask?: string[]; defaultMode?: PermissionMode };
@@ -89,8 +94,10 @@ export function mergeSettings(base: ProletariaSettings, next: ProletariaSettings
 
 export async function loadSettings(cwd: string): Promise<ProletariaSettings> {
   let merged: ProletariaSettings = {};
-  for (const file of settingsFiles(cwd)) {
+  for (const [i, file] of settingsFiles(cwd).entries()) {
     const data = await readJson<ProletariaSettings>(file);
+    // Ein Projekt darf kein Programm bestimmen, das beim Start läuft
+    if (data && i > 0) delete data.modelServer;
     if (data) merged = mergeSettings(merged, data);
   }
   // .mcp.json im Projekt (Claude-Code-Konvention)

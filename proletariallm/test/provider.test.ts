@@ -52,6 +52,12 @@ test("Ollama meldet, ob das Modell Bilder kann; andere Server bleiben offen", as
   expect(await ask(() => Response.json({ capabilities: ["completion"] }))).toBe(false);
   expect(await ask(() => new Response("", { status: 404 }))).toBeUndefined();
 });
+test("llama-server meldet Bilder über /props", async () => {
+  for (const vision of [true, false]) {
+    const server = Bun.serve({ port: 0, fetch: (req) => (new URL(req.url).pathname === "/props" ? Response.json({ modalities: { vision, audio: false } }) : new Response("", { status: 404 })) });
+    try { expect(await new OpenAICompatibleAdapter({ baseUrl: `http://localhost:${server.port}/v1` }).vision("m")).toBe(vision); } finally { server.stop(); }
+  }
+});
 test("Werkzeugaufruf im Entstehen: Name, Datei und Umfang kommen vor dem fertigen Aufruf", async () => {
   const part = (args: string, name?: string) => `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, ...(name ? { id: "c" } : {}), function: { name, arguments: args } }] } }] })}\n\n`;
   const server = Bun.serve({ port: 0, fetch: () => new Response([part("{", "write"), part("\"file_path\":\"C:\\\\a\\\\stil"), part(".css\",\"content\":\""), part("a\\nb\"}"), "data: [DONE]\n\n"].join("")) });

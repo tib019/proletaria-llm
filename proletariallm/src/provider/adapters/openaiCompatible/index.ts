@@ -200,10 +200,18 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
   }
 
-  /** Nur Ollama verrät das, über seine eigene Schnittstelle neben /v1. */
+  /** Ollama und llama-server verraten das, jeder über seine eigene Schnittstelle neben /v1. */
   async vision(model: string): Promise<boolean | undefined> {
+    const root = this.baseUrl.replace(/\/v1$/, "");
     try {
-      const response = await fetch(`${this.baseUrl.replace(/\/v1$/, "")}/api/show`, {
+      const props = await fetch(`${root}/props`, { headers: this.headers(), signal: AbortSignal.timeout(3000) });
+      if (props.ok) {
+        const { modalities } = (await props.json()) as { modalities?: { vision?: unknown } };
+        if (typeof modalities?.vision === "boolean") return modalities.vision;
+      }
+    } catch { /* kein llama-server */ }
+    try {
+      const response = await fetch(`${root}/api/show`, {
         method: "POST", headers: this.headers(), body: JSON.stringify({ model }), signal: AbortSignal.timeout(3000)
       });
       if (!response.ok) return undefined;

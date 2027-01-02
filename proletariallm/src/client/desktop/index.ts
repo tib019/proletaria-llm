@@ -1,11 +1,12 @@
 import { startOnFreePort } from "@/client/web";
 import { startUiServer } from "@/client/web/server";
 import { closeRuntime, openRuntime } from "@/core/app/lifecycle";
+import { ensureModel } from "@/core/app/modelServer";
 import type { AppRuntime } from "@/core/app/runtime";
 import { chooseStart, FolderSwitch, keepClaims, openFirst, untilClosed } from "./app";
 import { openFirma } from "./firma";
 import { AlreadyOpen, type Claim } from "./instance";
-import { askTrust, ensureOllama, isLocalOllama, knownProjects, openWindow, pickFolder, rememberedFolder, rememberFolder, showError } from "./system";
+import { askTrust, knownProjects, openWindow, pickFolder, rememberedFolder, rememberFolder, showError } from "./system";
 import { ensureTrust, UntrustedFolder } from "@/core/app/trust";
 
 /** Startet Modellserver, Agent und Fenster zusammen und beendet sich mit dem letzten Fenster. */
@@ -53,8 +54,8 @@ export async function runDesktop(args: string[]): Promise<void> {
 
   const opened = await openWindow(address);
   const { providerId, providerSettings } = runtime.appStore.getState().config;
-  if (opened && providerId === "openai-compatible" && isLocalOllama(providerSettings.openaiCompatible.baseUrl)) {
-    void ensureOllama().then((ok) => { if (!ok) app.notify("Ollama antwortet nicht. Ist es installiert? Ohne den Modellserver kann der Agent nicht antworten."); });
+  if (opened && providerId === "openai-compatible") {
+    void ensureModel(providerSettings.openaiCompatible.baseUrl).then((problem) => { if (problem) app.notify(problem); });
   }
   const seen = opened && (await windows.done);
   await app.close();
