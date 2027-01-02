@@ -86,8 +86,7 @@ Der Arbeitsprozess je Auftrag bleibt (ADR-011). Er bekommt zusätzlich die Kennu
 
 | Fall | Was geschieht |
 |---|---|
-| Konflikt beim Zusammenführen | Die Aufgabe beginnt einmal neu auf dem aktuellen Stand und bekommt die alte Lösung als Vorlage. Beim zweiten Mal hält sie an. |
-| Prüfungen nach dem Zusammenführen rot | Zählt als Korrektur: Die Ausgabe geht an dieselbe Person zurück. |
+| Konflikt beim Zusammenführen, oder Prüfungen danach rot | Die Aufgabe beginnt einmal neu auf dem aktuellen Stand, bei derselben Person. Sie bekommt die alte Lösung und die Meldung als Vorlage. Beim zweiten Mal gilt sie als gescheitert. |
 | Aufgabe scheitert nach zwei Korrekturen | Unabhängige Aufgaben laufen weiter. Was darauf aufbaut, wartet. Ist sonst nichts mehr zu tun, steht der Plan auf „gescheitert“ und nennt die Aufgabe. |
 | Tobi gibt zurück | Der Hinweis gilt der gescheiterten Aufgabe. Fertige Aufgaben laufen nicht noch einmal. |
 | Tobi hält den Plan an | Alle Personen dieses Plans halten an. Fortsetzen nimmt jede halbe Aufgabe wieder auf. |
