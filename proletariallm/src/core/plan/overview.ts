@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { planNeeds } from "./needs";
 import { parsePlan, type Plan } from "./parse";
 import { commandsFor, committedTasks, findRepo, planStart } from "./runner";
 
@@ -11,7 +12,11 @@ export interface PlanOverview {
   /** Kennung des Inhalts: gestartet wird nur, was angesehen wurde */
   digest: string;
   checks: string[];
-  tasks: Array<{ id: string; title: string; files: string[]; committed: boolean }>;
+  tasks: Array<{ id: string; title: string; files: string[]; committed: boolean; braucht: string[] }>;
+  /** Der Plan nennt Abhängigkeiten, ein Raum kann ihn sich teilen */
+  teilbar: boolean;
+  /** Grund, warum die Braucht-Zeilen unbrauchbar sind */
+  needsError: string | null;
   /** Grund, warum ein Start abgelehnt würde */
   blocker: string | null;
   /** unterbrochene Aufgabe, bei der es weitergeht */
@@ -86,12 +91,15 @@ export async function inspectPlan(cwd: string, file: string): Promise<PlanOvervi
   const { plan, path, markdown } = found;
   const start = await planStart(plan.tasks, cwd, path);
   const open = new Set(start.tasks);
+  const { needs, teilbar, error } = planNeeds(plan.tasks);
   return {
     file,
     title: titleOf(found),
     digest: planDigest(markdown),
     checks: [...new Set(plan.tasks.flatMap((t) => commandsFor(plan.checks, t)))],
-    tasks: plan.tasks.map((t) => ({ id: t.id, title: t.title, files: t.files, committed: !open.has(t) })),
+    tasks: plan.tasks.map((t) => ({ id: t.id, title: t.title, files: t.files, committed: !open.has(t), braucht: needs[t.id] })),
+    teilbar,
+    needsError: error ?? null,
     blocker: start.blocker ?? null,
     resume: start.resuming ? start.tasks[0].id : null
   };

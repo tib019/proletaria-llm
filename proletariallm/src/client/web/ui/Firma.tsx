@@ -211,7 +211,7 @@ function RoomCard({ room, view, disabled, returned, onRestored, send }: { room: 
             </select>
           </label>
           <Ask label="Was ist zu tun?" button="Auftrag geben" disabled={disabled} returned={mine?.auftrag} onRestored={onRestored} onSend={(auftrag) => send({ type: "firma_assign", an: people.some((agent) => agent.id === to) ? to : room.id, auftrag })} />
-          {room.projekt && <RoomPlans key={room.projekt} projekt={room.projekt} an={people.some((agent) => agent.id === to) ? to : room.id} disabled={disabled} send={send} />}
+          {room.projekt && <RoomPlans key={room.projekt} projekt={room.projekt} an={people.some((agent) => agent.id === to) ? to : room.id} raum={!people.some((agent) => agent.id === to)} disabled={disabled} send={send} />}
         </>
       )}
     </section>

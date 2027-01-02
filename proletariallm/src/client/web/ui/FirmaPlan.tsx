@@ -15,7 +15,7 @@ export function PlanFacts({ plan }: { plan: PlanOverview }) {
   return (
     <>
       <ul className="plan-tasks">
-        {plan.tasks.map((task) => <li key={task.id}>{task.id} {task.title}{task.committed && <span className="hint"> · erledigt</span>}</li>)}
+        {plan.tasks.map((task) => <li key={task.id}>{task.id} {task.title}{plan.teilbar && !task.committed && <span className="hint"> · {task.braucht.length ? `braucht ${task.braucht.join(", ")}` : "sofort"}</span>}{task.committed && <span className="hint"> · erledigt</span>}</li>)}
       </ul>
       {plan.checks.length > 0
         ? <><p className="hint">Diese Befehle laufen ohne weitere Rückfrage auf deinem Rechner.</p><pre className="report">{plan.checks.join("\n")}</pre></>
@@ -25,15 +25,17 @@ export function PlanFacts({ plan }: { plan: PlanOverview }) {
 }
 
 /** Ein ausgewählter Plan, bereit zum Übergeben. */
-export function PlanOffer({ plan, disabled, onGive }: { plan: PlanOverview; disabled: boolean; onGive: () => void }) {
+export function PlanOffer({ plan, shared, disabled, onGive }: { plan: PlanOverview; shared: boolean; disabled: boolean; onGive: () => void }) {
   const finished = plan.tasks.every((task) => task.committed);
   return (
     <section className="proposal" aria-label={`Plan ${plan.title}`}>
       <h3>{plan.title}</h3>
       <PlanFacts plan={plan} />
+      {shared && plan.teilbar && <p className="hint">Der Raum teilt sich diesen Plan.</p>}
+      {plan.needsError && <p className="error" role="alert">{plan.needsError}</p>}
       {plan.blocker && <p className="hint">{plan.blocker.startsWith("Im Repo liegen") ? "Im Projekt liegt etwas, das noch nicht committet ist. Der Raum arbeitet mit dem letzten Commit." : plan.blocker}</p>}
       {finished && <p className="hint">In diesem Plan ist nichts mehr offen.</p>}
-      <div className="actions"><button className="primary" disabled={disabled || finished} onClick={onGive}>Plan geben</button></div>
+      <div className="actions"><button className="primary" disabled={disabled || finished || plan.needsError !== null} onClick={onGive}>Plan geben</button></div>
     </section>
   );
 }
@@ -59,7 +61,7 @@ function useLoaded<T>(url: string): Loaded<T> {
 const planUrl = (projekt: string, datei: string) => `/api/firma/plan?${new URLSearchParams({ projekt, datei })}`;
 
 /** Die Pläne des Projekts, geladen erst beim Aufklappen. */
-export function RoomPlans({ projekt, an, disabled, send }: { projekt: string; an: string; disabled: boolean; send: (message: FirmaMessage) => void }) {
+export function RoomPlans({ projekt, an, raum, disabled, send }: { projekt: string; an: string; raum: boolean; disabled: boolean; send: (message: FirmaMessage) => void }) {
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState("");
   const list = useLoaded<PlanSummary[]>(open ? `/api/firma/plans?${new URLSearchParams({ projekt })}` : "");
@@ -72,7 +74,7 @@ export function RoomPlans({ projekt, an, disabled, send }: { projekt: string; an
       <div className="person">
         {error ? <p className="error" role="alert">{error}</p> : open && (!list.data || (file && !plan.data)) && <p className="hint" role="status">Lädt …</p>}
         {list.data && <PlanList plans={list.data} current={file} onSelect={setFile} />}
-        {plan.data && <PlanOffer plan={plan.data} disabled={disabled} onGive={() => give(plan.data!)} />}
+        {plan.data && <PlanOffer plan={plan.data} shared={raum} disabled={disabled} onGive={() => give(plan.data!)} />}
       </div>
     </details>
   );

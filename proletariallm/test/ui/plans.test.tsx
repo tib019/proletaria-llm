@@ -7,8 +7,8 @@ import { PlanDetail, PlanList, startRange } from "@/client/web/ui/Plans";
 import { formatDuration, phaseLabel } from "@/client/web/ui/labels";
 
 const plan: PlanOverview = {
-  file: "PLAN.md", title: "Vorhaben", digest: "d", checks: ["bun test"], blocker: null, resume: null,
-  tasks: [{ id: "T01", title: "Eins", files: ["a.ts"], committed: true }, { id: "T02", title: "Zwei", files: ["b.ts"], committed: false }]
+  file: "PLAN.md", title: "Vorhaben", digest: "d", checks: ["bun test"], blocker: null, resume: null, teilbar: false, needsError: null,
+  tasks: [{ id: "T01", title: "Eins", files: ["a.ts"], committed: true, braucht: [] }, { id: "T02", title: "Zwei", files: ["b.ts"], committed: false, braucht: ["T01"] }]
 };
 const play = (...events: PlanEvent[]) => events.reduce<UiState>((s, event) => applyEvent(s, { type: "plan", event }), emptyState());
 const detail = (state: UiState, over: Partial<PlanOverview> = {}) => renderToStaticMarkup(<PlanDetail plan={{ ...plan, ...over }} state={state} send={() => undefined} />);
