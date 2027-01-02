@@ -25,6 +25,6 @@ ProletariaLLM ist ein Agent, der mit einem lokalen Modell auf normaler Hardware 
 |---|---|
 | Programm und Agent | TypeScript, Bun |
 | Oberfläche | React |
-| Modell | Ollama (OpenAI-kompatible Schnittstelle), alternativ llama.cpp |
+| Modell | Qwen4-35B-A3B über llama-server (OpenAI-kompatible Schnittstelle), Ollama bleibt möglich |
 | Training | Python, PyTorch, Unsloth |
 | Suche in eigenen Texten | ChromaDB |
