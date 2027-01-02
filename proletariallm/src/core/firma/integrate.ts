@@ -1,7 +1,9 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
-import { git, gitFile, inRepo, MERGE_MARKER } from "./workspace";
+import { git, gitFile, inRepo, MERGE_MARKER, resetWorkspace } from "./workspace";
 
 const MAX_OUTPUT = 2500;
+/** Ändert sich eine davon, muss neu eingerichtet werden. */
+export const LOCKFILES = ["bun.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "Cargo.lock"];
 
 export interface Integrate {
   /** Ordner der Person; die Aufgabe ist dort committet */
@@ -9,13 +11,15 @@ export interface Integrate {
   sammelzweig: string;
   checks: string[];
   run(command: string, cwd: string): Promise<{ ok: boolean; output: string }>;
+  /** Einrichten im Ordner, wenn der Merge eine Lockdatei geändert hat */
+  setUp?(): Promise<{ ok: boolean; output: string }>;
 }
 export type Integrated = { ok: true } | { ok: false; grund: "konflikt" | "rot"; text: string };
 
 const rev = (dir: string, ref: string) => git(dir, "rev-parse", "-q", "--verify", ref).catch(() => "");
 
 /** Holt den Sammelzweig in den eigenen Branch und prüft erneut. Bei Konflikt oder Rot steht der Ordner wieder wie davor. */
-export async function integrate({ workspace, sammelzweig, checks, run }: Integrate): Promise<Integrated> {
+export async function integrate({ workspace, sammelzweig, checks, run, setUp }: Integrate): Promise<Integrated> {
   const marker = await gitFile(workspace, MERGE_MARKER);
   const conflict = await inRepo(workspace, async () => {
     await undoUnchecked(workspace, marker);
@@ -37,6 +41,12 @@ export async function integrate({ workspace, sammelzweig, checks, run }: Integra
   if (conflict) return { ok: false, grund: "konflikt", text: `Konflikt beim Zusammenführen mit dem Sammelzweig in:\n${conflict}` };
   let green = false;
   try {
+    if (setUp && await git(workspace, "diff", "--name-only", "HEAD^1", "HEAD", "--", ...LOCKFILES)) {
+      const result = await setUp();
+      // Was dabei an versionierten Dateien entsteht, gehört nicht zur Arbeit; der Merge bleibt
+      await resetWorkspace({ path: workspace });
+      if (!result.ok) return { ok: false, grund: "rot", text: `Das Einrichten nach dem Zusammenführen ist fehlgeschlagen:\n${result.output.slice(-MAX_OUTPUT)}` };
+    }
     for (const command of checks) {
       const result = await run(command, workspace);
       if (!result.ok) return { ok: false, grund: "rot", text: `Nach dem Zusammenführen fehlgeschlagen: ${command}\n${result.output.slice(-MAX_OUTPUT)}` };

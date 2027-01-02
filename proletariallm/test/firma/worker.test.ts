@@ -101,7 +101,7 @@ const ZWEI = ["T01", "T02"].map((id) => [`# ${id} – Datei ${id}`, `Lege ${id}.
 const teil = (texts: string[]) => texts.at(-1)!.includes("Setze genau EINE Aufgabe") ? { tool: "write", input: { file_path: "T02.txt", content: "neu\n" } } : willing(texts);
 
 /** Ein Teil eines geteilten Plans: T02 im Ordner einer Person, daneben der Sammelzweig. */
-async function part(pruefen: string[] = [], { plan: text = ZWEI, teile = undefined as string[] | undefined, sperre = undefined as string | undefined } = {}) {
+async function part(pruefen: string[] = [], { plan: text = ZWEI, teile = undefined as string[] | undefined, sperre = undefined as string | undefined, nachMerge = undefined as string | undefined } = {}) {
   const model = fakeModel(teil);
   ends.push(model.stop);
   const home = await tempDir("plm-heim-");
@@ -116,7 +116,7 @@ async function part(pruefen: string[] = [], { plan: text = ZWEI, teile = undefin
   const plan = join(home, "plan.md");
   await writeFile(plan, roomPlan(text, pruefen));
   const file = join(home, "auftrag.json");
-  await writeFile(file, JSON.stringify({ projekt, workspace: person.path, plan, einrichten: "", umsetzer: "", pruefer: "", notizen: "", home, aufgabe: "T02", sammelzweig: collector.branch, sperre, teile }));
+  await writeFile(file, JSON.stringify({ projekt, workspace: person.path, plan, einrichten: "", umsetzer: "", pruefer: "", notizen: "", home, aufgabe: "T02", sammelzweig: collector.branch, sperre, teile, einrichtenNachMerge: nachMerge }));
   const events: WorkerEvent[] = [];
   const worker = startWorkerWith({ ...process.env })(file, (event) => events.push(event));
   const types = () => events.map((e) => e.type).filter((t) => ["bereit", "eingeholt", "ende"].includes(t));
@@ -163,6 +163,16 @@ test("nach dem Zusammenführen zählen nur die Prüfbefehle der Aufgaben dieses 
   p.worker.go();
   expect(await p.end()).toMatchObject({ outcome: "done" });
   expect(p.events).toContainEqual({ type: "eingeholt", ok: true });
+}, 90_000);
+test("bringt der Merge eine Lockdatei mit, läuft der Einrichtungsbefehl, auch wenn „einrichten“ leer ist", async () => {
+  const p = await part([], { nachMerge: "echo neu > eingerichtet.txt; echo da > ../eingerichtet-marke" });
+  await p.ready();
+  await writeFile(join(p.collector.path, "bun.lock"), "neu\n");
+  await p.foreign();
+  p.worker.go();
+  expect(await p.end()).toMatchObject({ outcome: "done" });
+  expect(existsSync(join(p.person.path, "..", "eingerichtet-marke"))).toBe(true);
+  expect(existsSync(join(p.person.path, "eingerichtet.txt"))).toBe(false);
 }, 90_000);
 test("ein Abbruch beim Warten auf „weiter“ endet mit „stopped“", async () => {
   const p = await part();

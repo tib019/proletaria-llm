@@ -1,4 +1,4 @@
-import type { Job, JobStatus } from "@/core/firma/queue";
+import type { Job, JobStatus, PlanStand } from "@/core/firma/queue";
 import { ORDER_STATUS_LABELS } from "./labels";
 
 /** Läuft an diesem Teil gerade jemand? */
@@ -26,13 +26,13 @@ function info(part: Job, parts: Job[], who: string): string {
 }
 
 /** Die Aufgaben eines geteilten Plans. runs: Teile mit Verlauf, nur sie lassen sich öffnen. */
-export function SharedTasks({ parts, names, runs, onOpen }: { parts: Job[]; names: Record<string, string>; runs: ReadonlySet<string>; onOpen: (id: string) => void }) {
-  const done = parts.filter((part) => part.status === "fertig").length;
+export function SharedTasks({ parts, stand, names, runs, onOpen }: { parts: Job[]; /** Stand des Sammelauftrags: er zählt auch, was schon vorher committet war */ stand?: PlanStand; names: Record<string, string>; runs: ReadonlySet<string>; onOpen: (id: string) => void }) {
+  const { erledigt, gesamt } = stand ?? { erledigt: parts.filter((part) => part.status === "fertig").length, gesamt: parts.length };
   const working = parts.filter((part) => ACTIVE.includes(part.status)).length;
   return (
     <section aria-label="Aufgaben">
       <h2>Aufgaben</h2>
-      <p className="hint">{`${done} von ${parts.length} fertig${working ? ` · ${working} ${working === 1 ? "arbeitet" : "arbeiten"}` : ""}`}</p>
+      <p className="hint">{`${erledigt} von ${gesamt} fertig${working ? ` · ${working} ${working === 1 ? "arbeitet" : "arbeiten"}` : ""}`}</p>
       <ul className="shared-tasks">
         {parts.map((part) => {
           const { sign, name, kind } = mark(part.status);

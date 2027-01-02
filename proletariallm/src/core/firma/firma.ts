@@ -80,6 +80,8 @@ export class Firma {
   private closing = false;
   /** Wie viele kick() gerade einen Auftrag aus der Warteschlange holen */
   private picking = 0;
+  /** Laufende Vergaben; eine Änderung am Team wartet sie ab */
+  private readonly picks = new Set<Promise<unknown>>();
   private readonly workers = new Map<string, Worker>();
   private readonly running = new Set<Promise<void>>();
   /** Aufträge, an denen gerade ein Klick arbeitet */
@@ -93,7 +95,7 @@ export class Firma {
     this.staff = new Staff(deps.root);
     this.queue = new JobQueue(join(deps.root, "auftraege.json"), deps.slots);
     this.setups = new ProjectSetups(join(deps.root, "projekte.json"));
-    this.shared = new SharedPlans(this.queue, deps.root);
+    this.shared = new SharedPlans(this.queue, deps.root, () => this.staff.list());
   }
 
   async load(): Promise<void> {
@@ -388,10 +390,14 @@ export class Firma {
 
   /** Füllt alle freien Plätze. Aufrufen, sobald etwas frei geworden sein könnte. */
   kick(): void {
-    if (this.closing || this.paused || this.thinking || !this.deps.free()) return;
+    // Während sich das Team ändert, bekommt niemand etwas: Die gehende Person hinge sonst daran
+    if (this.closing || this.paused || this.thinking || this.staffing || !this.deps.free()) return;
     if (!this.queue.list().some((job) => job.status === "wartet")) return;
     this.picking += 1;
-    const work = this.staff.list().then((staff) => this.queue.next(pickFor(staff))).finally(() => { this.picking -= 1; }).then(async (job) => {
+    const pick = this.staff.list().then((staff) => this.queue.next(pickFor(staff))).finally(() => { this.picking -= 1; });
+    const settled: Promise<unknown> = pick.catch(() => undefined).finally(() => { this.picks.delete(settled); });
+    this.picks.add(settled);
+    const work = pick.then(async (job) => {
       if (!job) return;
       // Ist noch ein Platz frei, holt der nächste Aufruf den nächsten Auftrag
       this.kick();
@@ -436,8 +442,8 @@ export class Firma {
     this.deps.changed();
     try {
       // Der Sammelauftrag erfährt sofort, dass jemand an einer Aufgabe sitzt
-      if (teil) await this.queue.edit((jobs) => this.shared.settle(jobs, teil.von));
       const staff = await this.staff.list();
+      if (teil) await this.queue.edit((jobs) => this.shared.settle(jobs, teil.von, staff));
       agent = staff.find((a) => a.id === job.agent);
       const projekt = this.room(job.raum)?.projekt;
       if (!agent || !projekt) throw new Error("Zu diesem Auftrag fehlt die Person oder das Projekt.");
@@ -501,7 +507,7 @@ export class Firma {
       await this.staff.record(agent.id, { auftrag: job.id, ergebnis, nachbesserungen: [...attempts.values()].reduce((sum, n) => sum + n, 0), dauerMs: Date.now() - started, einwaende: problems, at: Date.now() }).catch(() => undefined);
     }
     const finished = planned && outcome === "done" && job.plan && stand ? { plan: { ...job.plan, fertig: true }, stand: { erledigt: stand.gesamt, gesamt: stand.gesamt } } : {};
-    if (teil) await this.shared.finish(job.id, { outcome, report, conflict: joined.conflict, halted: this.halted.has(job.id) });
+    if (teil) await this.shared.finish(job.id, { outcome, report, conflict: joined.conflict, halted: () => this.halted.has(job.id) });
     else await this.queue.update(job.id, { status: outcome === "done" ? "zur_abnahme" : outcome === "failed" ? "gescheitert" : "angehalten", bericht: report, ...finished });
     // Erst jetzt ist der Lauf nicht mehr aktiv: Ein Klick bis hierher darf die nächste Runde nicht treffen
     this.halted.delete(job.id);
@@ -545,6 +551,7 @@ export class Firma {
     const back = await this.feedback(job);
     const order: WorkOrder = {
       projekt, workspace: workspace.path, plan, einrichten, notizen, home: this.deps.home, ...part?.order,
+      einrichtenNachMerge: part ? setup.einrichten || undefined : undefined,
       sperre: setup.einzeln ? lockFile(this.deps.root, projekt) : undefined,
       umsetzer: [introduce(agent), notizen && `Deine Notizen aus früheren Aufträgen:\n${notizen}`, back.umsetzer].filter(Boolean).join("\n\n"),
       pruefer: [tester ? introduce(tester) : "", back.pruefer].filter(Boolean).join("\n\n")
@@ -575,11 +582,15 @@ export class Firma {
   private async changeStaff(action: () => Promise<void>): Promise<void> {
     if (this.staffing) throw new Error("Am Team wird gerade etwas geändert. Warte, bis das fertig ist.");
     this.staffing = true;
-    try { await action(); }
+    try {
+      await Promise.all(this.picks);
+      await action();
+    }
     finally {
       await this.recompare().catch(() => undefined);
       this.staffing = false;
       this.deps.changed();
+      this.kick();
     }
   }
 

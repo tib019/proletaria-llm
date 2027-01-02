@@ -1,4 +1,4 @@
-import type { PlanTask } from "./parse";
+import { commitSubject, type PlanTask } from "./parse";
 
 export interface PlanNeeds {
   /** je Aufgabe die direkten Abhängigkeiten */
@@ -23,6 +23,14 @@ function problem(tasks: PlanTask[], needs: Record<string, string[]>): string | u
   const ids = tasks.map((t) => t.id);
   const twice = ids.find((id, i) => ids.indexOf(id) !== i);
   if (twice) return `Die Kennung ${twice} ist doppelt vergeben. Jede Aufgabe braucht ihre eigene.`;
+  // Erledigt heißt: der Betreff steht im Verlauf. Bei zweien mit demselben würde die zweite nie gebaut
+  const subjects = new Map<string, string>();
+  for (const task of tasks) {
+    const subject = commitSubject(task);
+    const other = subjects.get(subject);
+    if (other) return `${other} und ${task.id} haben dieselbe Commit-Nachricht „${subject}“. Jede Aufgabe braucht ihre eigene, sonst gilt die zweite als schon erledigt.`;
+    subjects.set(subject, task.id);
+  }
   for (const task of tasks) {
     for (const name of task.braucht ?? []) {
       if (ids.includes(name)) continue;

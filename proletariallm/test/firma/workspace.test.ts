@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { acceptWorkspace, createWorkspace, discardWorkspace, saveWorkspace } from "@/core/firma/workspace";
+import { acceptWorkspace, createWorkspace, discardWorkspace, resetWorkspace, saveWorkspace, setAside, startFrom } from "@/core/firma/workspace";
 import { runProcess } from "@/runtime/tools/core/util";
 import { tempDir } from "../helpers";
 
@@ -159,4 +159,21 @@ test("der Zwischenstand startet keinen Hook, auch keinen, den --no-verify durchl
   await saveWorkspace(ws, "Zwischenstand");
   expect(await git(ws.path, "log", "-1", "--format=%s")).toBe("Zwischenstand");
   expect(existsSync(join(ws.path, "hook-lief.txt"))).toBe(false);
+});
+
+test("im Ordner des Agenten löst der Hauptprozess keine Hooks aus", async () => {
+  const { repo, root } = await setup();
+  await git(repo, "config", "core.hooksPath", ".husky");
+  const ws = await createWorkspace({ repo, root, agent: "p", job: "j" });
+  const mark = join(root, "hook-lief").replaceAll("\\", "/");
+  await mkdir(join(ws.path, ".husky"), { recursive: true });
+  await writeFile(join(ws.path, ".husky", "post-index-change"), `#!/bin/sh\necho x >> "${mark}"\n`, { mode: 0o755 });
+  const change = () => writeFile(join(ws.path, "a.txt"), `${Math.random()}\n`);
+  for (const step of [() => saveWorkspace(ws, "x"), () => resetWorkspace(ws), () => setAside(ws, join(root, "weg.diff")), () => startFrom(ws, "main")]) {
+    await mkdir(join(ws.path, ".husky"), { recursive: true });
+    await writeFile(join(ws.path, ".husky", "post-index-change"), `#!/bin/sh\necho x >> "${mark}"\n`, { mode: 0o755 });
+    await change();
+    await step();
+    expect(existsSync(mark)).toBe(false);
+  }
 });

@@ -27,6 +27,9 @@ export function inRepo<T>(repo: string, action: () => Promise<T>): Promise<T> {
 /** Git-Aufrufe im Hauptprozess ohne Hooks: Ein relativer Hook-Pfad zeigte auf Dateien, die der Agent ändert. */
 const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 
+/** Ein Aufruf des Hauptprozesses in einem Ordner, den ein Agent beschrieben hat. */
+const inAgent = (dir: string, ...args: string[]) => git(dir, ...NO_HOOKS, ...args);
+
 /** from: Der Branch beginnt dort und gehört dorthin (Sammelzweig) statt zum Branch des Projekts. */
 export interface NewWorkspace { repo: string; root: string; agent: string; job: string; from?: string }
 export const createWorkspace = (options: NewWorkspace): Promise<Workspace> => inRepo(options.repo, () => create(options));
@@ -76,7 +79,7 @@ export const acceptWorkspace = (ws: Workspace): Promise<MergeResult> => inRepo(w
 async function accept(ws: Workspace): Promise<MergeResult> {
   // Sonst würde der falsche Stand gemergt und die eigentliche Arbeit danach gelöscht
   if ((await branchOf(ws.path)) !== ws.branch) return { ok: false, reason: "anderer_branch" };
-  if (await git(ws.path, "status", "--porcelain", "--untracked-files=normal")) return { ok: false, reason: "offene_aenderungen" };
+  if (await inAgent(ws.path, "status", "--porcelain", "--untracked-files=normal")) return { ok: false, reason: "offene_aenderungen" };
   if (await git(ws.repo, "status", "--porcelain", "--untracked-files=no")) return { ok: false, reason: "offene_aenderungen" };
   // Ein offener Merge des Nutzers kann bei leerem Status bestehen; er gehört nicht uns
   if (await merging(ws.repo)) return { ok: false, reason: "offene_aenderungen" };
@@ -102,9 +105,9 @@ export const gitFile = async (dir: string, name: string) => resolve(dir, await g
 /** Setzt Branch und Ordner hart auf ref, für die nächste Aufgabe. Ignoriertes wie node_modules bleibt liegen. */
 export const startFrom = (ws: Workspace, ref: string): Promise<void> => inRepo(ws.repo, async () => {
   // Beendet auch angefangene Merges
-  await git(ws.path, "reset", "--hard");
-  await git(ws.path, ...NO_HOOKS, "checkout", "-f", "-B", ws.branch, ref);
-  await git(ws.path, "clean", "-fd");
+  await inAgent(ws.path, "reset", "--hard");
+  await inAgent(ws.path, "checkout", "-f", "-B", ws.branch, ref);
+  await inAgent(ws.path, "clean", "-fd");
   // Merkzettel gelten der alten Aufgabe: Nichts davon darf in der neuen weiterlaufen
   for (const name of [PLAN_MARKER, MERGE_MARKER]) await rm(await gitFile(ws.path, name), { force: true });
 });
@@ -117,15 +120,15 @@ export const advance = (collector: Workspace, branch: string): Promise<boolean> 
 
 /** Verwirft, was nicht committet ist. Ignoriertes wie node_modules bleibt liegen. */
 export async function resetWorkspace(ws: Pick<Workspace, "path">): Promise<void> {
-  await git(ws.path, "reset", "--hard");
-  await git(ws.path, "clean", "-fd");
+  await inAgent(ws.path, "reset", "--hard");
+  await inAgent(ws.path, "clean", "-fd");
 }
 
 /** Committet, was noch offen ist, damit beim Zurückgeben nichts verloren geht.
  * Ohne Hooks: Sie liefen im Hauptprozess, und ein relativer Hook-Pfad zeigte auf Dateien des Agenten. */
 export async function saveWorkspace(ws: Workspace, message: string): Promise<void> {
-  await git(ws.path, "add", "-A");
-  if (await git(ws.path, "diff", "--cached", "--name-only")) await git(ws.path, "-c", "core.hooksPath=/dev/null", "commit", "--no-verify", "-m", message);
+  await inAgent(ws.path, "add", "-A");
+  if (await inAgent(ws.path, "diff", "--cached", "--name-only")) await inAgent(ws.path, "commit", "--no-verify", "-m", message);
 }
 
 /** Alles, was der Workspace gegenüber dem Projekt ändert. */
@@ -149,9 +152,9 @@ async function discard(ws: Workspace): Promise<void> {
 
 /** Sichert als Datei, was nicht committet ist, und leert den Workspace. Committetes bleibt. */
 export async function setAside(ws: Pick<Workspace, "path">, file: string): Promise<void> {
-  await git(ws.path, "add", "-A");
+  await inAgent(ws.path, "add", "-A");
   // Beim zweiten Versuch ist nichts mehr offen: die gesicherte Datei nicht mit einer leeren überschreiben
-  if (!(await git(ws.path, "diff", "--cached", "--name-only"))) return;
-  await git(ws.path, "diff", "--cached", "--binary", `--output=${file}`);
+  if (!(await inAgent(ws.path, "diff", "--cached", "--name-only"))) return;
+  await inAgent(ws.path, "diff", "--cached", "--binary", `--output=${file}`);
   await resetWorkspace(ws);
 }

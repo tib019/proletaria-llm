@@ -46,17 +46,22 @@ function sink(emit: Emit, onPlan: (event: PlanEvent) => void): AgentEventSink {
   };
 }
 
+async function runSetup(runtime: AppRuntime, command: string, cwd: string, signal: AbortSignal): Promise<{ ok: boolean; output: string }> {
+  runtime.eventSink.current?.onNotice?.(`Workspace einrichten: ${command}`);
+  const result = await bashTool.execute({ command: `${command} 2>&1`, timeout: SETUP_TIMEOUT_MS }, {
+    cwd, sessionId: "firma", permissionContext: runtime.appStore.getState().permissionContext, services: { ...runtime.services, shellCwd: undefined, signal }
+  });
+  return { ok: result.status === "completed", output: result.content };
+}
+
 async function setUp(runtime: AppRuntime, order: WorkOrder, signal: AbortSignal): Promise<void> {
   if (!order.einrichten) return;
-  runtime.eventSink.current?.onNotice?.(`Workspace einrichten: ${order.einrichten}`);
-  const result = await bashTool.execute({ command: `${order.einrichten} 2>&1`, timeout: SETUP_TIMEOUT_MS }, {
-    cwd: order.workspace, sessionId: "firma", permissionContext: runtime.appStore.getState().permissionContext, services: { ...runtime.services, shellCwd: undefined, signal }
-  });
+  const result = await runSetup(runtime, order.einrichten, order.workspace, signal);
   // Was dabei geändert wurde (Lockfile), blockierte den Lauf oder landete im Zwischenstand.
   // Gefahrlos: Eingerichtet wird nur, solange der Ablauf nie begonnen hat.
   await resetWorkspace({ path: order.workspace });
   if (signal.aborted) throw new Error("Vom Nutzer angehalten.");
-  if (result.status !== "completed") throw new Error(`Der Workspace ließ sich nicht einrichten:\n${result.content.slice(-2000)}`);
+  if (!result.ok) throw new Error(`Der Workspace ließ sich nicht einrichten:\n${result.output.slice(-2000)}`);
 }
 
 /** Ein relativer Hook-Pfad (Husky) zeigte im Workspace auf Dateien, die der Agent ändern kann: aufs Hauptrepo umbiegen. */
@@ -139,7 +144,9 @@ export async function runWorkOrder(order: WorkOrder, emit: Emit, signal: AbortSi
     let joined: Integrated | undefined;
     if (order.sammelzweig && outcome === "done") {
       emit({ type: "bereit" });
-      if (await released(go, signal)) joined = await integrate({ workspace: order.workspace, sammelzweig: order.sammelzweig, checks: await checksAfterMerge(order, order.sammelzweig), run: runtime.services.runCheck! });
+      const command = order.einrichtenNachMerge;
+      const again = command ? () => runSetup(runtime!, command, order.workspace, signal) : undefined;
+      if (await released(go, signal)) joined = await integrate({ workspace: order.workspace, sammelzweig: order.sammelzweig, checks: await checksAfterMerge(order, order.sammelzweig), run: runtime.services.runCheck!, setUp: again });
       // Ein abgebrochener Prüfbefehl sieht aus wie ein roter Test, ist aber keiner
       if (!joined || signal.aborted) { outcome = "stopped"; report = "Vom Nutzer angehalten."; }
       else {

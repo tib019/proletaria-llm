@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { runProcess } from "@/runtime/tools/core/util";
 import type { PlanEvent, PlanPhase } from "./events";
-import { missingCode, parsePlan, selectTasks, type PlanTask } from "./parse";
+import { commitMessage, commitSubject, missingCode, parsePlan, selectTasks, type PlanTask } from "./parse";
 
 export interface AgentJob {
   role: "umsetzer" | "pruefer";
@@ -151,10 +151,6 @@ const reviewPrompt = (task: PlanTask, diff: string) => [
 function interrupted(task: PlanTask, error: unknown, done: string[]): string {
   return `■ Unterbrochen bei ${task.id}: ${error instanceof Error ? error.message : String(error)}\nFertig: ${done.join(", ") || "keine"}. Denselben Befehl noch einmal starten, dann geht es bei ${task.id} weiter.`;
 }
-
-const commitMessage = (task: PlanTask) => task.commitMessage ?? `feat: ${task.id} ${task.title}`;
-/** So zeigt git den ersten Absatz einer Nachricht in %s. */
-const commitSubject = (task: PlanTask) => commitMessage(task).trim().split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, " ");
 
 /** Erkennt an den letzten 500 Commits, ob eine Aufgabe schon erledigt ist. */
 export async function committedTasks(repo: string, ref = "HEAD"): Promise<(task: PlanTask) => boolean> {

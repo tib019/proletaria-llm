@@ -16,6 +16,10 @@ export interface PlanTask {
 }
 export interface Plan { rules: string; checks: string[]; tasks: PlanTask[] }
 
+export const commitMessage = (task: PlanTask) => task.commitMessage ?? `feat: ${task.id} ${task.title}`;
+/** So zeigt git den ersten Absatz einer Nachricht in %s. Daran gilt eine Aufgabe als erledigt. */
+export const commitSubject = (task: PlanTask) => commitMessage(task).trim().split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, " ");
+
 const RUNNERS = /^(npx|npm|pnpm|yarn|bun|node|python|py|pytest|uv|ruff|cargo|go|dotnet|mvn|gradle|make)\b/;
 interface Fence { lang: string; code: string; lead: string; heading: string }
 

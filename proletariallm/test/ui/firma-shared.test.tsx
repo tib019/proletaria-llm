@@ -111,3 +111,7 @@ test("ein Teil hat keine Entscheidungen und keinen Anhalten-Knopf", () => {
     expect(html).toContain('aria-label="Verlauf"');
   }
 });
+
+test("die Kopfzeile zählt wie der Sammelauftrag alle Aufgaben des Plans", () => {
+  expect(text(order(collector({ stand: { erledigt: 3, gesamt: 5 } })))).toContain("3 von 5 fertig · 2 arbeiten");
+});

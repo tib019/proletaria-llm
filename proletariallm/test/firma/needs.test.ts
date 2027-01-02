@@ -74,3 +74,14 @@ test("ohne Doppelpunkt direkt nach dem Wort wirkungslos", () => {
     expect(plan("", line)[1].braucht).toBeUndefined();
   }
 });
+
+test("zwei Aufgaben mit demselben Commit-Betreff werden abgelehnt, auch beim Ersatz-Betreff", () => {
+  const mit = (id: string, title: string, message?: string) => `# ${id} – ${title}\nBraucht: nichts\n\n${F}bash\ngit add ${id}.txt\n${message ? `git commit -m "${message}"\n` : ""}${F}\n`;
+  const same = planNeeds(tasksOf([mit("T01", "Eins", "test: gleich"), mit("T02", "Zwei", "test: gleich")].join("\n")));
+  expect(same.teilbar).toBe(false);
+  for (const text of ["T01", "T02", "test: gleich"]) expect(same.error).toContain(text);
+  const ersatz = planNeeds(tasksOf([mit("T01", "Eins", "feat: T02 Zwei"), mit("T02", "Zwei")].join("\n")));
+  for (const text of ["T01", "T02", "feat: T02 Zwei"]) expect(ersatz.error).toContain(text);
+  // Ohne Braucht-Zeile läuft der Plan wie bisher
+  expect(planNeeds(tasksOf([mit("T01", "Eins", "x"), mit("T02", "Zwei", "x")].join("\n").replaceAll("Braucht: nichts\n", ""))).error).toBeUndefined();
+});

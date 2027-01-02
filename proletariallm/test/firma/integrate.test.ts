@@ -129,3 +129,32 @@ test("startFrom verwirft Offenes, angefangene Merges und den Merkzettel, node_mo
   expect(existsSync(join(o.person.path, "node_modules", "x"))).toBe(true);
   expect(existsSync(marker)).toBe(false);
 }, 60_000);
+
+test("ändert der Merge eine Lockdatei, wird vor den Prüfungen eingerichtet", async () => {
+  const o = await office();
+  await commit(o.person, "meins.txt", "meins\n");
+  await commit(o.collector, "bun.lock", "neu\n");
+  const order: string[] = [];
+  const result = await integrate({
+    workspace: o.person.path, sammelzweig: o.collector.branch, checks: ["eins"], run: async (command) => { order.push(command); return { ok: true, output: "" }; },
+    setUp: async () => { order.push("einrichten"); await writeFile(join(o.person.path, "bun.lock"), "umgeschrieben\n"); await writeFile(join(o.person.path, "rest.txt"), "x\n"); return { ok: true, output: "" }; }
+  });
+  expect(result).toEqual({ ok: true });
+  expect(order).toEqual(["einrichten", "eins"]);
+  expect(await content(o.person, "bun.lock")).toBe("neu");
+  expect(existsSync(join(o.person.path, "rest.txt"))).toBe(false);
+  expect(await content(o.person, "meins.txt")).toBe("meins");
+}, 60_000);
+test("scheitert das Einrichten nach dem Merge, zählt das wie rot; ohne Lockdatei läuft es nicht", async () => {
+  const o = await office();
+  await commit(o.person, "meins.txt", "meins\n");
+  await commit(o.collector, "fremd.txt", "x\n");
+  let calls = 0;
+  const join2 = () => integrate({ workspace: o.person.path, sammelzweig: o.collector.branch, checks: [], run: o.run, setUp: async () => { calls += 1; return { ok: false, output: "kein Netz" }; } });
+  expect(await join2()).toEqual({ ok: true });
+  expect(calls).toBe(0);
+  await commit(o.collector, "bun.lock", "neu\n");
+  const before = await head(o.person);
+  expect(await join2()).toMatchObject({ ok: false, grund: "rot", text: expect.stringContaining("kein Netz") });
+  expect(await head(o.person)).toBe(before);
+}, 60_000);

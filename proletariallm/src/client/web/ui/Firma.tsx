@@ -284,7 +284,7 @@ export function Order({ job, projekt, run, who, team, disabled, returned, onRest
           )}
         </section>
       )}
-      {job.geteilt && team && <SharedTasks parts={team.parts.filter((other) => other.teil?.von === job.id)} names={team.names} runs={team.runs} onOpen={team.onOpen} />}
+      {job.geteilt && team && <SharedTasks stand={job.stand} parts={team.parts.filter((other) => other.teil?.von === job.id)} names={team.names} runs={team.runs} onOpen={team.onOpen} />}
       {error && <p className="error" role="alert">{error}</p>}
       {diff && <section><h2>Änderungen</h2><UnifiedDiff text={diff} /></section>}
       {run && <section className="course"><JobDetail job={part ? { ...run, stoppable: false } : run} cwd={job.workspace?.path ?? ""} send={(message) => { if (message.type === "stop_job") send({ type: "firma_stop", id: message.id }); }} onBack={onBack} /></section>}

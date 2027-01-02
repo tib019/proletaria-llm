@@ -17,6 +17,8 @@ export interface WorkOrder {
   teile?: string[];
   /** Dahin wird danach zusammengeführt; erst nach „weiter“ vom Hauptprozess */
   sammelzweig?: string;
+  /** Befehl, falls das Einholen eine Lockdatei ändert; gilt auch, wenn einrichten leer ist */
+  einrichtenNachMerge?: string;
   /** Sperrdatei: Jeder Prüfbefehl läuft darunter, damit nie zwei zugleich prüfen */
   sperre?: string;
   /** nur für Tests: statt ~/.proletaria */

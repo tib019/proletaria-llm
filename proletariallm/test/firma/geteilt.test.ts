@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Firma, type FirmaDeps } from "@/core/firma/firma";
 import { integrate } from "@/core/firma/integrate";
 import { planDigest } from "@/core/plan/overview";
 import { git } from "./model";
-import { office } from "./office";
+import { answer, office } from "./office";
 
 const F = "```";
 const task = (id: string, braucht: string) => `# ${id} – Datei ${id}\nSchreib ${id}.txt.\n\nBraucht: ${braucht}\n\n${F}bash\ngit add ${id}.txt\ngit commit -m "feat: ${id}"\n${F}\n`;
@@ -336,8 +336,8 @@ test("eingerichtet wird je Ordner einmal und wieder, wenn sich eine Lockdatei ä
   await build(two);
   const three = await o.running("T03");
   expect(three.order.einrichten).toBe("");
-  await writeFile(join(o.folders[0], "bun.lock"), "neu\n");
-  await build(three);
+  // Die neue Lockdatei kommt mit der Aufgabe über den Sammelzweig, nicht aus dem Hauptordner
+  await build(three, "bun.lock");
   expect((await o.running("T04")).order.einrichten).toBe("echo ok");
 });
 
@@ -387,4 +387,182 @@ test("zurück mit korrigiertem Plan: alle Teile arbeiten mit der neuen Fassung",
   expect((await o.collector()).stand?.gesamt).toBe(2);
   await build(again);
   expect((await o.running("T02")).plan).toBe(fixed);
+});
+
+const start = (run: Run) => run.emit({ type: "plan", event: { type: "start", file: "plan.md", tasks: [{ id: run.order.aufgabe!, title: "x" }], at: 1 } });
+const TWO = [task("T01", "nichts"), task("T02", "nichts")].join("\n");
+
+test("derselbe Commit-Betreff sperrt die Übergabe", async () => {
+  const markdown = TWO.replace("feat: T02", "feat: T01");
+  await expect(shared({ markdown })).rejects.toThrow("dieselbe Commit-Nachricht");
+});
+
+test("wird jemand entlassen, während ein Platz frei wird, bekommt er nichts mehr", async () => {
+  const o = await shared({ markdown: [TWO, task("T03", "T02")].join("\n") });
+  const [one, two] = [await o.running("T01"), await o.running("T02")];
+  const gone = (await o.part("T01")).agent;
+  await build(one);
+  await until(async () => (await o.part("T01")).status === "fertig");
+  // Viele Dateien: Das Löschen des Ordners dauert
+  for (let d = 0; d < 30; d += 1) {
+    const dir = join(one.order.workspace, "node_modules", `p${d}`);
+    await mkdir(dir, { recursive: true });
+    await Promise.all(Array.from({ length: 40 }, (_, i) => writeFile(join(dir, `${i}.js`), "x")));
+  }
+  await ready(two);
+  await join_(two);
+  const fired = o.firma.fire(gone);
+  two.end("done");
+  await fired;
+  const three = await o.running("T03");
+  const staff = (await o.firma.view()).agenten.map((a) => a.id);
+  expect(staff).not.toContain(gone);
+  expect(staff).toContain((await o.part("T03")).agent);
+  expect(three.order.workspace).not.toBe(one.order.workspace);
+}, 30_000);
+
+// Nur Windows sperrt den Arbeitsordner eines Prozesses
+test.skipIf(process.platform !== "win32")("ein gesperrter Ordner beim Entlassen hält die Aufgabe nicht fest", async () => {
+  const o = await shared({ markdown: TWO });
+  const one = await o.running("T01");
+  await o.running("T02");
+  start(one);
+  await until(async () => Boolean((await o.part("T01")).begonnen));
+  await writeFile(join(one.order.workspace, "T01.txt"), "WERTVOLL\n");
+  await mkdir(join(one.order.workspace, "node_modules"), { recursive: true });
+  o.firma.stop(o.id);
+  await o.wait(o.id, "angehalten");
+  const part = await o.part("T01");
+  const child = Bun.spawn(["ping", "-n", "300", "127.0.0.1"], { cwd: join(one.order.workspace, "node_modules"), stdout: "ignore" });
+  try {
+    await Bun.sleep(300);
+    await expect(o.firma.fire(part.agent)).rejects.toThrow();
+    expect(await o.part("T01")).toMatchObject({ runde: 2, agent: part.agent });
+    expect((await o.part("T01")).begonnen).toBeFalsy();
+    expect((await o.part("T01")).workspace).toBeUndefined();
+    expect(await readFile(join(o.root, "auftraege", part.id, "runde-1.diff"), "utf8")).toContain("WERTVOLL");
+    // Noch gesperrt: klare Meldung
+    await o.firma.resume(o.id);
+    expect((await o.wait((await o.part("T01")).id, "gescheitert")).bericht).toContain("lässt sich noch nicht löschen");
+  } finally {
+    child.kill();
+    await child.exited;
+  }
+  await Bun.sleep(300);
+  (await o.running("T02", 2)).end("failed", "x");
+  await o.wait(o.id, "gescheitert");
+  await o.firma.sendBack(o.id, "nochmal");
+  const again = await o.running("T01", 2);
+  expect(await git(again.order.workspace, "status", "--porcelain")).toBe("");
+  expect(existsSync(join(again.order.workspace, ".git"))).toBe(true);
+}, 60_000);
+
+test("lässt sich die Arbeit nicht sichern, steht der Plan nicht still", async () => {
+  const o = await shared({ people: 1, markdown: TWO });
+  const one = await o.running("T01");
+  start(one);
+  await until(async () => Boolean((await o.part("T01")).begonnen));
+  await writeFile(join(one.order.workspace, "T01.txt"), "x\n");
+  const lock = join(await git(one.order.workspace, "rev-parse", "--absolute-git-dir"), "index.lock");
+  await writeFile(lock, "");
+  one.end("failed", "rot");
+  const job = await o.wait(o.id, "gescheitert");
+  expect(job.bericht).toContain("ließ sich nicht sichern");
+  await rm(lock);
+  await o.firma.sendBack(o.id, "nochmal");
+  const again = await o.running("T01", 2);
+  expect(existsSync(join(again.order.workspace, "T01.txt"))).toBe(false);
+  expect(again.order.umsetzer).toContain("+x");
+});
+
+test("ein nicht vermerkter Ordner nach einem Absturz wird weggeräumt", async () => {
+  const o = await shared({ people: 1, markdown: [task("T01", "nichts"), task("T02", "T01")].join("\n") });
+  const one = await o.running("T01");
+  o.firma.pause(true);
+  await build(one);
+  await o.wait(o.id, "wartet");
+  // Wie nach einem Absturz zwischen „worktree add“ und dem Speichern
+  const forget = async () => {
+    const file = join(o.root, "auftraege.json");
+    const jobs = JSON.parse(await readFile(file, "utf8"));
+    for (const job of jobs) if (job.geteilt) job.ordner = [];
+    await writeFile(file, JSON.stringify(jobs));
+    const firma = new Firma(o.deps);
+    await firma.load();
+    return firma;
+  };
+  const again = await forget();
+  again.pause(false);
+  const two = await o.running("T02");
+  two.end("failed", "x");
+  await until(async () => (await o.collector(again)).status === "gescheitert");
+  // Auch Verwerfen findet ihn
+  const third = await forget();
+  await third.discard(o.id);
+  expect(await branches(o.folders[0])).toBe("");
+  expect(existsSync(two.order.workspace)).toBe(false);
+});
+
+test("ein Stopp während des Sicherns geht nicht verloren", async () => {
+  const o = await shared({ markdown: task("T01", "nichts") });
+  const run = await o.running("T01");
+  await ready(run);
+  await until(() => run.gone);
+  const file = join(o.root, "auftraege", (await o.part("T01")).id, "runde-1.diff");
+  run.emit({ type: "eingeholt", ok: false, grund: "konflikt", text: "Konflikt" });
+  run.end("failed", "Konflikt");
+  for (let i = 0; i < 4000 && !existsSync(file); i += 1) await Bun.sleep(1);
+  o.firma.stop(o.id);
+  await o.wait(o.id, "angehalten");
+  await Bun.sleep(500);
+  expect((await o.part("T01")).status).toBe("angehalten");
+  expect(o.runs).toHaveLength(1);
+});
+
+test("zurück an einen angehaltenen Plan mit neuer Fassung: der Text und die Änderung erreichen das Teil", async () => {
+  const o = await shared({ markdown: task("T01", "nichts") });
+  await o.running("T01");
+  o.firma.stop(o.id);
+  await o.wait(o.id, "angehalten");
+  const fixed = task("T01", "nichts").replace("Datei T01", "Neuer Titel");
+  await writeFile(join(o.folders[0], "plan.md"), fixed);
+  await o.firma.sendBack(o.id, "WICHTIGER HINWEIS", planDigest(fixed));
+  const again = await o.running("T01", 2);
+  expect(again.order.umsetzer).toContain("WICHTIGER HINWEIS");
+  expect(again.plan).toBe(fixed);
+  expect((await o.part("T01")).teil!.titel).toBe("Neuer Titel");
+});
+
+test("eine gestrichene Aufgabe fällt weg, ihre Arbeit bleibt als Datei", async () => {
+  const o = await shared({ markdown: TWO });
+  const [one, two] = [await o.running("T01"), await o.running("T02")];
+  start(two);
+  await until(async () => Boolean((await o.part("T02")).begonnen));
+  await writeFile(join(two.order.workspace, "T02.txt"), "GEBAUT\n");
+  one.end("failed", "x");
+  await until(async () => (await o.part("T01")).status === "gescheitert");
+  const dropped = (await o.part("T02")).id;
+  o.firma.stop(o.id);
+  await o.wait(o.id, "angehalten");
+  const fixed = task("T01", "nichts");
+  await writeFile(join(o.folders[0], "plan.md"), fixed);
+  await o.firma.sendBack(o.id, "", planDigest(fixed));
+  expect((await o.jobs()).filter((j) => j.teil).map((j) => j.teil!.aufgabe)).toEqual(["T01"]);
+  expect((await o.collector()).stand?.gesamt).toBe(1);
+  expect(await readFile(join(o.root, "auftraege", dropped, "runde-1.diff"), "utf8")).toContain("+GEBAUT");
+});
+
+test("ein Raum mit offenem gemeinsamem Plan lässt sich nicht umbauen, danach schon", async () => {
+  const o = await shared({ markdown: TWO });
+  const [one] = [await o.running("T01"), await o.running("T02")];
+  o.firma.stop(o.id);
+  await o.wait(o.id, "angehalten");
+  o.state.reply = answer({ id: "eins", art: "gemeinschaft", projekt: "P1", stellen: [] });
+  await o.firma.propose("Um");
+  await expect(o.firma.adopt({}, { eins: "entlassen" })).rejects.toThrow("noch Arbeit offen");
+  expect((await o.firma.view()).agenten.length).toBeGreaterThan(0);
+  expect(existsSync(one.order.workspace)).toBe(true);
+  await o.firma.discard(o.id);
+  await o.firma.adopt({}, { eins: "entlassen" });
+  expect((await o.firma.view()).agenten).toEqual([]);
 });

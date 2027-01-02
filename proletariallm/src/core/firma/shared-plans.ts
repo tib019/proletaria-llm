@@ -1,32 +1,35 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PlanOverview } from "@/core/plan/overview";
 import { parsePlan } from "@/core/plan/parse";
 import { committedTasks } from "@/core/plan/runner";
 import { runProcess } from "@/runtime/tools/core/util";
+import { LOCKFILES } from "./integrate";
 import type { WorkerEvent, WorkOrder } from "./protocol";
 import { ACTIVE, type Job, type JobQueue, type PersonFolder, type PlanRef, type PlanStand } from "./queue";
 import { sharedState } from "./share";
-import { advance, createWorkspace, discardWorkspace, saveDiff, saveWorkspace, startFrom, type Workspace } from "./workspace";
+import type { Agent } from "./staff";
+import { advance, createWorkspace, discardWorkspace, git, saveDiff, saveWorkspace, startFrom, type Workspace } from "./workspace";
 
 export const SHARED = "Das gehört zu einem gemeinsamen Plan.";
 
 type Tasks = PlanOverview["tasks"];
 /** Was das Einholen eines Teils ergeben hat. text: warum es nicht im Sammelzweig liegt */
 export interface Joined { ok?: true; text?: string; conflict?: true }
-export interface Finish { outcome: "done" | "failed" | "stopped"; report: string; conflict?: true; halted: boolean }
+export interface Finish { outcome: "done" | "failed" | "stopped"; report: string; conflict?: true; /** wird erst beim Speichern gefragt: Ein Stopp während des Sicherns zählt */ halted(): boolean }
 export interface FreshPlan { markdown: string; plan: PlanRef; gesamt: number; tasks: Tasks }
 
 const MAX_HINT = 12_000;
-const LOCKFILES = ["bun.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "Cargo.lock"];
+const WHY = "Woran es zuletzt lag:\n";
 
 /** Ein Plan, den sich ein Raum teilt: ein Sammelauftrag und je offener Aufgabe ein Teil. */
 export class SharedPlans {
   /** Je Plan die Reihe derer, die den Sammelzweig einholen wollen */
   private readonly gates = new Map<string, Promise<void>>();
 
-  constructor(private readonly queue: JobQueue, private readonly root: string) {}
+  constructor(private readonly queue: JobQueue, private readonly root: string, private readonly staff: () => Promise<Agent[]>) {}
 
   async create(projekt: string, base: { id: string; raum: string; auftrag: string; plan: PlanRef; stand: PlanStand }, tasks: Tasks): Promise<Job> {
     const top = await runProcess("git", ["-C", projekt, "rev-parse", "--show-toplevel"]);
@@ -49,23 +52,24 @@ export class SharedPlans {
   }
 
   /** Der Sammelauftrag folgt seinen Teilen. Gehört in dieselbe Änderung wie die an den Teilen. */
-  settle(jobs: Job[], von: string): void {
+  settle(jobs: Job[], von: string, staff: Agent[]): void {
     const collector = jobs.find((j) => j.id === von);
     if (!collector?.stand || !collector.plan || collector.status === "fertig") return;
     const parts = jobs.filter((j) => j.teil?.von === von);
-    const { status, stand, bericht } = sharedState(parts);
+    const { status, stand, bericht } = sharedState(parts, staff);
     // Gezählt werden alle Aufgaben des Plans, auch die schon vorher committeten
     const gesamt = collector.stand.gesamt;
     const erledigt = Math.max(0, gesamt - (stand.gesamt - stand.erledigt));
     Object.assign(collector, { status, bericht, stand: { ...stand, gesamt, erledigt }, ...(status === "zur_abnahme" ? { plan: { ...collector.plan, fertig: true } } : {}) });
   }
 
-  private change(von: string, action: (parts: Job[], collector: Job, jobs: Job[]) => void): Promise<void> {
-    return this.queue.edit((jobs) => {
+  private async change(von: string, action: (parts: Job[], collector: Job, jobs: Job[]) => void): Promise<void> {
+    const staff = await this.staff();
+    await this.queue.edit((jobs) => {
       const collector = jobs.find((j) => j.id === von);
       if (!collector) return;
       action(jobs.filter((j) => j.teil?.von === von), collector, jobs);
-      this.settle(jobs, von);
+      this.settle(jobs, von, staff);
     });
   }
 
@@ -91,21 +95,40 @@ export class SharedPlans {
     const collector = this.job(job.teil!.von);
     const collected = collector.workspace!;
     let folder = collector.ordner?.find((o) => o.agent === agent);
+    if (folder && !(await intact(folder.path))) {
+      // Etwa nach einem Löschen, das an einem gesperrten Ordner hängen blieb
+      if (job.begonnen && job.workspace?.path === folder.path) await this.save(job).catch(() => undefined);
+      await this.remove(folder);
+      await this.change(collector.id, (_, c) => { c.ordner = c.ordner?.filter((o) => o.agent !== agent); });
+      folder = undefined;
+    }
+    let continues = Boolean(job.begonnen && folder && job.workspace?.path === folder.path);
     if (!folder) {
-      folder = { agent, ...await createWorkspace({ repo: collected.repo, root: this.root, agent, job: collector.id, from: collected.branch }) };
+      const leftover = this.leftover(collector, agent);
+      // Nach einem Absturz ist er angelegt, aber nicht vermerkt. Mit begonnener Arbeit bleibt er
+      const held = this.parts(collector.id).find((p) => p.begonnen && p.workspace?.path === leftover.path);
+      if (held && await intact(leftover.path)) continues = held.id === job.id;
+      else await this.remove(leftover);
+      const workspace = held && existsSync(leftover.path) ? leftover : await createWorkspace({ repo: collected.repo, root: this.root, agent, job: collector.id, from: collected.branch });
+      folder = { agent, ...workspace };
       const added = folder;
       await this.change(collector.id, (_, c) => { c.ordner = [...(c.ordner ?? []), added]; });
     }
     const { repo, path, branch, target } = folder;
     const workspace = { repo, path, branch, target };
     // Ein halb gebautes Teil setzt ohne alles fort, sonst wäre die Arbeit weg
-    if (!job.begonnen) await startFrom(workspace, collected.branch);
-    await this.queue.update(job.id, { workspace });
-    const lock = await lockState(repo);
+    if (!continues) {
+      // Halbes in einem anderen Ordner, etwa von jemandem, den es nicht mehr gibt
+      if (job.begonnen && job.workspace && job.workspace.path !== path) await this.save(job).catch(() => undefined);
+      await startFrom(workspace, collected.branch);
+    }
+    await this.queue.update(job.id, { workspace, begonnen: continues });
+    // Maßgeblich ist der Ordner selbst: Eine andere Aufgabe kann eine neue Lockdatei gebracht haben
+    const lock = await lockState(path);
     return {
       workspace,
       lock,
-      eingerichtet: Boolean(job.begonnen) || folder.eingerichtet === lock,
+      eingerichtet: continues || folder.eingerichtet === lock,
       order: { aufgabe: job.teil!.aufgabe, sammelzweig: collected.branch, teile: this.parts(collector.id).map((p) => p.teil!.aufgabe) }
     };
   }
@@ -140,16 +163,17 @@ export class SharedPlans {
     }
     const branch = this.job(job.id).workspace!.branch;
     if (await advance(this.job(job.teil!.von).workspace!, branch).catch(() => false)) result.ok = true;
-    else result.text = `Programmfehler: Der Sammelzweig ließ sich nicht vorrücken. Er bleibt unverändert, die Arbeit liegt im Branch ${branch}.`;
+    else result.text = `Programmfehler: Der Sammelzweig ließ sich nicht vorrücken. Er bleibt unverändert, die Arbeit liegt in ${this.diffFile(this.job(job.id))}.`;
   }
 
   /** Das Ende eines Laufs an einem Teil. */
   async finish(id: string, { outcome, report, conflict, halted }: Finish): Promise<void> {
     const job = this.job(id);
     const von = job.teil!.von;
-    const set = (details: Partial<Job>) => this.change(von, (parts) => { Object.assign(parts.find((p) => p.id === id)!, { bericht: report }, details); });
+    // Angehalten wird erst hier gefragt, im selben Schritt wie die Änderung
+    const set = (details: Partial<Job>) => this.change(von, (parts) => { Object.assign(parts.find((p) => p.id === id)!, { bericht: report }, details, halted() && details.status !== "fertig" ? { status: "angehalten" } : {}); });
     if (outcome === "done") return set({ status: "fertig", workspace: undefined, begonnen: false, hinweis: undefined });
-    if (halted || outcome === "stopped") return set({ status: "angehalten" });
+    if (halted() || outcome === "stopped") return set({ status: "angehalten" });
     // Erst sichern, dann ist der Ordner frei. Klappt das nicht, bleibt er dem Teil
     let diff = "";
     if (job.begonnen && job.workspace) {
@@ -159,16 +183,16 @@ export class SharedPlans {
     const free = { workspace: undefined, begonnen: false };
     if (!conflict || job.neustarts) return set({ status: "gescheitert", ...free });
     // Beim ersten Mal neu auf dem heutigen Stand, bei derselben Person
-    const why = `Woran es zuletzt lag:\n${report}`;
+    const why = `${WHY}${report}`;
     // Als Aufgabe des Plans bekommt er die alte Lösung mit der Rückmeldung, ein Nachbesserungsteil hat nur den Hinweis
     const old = job.plan?.fertig && diff ? `\nSo sah die alte Lösung aus:\n${diff}` : "";
-    const hinweis = [job.hinweis?.split("Woran es zuletzt lag:\n")[0].trim(), `${why}${old}`].filter(Boolean).join("\n\n").slice(0, MAX_HINT);
+    const hinweis = [job.hinweis?.split(WHY)[0].trim(), `${why}${old}`].filter(Boolean).join("\n\n").slice(0, MAX_HINT);
     await set({ status: "wartet", runde: job.runde + 1, neustarts: 1, hinweis, ...free });
   }
 
   /** Alles, was das Teil gegenüber dem Sammelzweig geändert hat, als Datei; liefert ihren Text. */
   private async save(job: Job): Promise<string> {
-    const file = join(this.folder(job.id), `runde-${job.runde}.diff`);
+    const file = this.diffFile(job);
     await mkdir(this.folder(job.id), { recursive: true });
     await saveWorkspace(job.workspace!, `Zwischenstand ${job.id}.${job.runde}`);
     await saveDiff(job.workspace!, file);
@@ -214,15 +238,25 @@ export class SharedPlans {
     // Was ein gestrichener Teil schon gebaut hat, bleibt als Datei
     const dropped = fresh ? this.parts(job.id).filter((p) => p.status !== "fertig" && !fresh.tasks.some((t) => t.id === p.teil!.aufgabe)) : [];
     for (const part of dropped) if (part.begonnen && part.workspace) await this.save(part);
+    // Ließ sich Halbes nicht sichern, wird es jetzt nachgeholt. Klappt es wieder nicht, geht es dort weiter
+    const saved = new Set<string>();
+    for (const part of failed) if (part.begonnen && part.workspace) await this.save(part).then(() => saved.add(part.id), () => undefined);
     if (fresh) await writeFile(join(this.folder(job.id), "plan.md"), fresh.markdown);
     await this.change(job.id, (parts, collector, jobs) => {
       for (const part of parts) {
         if (part.status !== "gescheitert") continue;
-        const why = `Woran es zuletzt lag:\n${part.bericht ?? ""}`.slice(0, MAX_HINT / 2);
-        const before = text || (part.hinweis ?? "").split("Woran es zuletzt lag:\n")[0].trim();
+        const why = `${WHY}${part.bericht ?? ""}`.slice(0, MAX_HINT / 2);
+        const before = text || (part.hinweis ?? "").split(WHY)[0].trim();
+        if (saved.has(part.id)) Object.assign(part, { workspace: undefined, begonnen: false });
         Object.assign(part, { status: "wartet", runde: part.runde + 1, neustarts: undefined, hinweis: [before.slice(0, MAX_HINT - why.length - 2), why].filter(Boolean).join("\n\n") });
       }
       if (!fresh) return;
+      // Ohne gescheitertes Teil gilt der Text den angehaltenen
+      if (!failed.length) {
+        for (const part of parts) {
+          if (part.status === "angehalten") Object.assign(part, { status: "wartet", hinweis: [part.hinweis, text].filter(Boolean).join("\n\n").slice(0, MAX_HINT) || undefined });
+        }
+      }
       collector.plan = { ...fresh.plan };
       collector.stand = { ...collector.stand!, gesamt: fresh.gesamt };
       for (const part of dropped) jobs.splice(jobs.findIndex((j) => j.id === part.id), 1);
@@ -237,7 +271,7 @@ export class SharedPlans {
   /** Nach der Abnahme fallen Teile und Personenordner weg. Liefert, was sich nicht löschen ließ. */
   async cleanUp(von: string): Promise<string> {
     const left: string[] = [];
-    for (const folder of this.job(von).ordner ?? []) await discardWorkspace(folder).catch(() => { left.push(folder.path); });
+    for (const folder of await this.folders(this.job(von))) await discardWorkspace(folder).catch(() => { left.push(folder.path); });
     await this.queue.edit((jobs) => {
       for (const part of jobs.filter((j) => j.teil?.von === von)) jobs.splice(jobs.indexOf(part), 1);
       const collector = jobs.find((j) => j.id === von);
@@ -253,7 +287,7 @@ export class SharedPlans {
       if (mine.some((j) => j.teil && ACTIVE.has(j.status))) throw new Error("Halte den Auftrag zuerst an.");
       for (const job of mine) job.status = "angehalten";
     });
-    for (const folder of this.job(collector.id).ordner ?? []) await discardWorkspace(folder);
+    for (const folder of await this.folders(this.job(collector.id))) await discardWorkspace(folder);
     if (collector.workspace) await discardWorkspace(collector.workspace);
     await this.queue.edit((jobs) => {
       for (const job of jobs.filter((j) => j.id === collector.id || j.teil?.von === collector.id)) jobs.splice(jobs.indexOf(job), 1);
@@ -270,18 +304,43 @@ export class SharedPlans {
       const folder: PersonFolder | undefined = collector.ordner?.find((o) => o.agent === agent);
       const saved = mine.filter((p) => p.begonnen && p.workspace);
       for (const part of saved) await this.save(part);
+      // Gesichert ist gesichert: Scheitert das Löschen, hängt kein Teil an einem halben Ordner
+      if (saved.length) {
+        await this.change(collector.id, (parts) => {
+          for (const part of parts) if (saved.some((s) => s.id === part.id)) Object.assign(part, { workspace: undefined, begonnen: false, runde: part.runde + 1 });
+        });
+      }
       if (folder) await discardWorkspace(folder);
       if (!mine.length && !folder) continue;
       await this.change(collector.id, (parts, c) => {
-        for (const part of parts) {
-          if (!mine.some((m) => m.id === part.id)) continue;
-          Object.assign(part, { agent: nach ?? "", workspace: undefined, begonnen: false, runde: part.runde + (saved.some((s) => s.id === part.id) ? 1 : 0) });
-        }
+        for (const part of parts) if (mine.some((m) => m.id === part.id)) Object.assign(part, { agent: nach ?? "", workspace: undefined, begonnen: false });
         c.ordner = c.ordner?.filter((o) => o.agent !== agent);
       });
     }
   }
 
+  /** So heißt der Ordner einer Person für diesen Plan, ob vermerkt oder nicht. */
+  private leftover(collector: Job, agent: string): Workspace {
+    const { repo, branch } = collector.workspace!;
+    return { repo, path: join(this.root, "workspaces", agent, collector.id), branch: `firma/${agent}/${collector.id}`, target: branch };
+  }
+
+  /** Alle Personenordner des Plans, auch die nach einem Absturz nicht vermerkten. */
+  private async folders(collector: Job): Promise<Workspace[]> {
+    const known: Workspace[] = collector.ordner ?? [];
+    const out = await git(collector.workspace!.repo, "branch", "--list", "--format=%(refname:short)", `firma/*/${collector.id}`);
+    const others = out.split("\n").filter(Boolean).map((branch) => branch.split("/")[1])
+      .filter((agent) => agent !== "plan" && !known.some((f) => f.branch === `firma/${agent}/${collector.id}`));
+    return [...known, ...others.map((agent) => this.leftover(collector, agent))];
+  }
+
+  private async remove(folder: Workspace): Promise<void> {
+    await discardWorkspace(folder).catch((error: unknown) => {
+      throw new Error(`Der Ordner ${folder.path} lässt sich noch nicht löschen, vermutlich läuft dort noch ein Prozess. Beende ihn und gib den Plan zurück. (${error instanceof Error ? error.message : String(error)})`);
+    });
+  }
+
+  private diffFile(job: Job): string { return join(this.folder(job.id), `runde-${job.runde}.diff`); }
   private parts(von: string): Job[] { return this.queue.list().filter((j) => j.teil?.von === von); }
   private folder(id: string): string { return join(this.root, "auftraege", id); }
   private job(id: string): Job {
@@ -291,9 +350,12 @@ export class SharedPlans {
   }
 }
 
-/** Ändert sich eine Lockdatei im Hauptordner, wird neu eingerichtet. */
-async function lockState(projekt: string): Promise<string> {
+/** Noch ein gültiger Arbeitsordner? Nach halbem Löschen fehlt .git oder der Eintrag im Repo. */
+const intact = async (path: string): Promise<boolean> => existsSync(join(path, ".git")) && git(path, "rev-parse", "--git-dir").then(() => true, () => false);
+
+/** Ändert sich eine Lockdatei im Ordner, wird neu eingerichtet. */
+async function lockState(folder: string): Promise<string> {
   const hash = createHash("sha256");
-  for (const name of LOCKFILES) hash.update(await readFile(join(projekt, name)).catch(() => ""));
+  for (const name of LOCKFILES) hash.update(await readFile(join(folder, name)).catch(() => ""));
   return hash.digest("hex");
 }

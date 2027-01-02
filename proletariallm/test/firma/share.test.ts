@@ -132,3 +132,15 @@ test("alte auftraege.json ohne neue Felder wird vergeben wie bisher", async () =
     expect(await queue.next(choose)).toBeUndefined();
   }
 });
+
+test("eine Person, die es nicht mehr gibt, zählt beim Teil wie keine", () => {
+  expect(pick(part("T01", {}, { agent: "weg" }))).toBe("a");
+  expect(pick(job("j", { agent: "weg" }))).toBe("weg");
+});
+test("hängt alles an einem gescheiterten, noch begonnenen Teil, ist der Plan gescheitert", () => {
+  const stuck = part("T01", {}, { status: "gescheitert", begonnen: true, agent: "a", bericht: "nicht gesichert" });
+  const parts = [stuck, part("T02")];
+  expect(sharedState(parts, [person("a")])).toMatchObject({ status: "gescheitert", bericht: expect.stringContaining("nicht gesichert") });
+  // Wer anderes frei ist, macht weiter
+  expect(sharedState(parts, [person("a"), person("b")]).status).toBe("wartet");
+});
