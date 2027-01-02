@@ -62,9 +62,12 @@ function checkCommands(blocks: Fence[]): string[] {
     .filter((l) => RUNNERS.test(l) && !/[;&|<>`$(){}]/.test(l) && !/\b(install|add|publish|dev|start|watch)\b/.test(l));
 }
 
+/** Auch fett, klein oder als Listenpunkt; der Doppelpunkt muss direkt am Wort stehen. */
+const NEEDS_LINE = /^(?:[-*+]\s+)?(?:\*\*braucht:\*\*|\*\*braucht\*\*:|braucht:)(.*)$/i;
+
 /** Zeilen „Braucht: …“ außerhalb von Codeblöcken; bekannte Kennungen in der Schreibweise der Überschrift. */
 function needsLines(body: string, ids: string[]): string[] | undefined {
-  const found = scan(body).flatMap(({ line, fenced }) => fenced ? [] : /^Braucht:\s*(.+)$/.exec(line)?.[1].trim() ?? []);
+  const found = scan(body).flatMap(({ line, fenced }) => fenced ? [] : NEEDS_LINE.exec(line)?.[1].trim() ?? []);
   if (!found.length) return undefined;
   return found.flatMap((value) => /^nichts$/i.test(value) ? [] : value.split(",").map((part) => {
     const name = part.trim();

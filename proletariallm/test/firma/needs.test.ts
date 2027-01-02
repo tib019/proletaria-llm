@@ -55,3 +55,22 @@ test("unlesbare Zeile", () => {
 test("alter Plan mit doppelter Kennung bleibt ohne Fehler", () => {
   expect(planNeeds(tasksOf("# T01 – a\n\n# T01 – b\n")).error).toBeUndefined();
 });
+test("fett, klein oder als Listenpunkt gilt wie Braucht", () => {
+  for (const line of ["**Braucht:** T01", "**Braucht**: T01", "braucht: t01", "- Braucht: T01"]) {
+    expect(plan("", line)[1].braucht).toEqual(["T01"]);
+  }
+  expect(plan("", "**Braucht:** nichts")[1].braucht).toEqual([]);
+});
+test("leere Braucht-Zeile ist unlesbar", () => {
+  for (const line of ["Braucht:", "**Braucht:**"]) {
+    const result = planNeeds(plan("", line));
+    expect(result.error).toContain("unlesbar");
+    expect(result.error).toContain("T02");
+    expect(result.teilbar).toBe(false);
+  }
+});
+test("ohne Doppelpunkt direkt nach dem Wort wirkungslos", () => {
+  for (const line of ["braucht nicht", "Braucht keine: Vorarbeit", "- braucht nicht: T01", "Das braucht: Zeit"]) {
+    expect(plan("", line)[1].braucht).toBeUndefined();
+  }
+});
