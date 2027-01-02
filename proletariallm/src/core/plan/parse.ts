@@ -11,6 +11,8 @@ export interface PlanTask {
   /** Code, der nach der Aufgabe wörtlich in den Dateien stehen muss */
   requiredCode: string[];
   checks: string[];
+  /** aus „Braucht: …“, ohne Zeile undefined, bei „nichts“ leer; Unlesbares bleibt stehen und fällt in planNeeds auf */
+  braucht?: string[];
 }
 export interface Plan { rules: string; checks: string[]; tasks: PlanTask[] }
 
@@ -60,6 +62,16 @@ function checkCommands(blocks: Fence[]): string[] {
     .filter((l) => RUNNERS.test(l) && !/[;&|<>`$(){}]/.test(l) && !/\b(install|add|publish|dev|start|watch)\b/.test(l));
 }
 
+/** Zeilen „Braucht: …“ außerhalb von Codeblöcken; bekannte Kennungen in der Schreibweise der Überschrift. */
+function needsLines(body: string, ids: string[]): string[] | undefined {
+  const found = scan(body).flatMap(({ line, fenced }) => fenced ? [] : /^Braucht:\s*(.+)$/.exec(line)?.[1].trim() ?? []);
+  if (!found.length) return undefined;
+  return found.flatMap((value) => /^nichts$/i.test(value) ? [] : value.split(",").map((part) => {
+    const name = part.trim();
+    return ids.find((id) => id.toLowerCase() === name.toLowerCase()) ?? name;
+  }));
+}
+
 /** „Suche:“, „**2a** Neue Kategorien. Suche:“, „Suche (eine Zeile):“, „Vorher:“ … */
 export function isSearchLead(lead: string): boolean {
   return /(^|[\s.*:])(suche|such|search|find|vorher|bisher|alt|before)\b/i.test(lead) && !/ersetze|durch|replace|neue datei|new file/i.test(lead);
@@ -82,6 +94,7 @@ export function parsePlan(markdown: string): Plan {
     const expected = [...body.replace(/^ *>.*$/gm, "").matchAll(/Tests\s+(\d+)\s+passed/g)].at(-1)?.[1];
     return {
       id: head.id, title: head.title, body, files,
+      braucht: needsLines(body, heads.map((h) => h.id)),
       commitMessage: /^\s*git commit\s+-m\s+(["'])([\s\S]+?)\1/m.exec(git)?.[2],
       expectedTests: expected ? Number(expected) : undefined,
       requiredCode: blocks

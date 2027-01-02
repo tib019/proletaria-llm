@@ -114,8 +114,8 @@ export function PlanDetail({ plan, state, send, online = true, external = false 
 
 /** Ein mit /plan gestarteter Plan von außerhalb steht nicht in der Liste, sein Lauf soll trotzdem zu sehen sein. */
 const fromRun = (run: UiPlanRun): PlanOverview => ({
-  file: run.file, title: run.file.split(/[\\/]/).at(-1)!, digest: "", checks: [], blocker: null, resume: null,
-  tasks: run.tasks.map((t) => ({ id: t.id, title: t.title, files: [], committed: t.status === "done" }))
+  file: run.file, title: run.file.split(/[\\/]/).at(-1)!, digest: "", checks: [], blocker: null, resume: null, teilbar: false, needsError: null,
+  tasks: run.tasks.map((t) => ({ id: t.id, title: t.title, files: [], committed: t.status === "done", braucht: [] }))
 });
 
 export function Plans({ state, send, online, onAgent }: { state: UiState; send: Send; online: boolean; onAgent: () => void }) {
