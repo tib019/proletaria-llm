@@ -108,3 +108,20 @@ test("Einstellen: Vorschlag, dann Ja", async () => {
   expect((await firma.view()).agenten.map((agent) => agent.name)).toContain("Jonna");
   await expect(firma.hire({ ...bewerbung!, raum: "keller" })).rejects.toThrow("gibt es nicht");
 });
+test("zwei Plätze: nach der Pause starten beide, der dritte wartet auf einen freien", async () => {
+  const { firma, runs, run, wait } = await office([{ id: "eins", projekt: "P1", stellen: [{ rolle: "entwickler", anzahl: 3 }] }], { slots: 2 });
+  expect((await firma.view()).plaetze).toBe(2);
+  firma.pause(true);
+  const people = (await firma.view()).agenten;
+  for (const person of people) await firma.assign(person.id, `Auftrag für ${person.name}`);
+  firma.pause(false);
+  const first = await run(2);
+  await Bun.sleep(100);
+  expect(runs).toHaveLength(2);
+  expect(new Set(runs.map((r) => r.order.workspace)).size).toBe(2);
+  const waiting = (await firma.view()).auftraege.find((job) => job.status === "wartet")!;
+  first.end("done");
+  await run(3);
+  await wait(waiting.id, "arbeitet");
+  await firma.close();
+});

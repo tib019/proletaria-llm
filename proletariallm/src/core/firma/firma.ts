@@ -30,6 +30,8 @@ export interface FirmaView {
   /** Das Modell überlegt gerade einen Vorschlag */
   denkt: boolean;
   pausiert: boolean;
+  /** So viele Aufträge laufen höchstens gleichzeitig */
+  plaetze: number;
 }
 
 export interface FirmaDeps {
@@ -41,6 +43,8 @@ export interface FirmaDeps {
   trusted(folder: string): Promise<boolean>;
   ask: Ask;
   start: StartWorker;
+  /** So viele Aufträge dürfen gleichzeitig laufen, Standard 1 */
+  slots?: number;
   /** Ist das Modell frei, also kein Chat, Plan oder Entwurf bei der Arbeit? */
   free(): boolean;
   changed(): void;
@@ -84,7 +88,7 @@ export class Firma {
 
   constructor(private readonly deps: FirmaDeps) {
     this.staff = new Staff(deps.root);
-    this.queue = new JobQueue(join(deps.root, "auftraege.json"));
+    this.queue = new JobQueue(join(deps.root, "auftraege.json"), deps.slots);
     this.setups = new ProjectSetups(join(deps.root, "projekte.json"));
   }
 
@@ -106,7 +110,7 @@ export class Firma {
     }));
     const folders = [...new Set((this.plan?.raeume ?? []).flatMap((room) => (room.projekt ? [room.projekt] : [])))];
     const projekte = Object.fromEntries(await Promise.all(folders.map(async (folder) => [folder, await this.setups.get(folder)] as const)));
-    return { firma: this.plan, agenten, auftraege: this.queue.list(), projekte, bekannt: await this.deps.projects(), vorschlag: this.proposal, bewerbung: this.candidate, denkt: this.thinking, pausiert: this.paused };
+    return { firma: this.plan, agenten, auftraege: this.queue.list(), projekte, bekannt: await this.deps.projects(), vorschlag: this.proposal, bewerbung: this.candidate, denkt: this.thinking, pausiert: this.paused, plaetze: this.queue.slots };
   }
 
   // --- Einrichten
@@ -342,12 +346,17 @@ export class Firma {
 
   pause(on: boolean): void { this.paused = on; this.deps.changed(); if (!on) this.kick(); }
 
-  /** Füllt den freien Platz. Aufrufen, sobald etwas frei geworden sein könnte. */
+  /** Füllt alle freien Plätze. Aufrufen, sobald etwas frei geworden sein könnte. */
   kick(): void {
     if (this.closing || this.paused || this.thinking || !this.deps.free()) return;
     if (!this.queue.list().some((job) => job.status === "wartet")) return;
     this.picking += 1;
-    const work = this.queue.next().finally(() => { this.picking -= 1; }).then(async (job) => { if (job) await this.work(job); });
+    const work = this.queue.next().finally(() => { this.picking -= 1; }).then(async (job) => {
+      if (!job) return;
+      // Ist noch ein Platz frei, holt der nächste Aufruf den nächsten Auftrag
+      this.kick();
+      await this.work(job);
+    });
     const tracked = work.catch(() => undefined).finally(() => { this.running.delete(tracked); });
     this.running.add(tracked);
   }
