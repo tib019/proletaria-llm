@@ -5,6 +5,7 @@ import { attachTerminalPrompts, terminalEvents, terminalTrust } from "@/client/c
 import { resolvePath } from "@/runtime/tools/core/util";
 import type { RuntimeMessage } from "@/shared/types";
 import { closeRuntime, openRuntime } from "./lifecycle";
+import { ensureModel } from "./modelServer";
 import { createEngineForRuntime, type AppRuntime } from "./runtime";
 import { UntrustedFolder } from "./trust";
 
@@ -69,6 +70,11 @@ export async function bootApp(args: CliArgs): Promise<void> {
 
   let readline: Interface | undefined;
   try {
+    const { providerId, providerSettings } = runtime.appStore.getState().config;
+    if (providerId === "openai-compatible") {
+      const problem = await ensureModel(providerSettings.openaiCompatible.baseUrl);
+      if (problem) console.error(problem);
+    }
     if (args.probeProvider) {
       printRuntimeSummary(runtime);
       const provider = runtime.providerRegistry.get(runtime.appStore.getState().config.providerId);

@@ -1,0 +1,15 @@
+durchgang,modell,auftrag,pruefer_denkt,umsetzer_denkt_bei_korrektur,aufgaben_fertig,aufgaben,einwaende,sekunden,ende,verdeckte_tests_bestanden,verdeckte_tests,bemerkung
+1,qwen4,1,nein,nein,1,3,4,307,gestoppt,,,
+1,qwen4,2,nein,nein,3,3,0,484,fertig,13,14,
+1,27b,1,nein,nein,,3,,1088,ungueltig,,,Testdatei versehentlich in den laufenden Ordner kopiert
+1,27b,2,nein,nein,,3,,1500,ungueltig,,,Testdatei versehentlich in den laufenden Ordner kopiert
+2,27b,3,nein,nein,3,3,0,421,fertig,8,14,
+2,27b,4,nein,nein,3,3,0,472,fertig,13,14,
+2,qwen4,3,nein,nein,1,3,3,228,gestoppt,,,Einwand des Pruefers war falsch
+2,qwen4,4,nein,nein,2,3,5,319,gestoppt,14,14,Code der letzten Aufgabe war trotz Einwand richtig
+3,qwen4,1,ja,nein,0,3,0,392,gestoppt,,,echter Fehler in der Kreispruefung; Abbruch in T01
+3,qwen4,2,ja,nein,3,3,0,372,fertig,13,14,
+3,27b,1,ja,nein,1,3,1,1201,zeitlimit,,,Schleife: dieselbe Testdatei immer wieder geschrieben
+3,27b,2,ja,nein,1,3,0,1201,zeitlimit,,,
+4,qwen4,3,ja,ja,3,3,0,559,fertig,14,14,
+4,qwen4,4,ja,ja,3,3,2,912,fertig,13,14,

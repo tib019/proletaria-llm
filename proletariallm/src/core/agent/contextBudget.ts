@@ -5,8 +5,8 @@ import type { ProviderRequest } from "@/provider/core/contracts";
  *
  * Ollama schneidet einen Prompt, der größer als sein Kontextfenster (num_ctx) ist, ohne Fehler
  * ab. Das Budget wird deshalb aus dem echten Fenster gerechnet: Fenster minus fester Anteil
- * (System-Prompt + Tool-Schemas) minus Reserve für die Antwort. num_ctx selbst steht in der
- * Modelfile (PARAMETER num_ctx), weil die OpenAI-kompatible Schnittstelle es nicht pro Anfrage annimmt.
+ * (System-Prompt + Tool-Schemas) minus Reserve für die Antwort. Das Fenster selbst legt der Start des
+ * Servers fest, weil die OpenAI-kompatible Schnittstelle es nicht pro Anfrage annimmt.
  */
 
 /** Vorsichtig geschätzt: deutscher Text, Code und JSON liegen eher bei 3 als bei 4 Zeichen je Token. */
@@ -22,7 +22,7 @@ export function measuredCharsPerToken(requestChars: number, promptTokens: number
   if (!promptTokens || promptTokens < 500) return undefined;
   return Math.min(MAX_CHARS_PER_TOKEN, Math.max(MIN_CHARS_PER_TOKEN, (requestChars / promptTokens) * 0.95));
 }
-/** Passt zu PARAMETER num_ctx in der Modelfile. Vorsichtig, weil 27B in Q3 schon 14 GB von 16 GB VRAM belegt. */
+/** Vorsichtig, falls nichts eingestellt ist: So viel bietet jeder Server. */
 export const DEFAULT_CONTEXT_TOKENS = 8192;
 export const DEFAULT_OUTPUT_RESERVE_TOKENS = 1536;
 /** Untergrenze, damit wenigstens die aktuelle Frage samt letztem Tool-Ergebnis Platz hat. */

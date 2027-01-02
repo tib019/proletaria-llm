@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chooseStart, FolderSwitch, untilClosed } from "@/client/desktop/app";
-import { isLocalOllama } from "@/client/desktop/system";
+import { isLocalOllama } from "@/core/app/modelServer";
 import { startUiServer } from "@/client/web/server";
 import type { UiEvent } from "@/client/web/state";
 import { createAppRuntime, shutdownRuntime } from "@/core/app/runtime";

@@ -77,23 +77,3 @@ export async function openWindow(url: string): Promise<boolean> {
   if (browser && await launch(browser, [`--app=${url}`, `--user-data-dir=${join(HOME, "window")}`, "--no-first-run", "--no-default-browser-check", "--window-size=1360,880"], false)) return true;
   return launch("cmd", ["/c", "start", "", url], true);
 }
-
-export function isLocalOllama(baseUrl: string): boolean {
-  try { const url = new URL(baseUrl); return ["localhost", "127.0.0.1"].includes(url.hostname) && url.port === "11434"; }
-  catch { return false; }
-}
-
-const answers = () => fetch("http://127.0.0.1:11434/api/version", { signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false);
-
-/** Startet Ollama, falls es nicht läuft. Es läuft danach weiter, wie beim Start von Hand. */
-export async function ensureOllama(): Promise<boolean> {
-  if (await answers()) return true;
-  const installed = join(process.env.LOCALAPPDATA ?? "", "Programs", "Ollama", "ollama.exe");
-  let failed = false;
-  spawn(existsSync(installed) ? installed : "ollama", ["serve"], { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => { failed = true; }).unref();
-  for (let i = 0; i < 30 && !failed; i += 1) {
-    if (await answers()) return true;
-    await Bun.sleep(1000);
-  }
-  return false;
-}

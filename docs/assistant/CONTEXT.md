@@ -39,7 +39,7 @@ graph LR
   VAD --> STT[whisper.cpp<br/>large-v3-turbo]
   STT -->|Prompt| D[proletariallm-daemon]
   D --> Agent[Agent-Loop<br/>Hooks · Rechte · Skills]
-  Agent --> M[proletaria-llm<br/>Qwen 3.8-27B]
+  Agent --> M[Qwen4-35B-A3B<br/>llama-server]
   Agent --> T[Built-in Tools]
   Agent --> MCP[MCP-Server<br/>Desktop · Browser · …]
   Agent -->|Text-Stream| TTS[Piper TTS]
@@ -49,7 +49,7 @@ graph LR
 | Schicht | Stack |
 |---|---|
 | Agent-Runtime | TypeScript, Bun/Node, `proletariallm/` |
-| LLM-Backend | Ollama (OpenAI-kompatibel, SSE), alternativ llama.cpp für MoE |
+| LLM-Backend | llama-server mit Qwen4 (OpenAI-kompatibel, SSE), Ollama bleibt möglich |
 | Voice | Python-Daemon: openWakeWord, Silero VAD, whisper.cpp (Vulkan/CPU), Piper |
 | OS | systemd `--user`, Unix-Socket zwischen Voice-Daemon und Agent |
 | Desktop | MCP-Server: ydotool, grim/spectacle, wl-clipboard, AT-SPI, notify-send |
@@ -77,10 +77,11 @@ graph LR
 | [006](adr/ADR-006-sicherheit-mechanik.md) | Voller Zugriff, abgesichert durch Mechanik statt Verbote |
 | [007](adr/ADR-007-vram-budget.md) | GPU fürs LLM, Speech auf CPU |
 | [008](adr/ADR-008-streaming.md) | SSE-Streaming im Provider, TTS satzweise |
-| [009](adr/ADR-009-ein-modell-27b.md) | Ein Modell (Qwen 3.8-27B), Fine-Tuning nur auf dem 27B auf gemieteter GPU, Export Q3 |
+| [009](adr/ADR-009-ein-modell-27b.md) | ~~Ein Modell (Qwen 3.8-27B), Fine-Tuning nur auf gemieteter GPU~~ abgelöst durch 013 |
 | [010](adr/ADR-010-firma-ueber-den-projekten.md) | Die Firma ist eine Ebene über den Projekten |
 | [011](adr/ADR-011-auftrag-im-eigenen-prozess.md) | Ein Prozess je Auftrag, gewechselt wird zwischen Aufträgen |
 | [012](adr/ADR-012-plan-als-ein-auftrag.md) | Ein Plan ist ein Auftrag |
+| [013](adr/ADR-013-qwen4-ueber-llama-server.md) | Ein Modell (Qwen4-35B-A3B) über llama-server, nach eigener Messung |
 
 ## 6 · Repo-Struktur & Doku
 

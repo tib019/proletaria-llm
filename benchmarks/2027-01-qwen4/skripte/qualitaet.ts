@@ -1,0 +1,12 @@
+// bun qualitaet.ts NAME RUNDEN PLAETZE  – fragt Port 8099, legt Antworten ab und prüft jede in einem eigenen Prozess
+import { mkdir, writeFile } from "node:fs/promises"; import { tasks } from "./aufgaben";
+const [name = "x", rounds = "2", par = "2"] = process.argv.slice(2); const qwen4 = name.startsWith("qwen4");
+const samp = qwen4 ? { temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: Number(process.env.PP ?? 1.5) } : { temperature: 0.7, top_p: 0.9 };
+const todo = tasks.flatMap((t) => Array.from({ length: +rounds }, (_, r) => ({ t, r }))); const out: any[] = []; await mkdir(name, { recursive: true }); const t0 = Date.now();
+await Promise.all(Array.from({ length: +par }, async () => { for (let j = todo.shift(); j; j = todo.shift()) { const { t, r } = j;
+  const res: any = await (await fetch("http://127.0.0.1:8099/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "x", max_tokens: 3000, seed: r + 1 + Number(process.env.AB ?? 0), ...samp, messages: [{ role: "system", content: "Du bist ein sorgfältiger TypeScript-Entwickler. Antworte nur mit einem Codeblock, der die vollständige Datei enthält." }, { role: "user", content: t.spec }] }) })).json();
+  const text: string = res.choices[0].message.content; const code = text.match(/```\w*\n([\s\S]*?)```/)?.[1] ?? text; const f = `${name}/${t.id}-${r}`; await writeFile(`${f}.ts`, code);
+  await writeFile(`${f}.test.ts`, `import { test } from "bun:test"; import { tasks } from "../aufgaben"; import * as m from "./${t.id}-${r}"; test("${t.id}", async () => { await tasks.find((t) => t.id === "${t.id}")!.test(m); }, 5000);`);
+  const p = Bun.spawn(["bun", "test", `./${f}.test.ts`], { stdout: "ignore", stderr: "pipe" }); const kill = setTimeout(() => p.kill(), 15000); const err = await new Response(p.stderr).text(); await p.exited; clearTimeout(kill); await writeFile(`${f}.log`, err);
+  out.push({ id: t.id, r, ok: p.exitCode === 0, tokens: res.usage.completion_tokens, ende: res.choices[0].finish_reason }); } }));
+out.sort((a, b) => (a.id + a.r).localeCompare(b.id + b.r)); console.log(name, `${out.filter((o) => o.ok).length}/${out.length} bestanden,`, `${Math.round((Date.now() - t0) / 1000)} s,`, `${out.reduce((s, o) => s + o.tokens, 0)} Tokens`); console.log(out.map((o) => `${o.ok ? "ok  " : "FEHL"} ${o.id}-${o.r} ${o.tokens}${o.ende === "stop" ? "" : " " + o.ende}`).join("\n")); await writeFile(`${name}.json`, JSON.stringify(out));

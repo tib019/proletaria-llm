@@ -8,7 +8,7 @@ Einen Überblick über das Projekt gibt die [README im Hauptordner](../README.md
 ## Was vorhanden ist
 
 - Agent mit REPL, Einmal-Modus und Oberfläche, bis zu 100 Durchläufe je Auftrag, Streaming (SSE)
-- Anbieter: `openai-compatible` (Ollama, llama.cpp, entfernte APIs) und `stub-local` (nur zum Testen)
+- Anbieter: `openai-compatible` (llama.cpp, Ollama, entfernte APIs) und `stub-local` (nur zum Testen)
 - Werkzeuge nach dem Vorbild von Claude Code: bash, read, write, edit, multi_edit, notebook_edit,
   glob, grep, ls, web_fetch, web_search, todo_write, task (Subagenten), ask_user, skill, MCP
 - Hooks, Skills, Subagenten, Slash-Befehle, Plugins und MCP im Format von Claude Code
@@ -30,20 +30,20 @@ Ohne weitere Angaben läuft der Test-Provider `stub-local` (keine echte KI).
 
 ## Windows: Startbefehl `proletaria`
 
-`bin/proletaria.cmd` startet die Runtime im **aktuellen Ordner** und fährt Ollama bei Bedarf hoch. Einstellungen,
+`bin/proletaria.cmd` startet die Runtime im **aktuellen Ordner** und bei Bedarf den Modellserver. Einstellungen,
 die überall gelten sollen, stehen in `~/.proletaria/settings.json`:
 
 ```json
 {
   "provider": "openai-compatible",
-  "baseUrl": "http://localhost:11434/v1",
-  "model": "proletaria-llm",
+  "baseUrl": "http://localhost:8090/v1",
+  "model": "qwen4",
   "contextTokens": 65536,
   "reasoning": "off"
 }
 ```
 
-Der Chat in der Ollama-App ist **nicht** ProletariaLLM: Dort antwortet nur das Modell, ohne Dateien, Shell und Subagenten.
+Dazu gehört `modelServer`, der Startbefehl für das Modell, siehe [Qwen4 einrichten](#qwen4-einrichten).
 
 ## Oberfläche im Browser
 
@@ -69,12 +69,12 @@ bis zum Beenden. `BROWSER=none` verhindert, dass sich der Browser von selbst öf
 bun run --cwd proletariallm build:exe    # im Repo-Ordner; ergibt proletariallm\dist\ProletariaLLM.exe
 ```
 
-Doppelklick startet Agent, Oberfläche und bei Bedarf Ollama zusammen und öffnet ein eigenes Fenster. Beim ersten Mal
+Doppelklick startet Agent, Oberfläche und bei Bedarf den Modellserver zusammen und öffnet ein eigenes Fenster. Beim ersten Mal
 wählst du den Projektordner, danach öffnet sich der letzte; wechseln geht oben links. Ist das Fenster zu, endet das
 Programm nach etwa zehn Sekunden. Ist der Ordner schon offen, bringt ein weiterer Doppelklick nur ein zweites Fenster dazu.
 Bringt ein Ordner eigene Hooks, MCP-Server, Rechte oder einen gespeicherten Stand mit, fragt das Programm vor dem ersten
 Öffnen, ob du ihm vertraust, und wieder, wenn sich daran etwas ändert. Im Terminal und mit `--ui` ist es genauso; ohne
-Terminal (Skripte) bricht der Start ab, bis du den Ordner einmal mit `--trust` freigibst. Ollama und das Modell müssen installiert sein, sie stecken nicht in der exe.
+Terminal (Skripte) bricht der Start ab, bis du den Ordner einmal mit `--trust` freigibst. `llama-server` und das Modell müssen installiert sein, sie stecken nicht in der exe.
 
 ## Firma: Räume mit dauerhaften Agenten
 
@@ -211,14 +211,14 @@ Eintrag in `~/.proletaria/settings.json`, der Name muss `anti-ki` lauten:
       "type": "stdio",
       "command": "<anti-ki>/.venv/Scripts/python.exe",
       "args": ["-P", "-m", "mcp_server.server"],
-      "env": { "PYTHONPATH": "<anti-ki>", "LLM_MODEL": "proletaria-llm", "EMBED_MODEL": "ollama:bge-m3" }
+      "env": { "PYTHONPATH": "<anti-ki>", "LLM_URL": "http://localhost:8090/v1", "LLM_MODEL": "qwen4", "EMBED_MODEL": "ollama:bge-m3" }
     }
   }
 }
 ```
 
 - `-P` (ab Python 3.11) gehört dazu: Sonst lädt Python Ordner wie `config` oder `agents` aus dem geöffneten Projekt statt aus anti-ki.
-- „Text prüfen“ und „Quellen“ brauchen nur Ollama. Themen, Netzwerk und Cluster liegen in Neo4j. Läuft es nicht, startet der Knopf „Datenbank starten“ Docker Desktop.
+- „Text prüfen“ braucht den Modellserver, „Quellen“ Ollama für die Einbettungen. Themen, Netzwerk und Cluster liegen in Neo4j. Läuft es nicht, startet der Knopf „Datenbank starten“ Docker Desktop.
 - Eine Prüfung dauert etwa eine halbe Minute, mit Gegennarrativen länger. So lange arbeitet der Agent nicht, beide teilen sich das Modell.
 - Neue Artikel liest anti-ki im Terminal ein: `python cli/antiki.py ingest --rss --graph`.
 - Das Ergebnis ist die Einschätzung eines Sprachmodells, kein Faktencheck. Cluster zeigen nur, dass Medien zeitnah über dasselbe Thema berichten.
@@ -235,29 +235,12 @@ Für PDF wird ein vorhandener Chrome, Edge oder Chromium genutzt (`PROLETARIA_BR
 
 | Backend | Base-URL | Modell | Wann |
 |---|---|---|---|
-| **Ollama** | `http://localhost:11434/v1` | `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL` | Standard; Modell passt komplett in 16 GB VRAM |
-| **llama.cpp** | `http://localhost:8080/v1` | `qwen3.6-35b-a3b` | MoE-Modell fürs Coding, teils im System-RAM, ≥ 60K Kontext |
-
-Backends starten (im Repo `anti-ki`):
+| **llama-server** | `http://localhost:8090/v1` | Qwen4-35B-A3B, `UD-IQ4_XS` | Standard: zwei Agenten zugleich mit je 64k Kontext |
+| **Ollama** | `http://localhost:11434/v1` | jedes Ollama-Modell | geht weiter, wird bei dieser Adresse automatisch gestartet |
 
 ```bash
-# Ollama (AMD-GPU)
-cd llm_core && docker compose -f docker-compose.yml -f docker-compose.amd.yml up -d
-
-# llama.cpp (stoppt Ollama, lädt Qwen 3.6-35B-A3B, misst tok/s)
-scripts/start_llamacpp.sh
-```
-
-ProletariaLLM verbinden, am zuverlässigsten per CLI-Optionen:
-
-```bash
-# llama.cpp
-bun run src/main.ts --provider openai-compatible --base-url http://localhost:8080/v1 \
-  --model qwen3.6-35b-a3b --probe-provider
-
-# Ollama
-bun run src/main.ts --provider openai-compatible --base-url http://localhost:11434/v1 \
-  --model hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL --probe-provider
+bun run src/main.ts --provider openai-compatible --base-url http://localhost:8090/v1 \
+  --model qwen4 --probe-provider
 ```
 
 `--probe-provider` prüft nur die Verbindung (`/models`) und beendet sich.
@@ -340,33 +323,54 @@ System-Prompt und die eingebauten Tool-Schemas belegen allein schon gut 10.000 Z
 
 Das Fenster muss an **zwei** Stellen gleich eingestellt sein:
 
-1. **Beim Server.** Ollama: `PARAMETER num_ctx 8192` in der `Modelfile` (die OpenAI-kompatible Schnittstelle nimmt `num_ctx` nicht pro Anfrage an) oder `OLLAMA_CONTEXT_LENGTH`. llama.cpp: `--ctx-size`.
-2. **Beim Agenten.** `PROLETARIA_CONTEXT_TOKENS` oder `contextTokens` in den Settings.
+1. **Beim Server.** llama-server: `-c`, geteilt durch die Zahl der Plätze `-np`. Ollama: `PARAMETER num_ctx` in der Modelfile oder `OLLAMA_CONTEXT_LENGTH`.
+2. **Beim Agenten.** `contextTokens` in den Settings oder `PROLETARIA_CONTEXT_TOKENS`. Ohne Angabe gelten vorsichtige 8192.
 
-8192 ist ein vorsichtiger Standard für das 27B-Modell in Q3 (14 GB) auf einer 16-GB-Karte. Ob es passt, zeigt `ollama ps`: Steht dort nicht `100% GPU`, ist das Fenster zu groß. Mehr Platz schafft Ollama mit `OLLAMA_FLASH_ATTENTION=1` und `OLLAMA_KV_CACHE_TYPE=q8_0`. Für das MoE-Modell über llama.cpp mit ≥ 60K Kontext entsprechend höher setzen, zum Beispiel `PROLETARIA_CONTEXT_TOKENS=60000`.
+### Qwen4 einrichten
 
-### 64k auf der RX 9070 XT
+Gemessen für eine RX 9070 XT (16 GB) mit 32 GB Arbeitsspeicher. Werte und Vergleich stehen unter [`benchmarks/2027-01-qwen4`](../benchmarks/2027-01-qwen4/README.md).
 
-Gemessen mit dem 27B-Modell in Q3 (Schreibtempo in Tokens/s):
-
-| Einstellung | kurzer Verlauf | ca. 17k Tokens | ca. 42k Tokens |
-|---|---|---|---|
-| ROCm, 32k, ohne KV-Komprimierung | 36 | 20 | passt nicht |
-| Vulkan, 64k, `q8_0`, ohne Bildmodul | 39 | 33 | 26 |
-| Vulkan, 64k, `q8_0`, mit Bildmodul | 19 | nicht gemessen | 14 |
-
-Mit Bildmodul passt das Modell bei 64k nicht ganz auf die Karte. Deshalb zwei Modelle anlegen, eins ohne und eins mit
-Bildmodul, beide mit `PARAMETER num_ctx 65536`. Der Agent nimmt das zweite für Anfragen, in denen Bilder mitgeschickt werden:
-
-Ohne Bildmodul: `ollama show --modelfile <modell>` in eine Datei schreiben, die zweite `FROM`-Zeile löschen und daraus mit
-`ollama create` das Modell anlegen.
+1. Von [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) beide Dateien aus `UD-IQ4_XS` und `mmproj-BF16.gguf` laden.
+2. In `~/.proletaria/settings.json` eintragen, mit den eigenen Pfaden:
 
 ```json
-{ "model": "proletaria-llm", "visionModel": "proletaria-llm-bild", "contextTokens": 65536 }
+{
+  "provider": "openai-compatible",
+  "baseUrl": "http://localhost:8090/v1",
+  "model": "qwen4",
+  "contextTokens": 65536,
+  "reasoning": "off",
+  "modelServer": {
+    "command": "C:\\Users\\<name>\\AppData\\Local\\Programs\\Ollama\\lib\\ollama\\llama-server.exe",
+    "args": [
+      "--model", "<ordner>\\UD-IQ4_XS\\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+      "--mmproj", "<ordner>\\mmproj-BF16.gguf",
+      "--alias", "qwen4", "--host", "127.0.0.1", "--port", "8090", "--no-webui", "--offline", "--jinja",
+      "-c", "131072", "-np", "2", "-b", "2048", "-ub", "2048",
+      "-ngl", "99", "--n-cpu-moe", "20", "-ot", "per_layer_token_embd=CPU", "--load-mode", "dio", "--lazy-mode", "on",
+      "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--cache-ram", "2048",
+      "--spec-type", "draft-mtp", "--spec-draft-n-max", "3",
+      "--temp", "0.7", "--top-p", "0.8", "--top-k", "20", "--min-p", "0",
+      "--sleep-idle-seconds", "300"
+    ],
+    "env": { "GGML_BACKEND_PATH": "C:\\Users\\<name>\\AppData\\Local\\Programs\\Ollama\\lib\\ollama\\vulkan\\ggml-vulkan.dll" }
+  }
+}
 ```
 
-Ollama braucht dafür die Umgebungsvariablen `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0` und
-`OLLAMA_LLM_LIBRARY=vulkan` und danach einen Neustart. Sie gelten für alle Modelle.
+`-c 131072` mit `-np 2` gibt jedem der zwei Plätze 64k, passend zu `contextTokens`.
+
+| Schalter | Warum |
+|---|---|
+| `--n-cpu-moe 20` | legt einen Teil der Experten in den Arbeitsspeicher. Mit 18 läuft der Grafikspeicher bei 128k über |
+| `--load-mode dio` | lässt rund 9 GB Arbeitsspeicher frei, mit `mmap` bleibt weniger als 1 GB |
+| `--spec-type draft-mtp` | schlägt bis zu drei Tokens im Voraus vor. Der größte Gewinn beim Tempo |
+| `--mmproj` | das Bildmodul, damit das Modell Bilder lesen kann |
+| `--sleep-idle-seconds 300` | gibt die Karte nach fünf Minuten ohne Anfrage frei. Das Aufwachen dauert rund 10 Sekunden |
+
+**Kein `--reasoning off` am Server.** Das Programm schaltet das Denken je Anfrage: Der Umsetzer arbeitet ohne, der Prüfer mit. Am Server abgeschaltet, denkt auch der Prüfer nicht und lehnt richtigen Code ab.
+
+`modelServer` gilt nur aus `~/.proletaria/settings.json`. In einem Projekt wird der Eintrag ignoriert, sonst könnte ein fremder Ordner Programme starten. Startet der Server nicht, steht der Grund in `~/.proletaria/modellserver.log`.
 
 Wird eine Antwort trotzdem am Token-Limit abgeschnitten, arbeitet der Agent ohne Denken in kleineren Schritten weiter.
 Nach vier Abbrüchen in Folge hört er mit einer sichtbaren Meldung auf.
