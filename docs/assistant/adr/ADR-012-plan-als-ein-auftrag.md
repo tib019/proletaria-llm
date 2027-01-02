@@ -1,5 +1,5 @@
 # ADR-012: Ein Plan ist ein Auftrag
-**Status:** vorgeschlagen · 2027-01-01
+**Status:** vorgeschlagen · 2027-01-01 · Punkt 1 gilt nur noch für Pläne an eine Person, siehe [ADR-014](ADR-014-plan-geteilt-im-raum.md)
 
 ## Kontext
 - Ein Raum der Firma soll einen fertigen Plan mit mehreren Aufgaben übernehmen können.

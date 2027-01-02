@@ -94,6 +94,19 @@ Du siehst vorher Aufgaben und Prüfbefehle, danach am Auftrag den Stand, zum Bei
 jede Aufgabe ergibt einen eigenen Commit. Hält er an, kannst du die Plandatei korrigieren und beim Zurückgeben die neue Fassung verwenden;
 Erledigtes läuft nicht noch einmal. Grundlage: [ADR-012](../docs/assistant/adr/ADR-012-plan-als-ein-auftrag.md).
 
+**Plan im Raum aufteilen:** Schreibe unter die Überschrift jeder Aufgabe, worauf sie aufbaut, und gib den Plan an den Raum statt an eine Person:
+
+```markdown
+# T03 – Suche
+
+Braucht: T01
+```
+
+`Braucht: nichts` heißt: kann sofort beginnen. Mehrere Aufgaben trennst du mit Komma. Was nicht voneinander abhängt, bauen mehrere Personen
+zugleich, jede im eigenen Ordner. Das Ergebnis wird laufend zusammengeführt und geprüft, du nimmst einmal alles ab. Jede Aufgabe braucht eine
+eigene Commit-Nachricht. Vertragen sich deine Tests nicht miteinander, etwa wegen eines festen Ports, schalte beim Projekt
+„Prüfungen nur einzeln“ ein. Schneller wird ein Plan dadurch auf einer einzelnen Grafikkarte kaum, weil sich alle deren Leistung teilen. Messung und Grundlage: [ADR-014](../docs/assistant/adr/ADR-014-plan-geteilt-im-raum.md).
+
 Ohne weitere Einstellung arbeitet immer nur eine Person, weil sich alle eine Grafikkarte teilen. Die übrigen Aufträge warten.
 Mit `"firmaSlots": 2` (höchstens 4) in `~/.proletaria/settings.json` arbeiten mehrere zugleich. Das geht nur mit llama.cpp und `-np 2`,
 `contextTokens` ist dann das Fenster je Platz. Danach das Programm neu starten. Jede Person führt ein Notizbuch und eine Akte.

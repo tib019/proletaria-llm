@@ -1,0 +1,5 @@
+reihenfolge,personen,sekunden,aufgaben_fertig,aufgaben,einwaende,verdeckte_tests_bestanden,verdeckte_tests,erzeugte_tokens,token_je_s_und_anfrage
+1,1,411,4,4,0,4,4,23563,71
+2,2,537,4,4,0,4,4,37175,41
+3,2,361,4,4,1,4,4,20649,43
+4,1,369,4,4,0,4,4,20543,74

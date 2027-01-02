@@ -82,6 +82,7 @@ graph LR
 | [011](adr/ADR-011-auftrag-im-eigenen-prozess.md) | Ein Prozess je Auftrag, gewechselt wird zwischen Aufträgen |
 | [012](adr/ADR-012-plan-als-ein-auftrag.md) | Ein Plan ist ein Auftrag |
 | [013](adr/ADR-013-qwen4-ueber-llama-server.md) | Ein Modell (Qwen4-35B-A3B) über llama-server, nach eigener Messung |
+| [014](adr/ADR-014-plan-geteilt-im-raum.md) | Ein Raum teilt sich einen Plan, mit Abhängigkeiten und einem Sammelzweig |
 
 ## 6 · Repo-Struktur & Doku
 

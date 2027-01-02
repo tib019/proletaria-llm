@@ -1,0 +1,6 @@
+import { expect, test } from "bun:test";
+import { leseDauer } from "./src/dauer"; import { nachRoemisch, ausRoemisch } from "./src/roemisch"; import { umbrich } from "./src/umbruch"; import { fasseZusammen } from "./src/bereiche";
+test("Dauer", () => { expect(leseDauer("1h 30m")).toBe(5400); expect(leseDauer("2h5m10s")).toBe(7510); expect(leseDauer("45s")).toBe(45); for (const t of ["", "5", "1m 1h", "1h 2h", "1.5h", "x"]) expect(() => leseDauer(t)).toThrow("Dauer"); });
+test("Römisch", () => { for (let i = 1; i < 4000; i += 1) expect(ausRoemisch(nachRoemisch(i))).toBe(i); expect(nachRoemisch(1994)).toBe("MCMXCIV"); for (const n of [0, 4000, 1.5]) expect(() => nachRoemisch(n)).toThrow("Zahl"); for (const t of ["IIII", "IC", "iv", ""]) expect(() => ausRoemisch(t)).toThrow("römisch"); });
+test("Umbruch", () => { expect(umbrich("aa  bb cc", 5)).toEqual(["aa bb", "cc"]); expect(umbrich("abcdefg", 3)).toEqual(["abc", "def", "g"]); expect(umbrich("a\n\nb", 5)).toEqual(["a", "", "b"]); expect(() => umbrich("a", 0)).toThrow("Breite"); });
+test("Bereiche", () => { const z = [8, 7, 5, 3, 2, 1, 1]; expect(fasseZusammen(z)).toBe("1-3, 5, 7-8"); expect(z[0]).toBe(8); expect(fasseZusammen([])).toBe(""); expect(fasseZusammen([-1, -2])).toBe("-2--1"); expect(() => fasseZusammen([1.5])).toThrow("ganz"); });

@@ -54,6 +54,17 @@ Einzelheiten je Auftrag: [`rohdaten/auftraege.csv`](rohdaten/auftraege.csv).
 1. **Der erste Aufbau war falsch.** Der Testserver lief mit `--reasoning off` und hat damit auch dem Prüfer das Denken abgeschaltet. Qwen4 lehnte daraufhin richtigen Code ab, in einem Fall eine Lösung, die alle 14 verdeckten Tests besteht. Seitdem schaltet das Programm das Denken je Anfrage.
 2. **Ohne Denken findet der Umsetzer eigene Fehler schlecht.** Eine verkehrt herum laufende Kreisprüfung überstand zwei Korrekturen. Seitdem denkt er, sobald der erste Versuch nicht reicht. In einer Gegenprobe vom selben fehlerhaften Stand aus kam er mit Denken in einem von zwei Versuchen innerhalb von 400 s ans Ziel, ohne Denken in keinem.
 
+## Ein Plan, zwei Personen
+
+In der Firma kann sich ein Raum einen Plan teilen. Vier unabhängige Aufgaben (`skripte/geteilter-plan/plan.md`), je zwei Läufe:
+
+| | Lauf 1 | Lauf 2 |
+|---|---|---|
+| eine Person | 411 s | 369 s |
+| zwei Personen | 537 s | 361 s |
+
+Erwartet waren mindestens 25 % weniger Zeit. **Das Ziel ist verfehlt.** Zwei Agenten erzeugen zusammen nur rund ein Sechstel mehr Token je Sekunde als einer, und jeder liest seinen Zusammenhang selbst ein. Alle verdeckten Tests bestanden. Zahlen: [`rohdaten/geteilter-plan.csv`](rohdaten/geteilter-plan.csv), Einordnung: [ADR-014](../../docs/assistant/adr/ADR-014-plan-geteilt-im-raum.md).
+
 ## Grenzen
 
 - Kleine Stichproben, vor allem bei den ganzen Aufträgen. Sie zeigen Probleme, aber keine genauen Quoten.
