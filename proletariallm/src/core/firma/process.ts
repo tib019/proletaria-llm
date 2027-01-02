@@ -11,6 +11,8 @@ const STOP_GRACE_MS = 15_000;
 
 export interface Worker {
   stop(): void;
+  /** Der Sammelzweig darf jetzt eingeholt werden */
+  go(): void;
   /** Fertig, wenn der Prozess weg ist; Text der Fehlerausgabe für den Fall, dass kein „ende“ kam */
   done: Promise<string>;
 }
@@ -51,6 +53,7 @@ export const startWorkerWith = (env: NodeJS.ProcessEnv): StartWorker => (file, o
   });
   return {
     done,
+    go() { child.stdin.write("weiter\n"); },
     stop() {
       if (timer) return;
       child.stdin.write("stop\n");

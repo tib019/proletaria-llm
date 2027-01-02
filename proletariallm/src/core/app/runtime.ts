@@ -354,6 +354,10 @@ export async function createAppRuntime(
     }
     return result.assistantText;
   };
+  services.runCheck = async (command, cwd) => {
+    const result = await bashTool.execute({ command: `${command} 2>&1`, timeout: 600_000 }, { cwd, sessionId: "plan", permissionContext: appStore.getState().permissionContext, services: createToolServices({ signal: services.signal }) });
+    return { ok: result.status === "completed", output: result.content };
+  };
   services.runPlan = ({ planPath, range, cwd: repo = runtimeContext.cwd, extra }) => runPlan({ planPath, cwd: repo, range }, {
     runAgent: (job) => runPlanAgent(job, extra?.[job.role]),
     log: (text) => eventSink.current?.onNotice?.(text),
@@ -367,10 +371,7 @@ export async function createAppRuntime(
       eventSink.current?.onPlan?.({ ...event, file: file.startsWith("..") || isAbsolute(file) ? event.file : file.replaceAll("\\", "/") });
     },
     aborted: () => services.signal?.aborted ?? false,
-    async runCommand(command, commandCwd) {
-      const result = await bashTool.execute({ command: `${command} 2>&1`, timeout: 600_000 }, { cwd: commandCwd, sessionId: "plan", permissionContext: appStore.getState().permissionContext, services: createToolServices({ signal: services.signal }) });
-      return { ok: result.status === "completed", output: result.content };
-    }
+    runCommand: services.runCheck!
   });
 
   return {
